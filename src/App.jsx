@@ -34,6 +34,7 @@ import BannedNoticeModal from './components/BannedNoticeModal';
 import UnbannedNoticeModal from './components/UnbannedNoticeModal';
 import OrderNotificationModal from './components/OrderNotificationModal';
 import UserNoticeModal from './components/UserNoticeModal';
+import StopBullyingNoticeModal from './components/StopBullyingNoticeModal';
 import {
   recordUserLogin,
   recordUserLogout,
@@ -179,6 +180,11 @@ export default function App() {
 
   // Intro Splash Screen State (Dinonaktifkan agar toko langsung terbuka instan seperti itemku.com)
   const [showIntro, setShowIntro] = useState(false);
+
+  // Jendela Notifikasi Stop Bullying & Belasungkawa Silva (Kota Malang) saat memasuki halaman
+  const [isStopBullyingOpen, setIsStopBullyingOpen] = useState(
+    () => !window.location.hash.startsWith('#pembayaran')
+  );
 
   // Listen to hash change (back/forward button, links)
   useEffect(() => {
@@ -1483,6 +1489,12 @@ export default function App() {
         isOpen={Boolean(activeUserNotice)}
         notice={activeUserNotice}
         onContinue={handleContinueNotice}
+      />
+
+      {/* Jendela Notifikasi Stop Bullying & Turut Berduka Cita Silva (Kota Malang) */}
+      <StopBullyingNoticeModal
+        isOpen={isStopBullyingOpen && !isBannedModalOpen && !activeUserNotice && activeTab !== 'pembayaran'}
+        onClose={() => setIsStopBullyingOpen(false)}
       />
 
       {/* Itemku Mobile Bottom Navigation Bar (Khusus Tampilan HP / Mobile) */}
