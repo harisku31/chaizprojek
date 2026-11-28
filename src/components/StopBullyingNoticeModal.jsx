@@ -51,7 +51,7 @@ export default function StopBullyingNoticeModal({ isOpen, onClose }) {
             Turut Berduka Cita — Silva (Kota Malang)
           </h3>
           <p className="stop-bullying-sub">
-            Pesan Solidaritas &amp; Kepedulian Keluarga Besar ChaizStore
+            Solidaritas Anti-Perundungan (#StopBullying)
           </p>
         </div>
 
@@ -70,12 +70,12 @@ export default function StopBullyingNoticeModal({ isOpen, onClose }) {
 
           <div className="stop-bullying-message-box">
             <p className="stop-bullying-condolence">
-              Innalillahi wa inna ilaihi raji&apos;un. Keluarga besar <strong>ChaizStore</strong> menyampaikan rasa duka cita yang mendalam atas berpulangnya <strong>Ananda Silva (Kota Malang)</strong>. Semoga almarhumah mendapatkan tempat terbaik di sisi Tuhan Yang Maha Esa dan keluarga yang ditinggalkan diberikan ketabahan serta kekuatan.
+              Innalillahi wa inna ilaihi raji&apos;un. Turut berduka cita yang sedalam-dalamnya atas kepergian <strong>Silva (Kota Malang)</strong>. Semoga almarhumah mendapatkan tempat terbaik di sisi-Nya, dan keluarga yang ditinggalkan diberi ketabahan.
             </p>
             <div className="stop-bullying-pledge">
               <i className="fa-solid fa-hand-holding-heart"></i>
               <span>
-                <strong>#StopBullying:</strong> Mari hentikan segala bentuk perundungan. Jadilah teman yang peduli, saling menjaga, dan berani menolak kekerasan baik secara langsung maupun di dunia digital.
+                <strong>#StopBullying:</strong> Hentikan segala bentuk perundungan di sekolah, lingkungan sekitar, maupun media sosial. Mari saling menjaga dan menghargai sesama.
               </span>
             </div>
           </div>
@@ -88,7 +88,7 @@ export default function StopBullyingNoticeModal({ isOpen, onClose }) {
             onClick={onClose}
           >
             <i className="fa-solid fa-heart"></i>
-            <span>Lanjut Masuk ke ChaizStore</span>
+            <span>Tutup &amp; Lanjut ke Toko</span>
             <i className="fa-solid fa-arrow-right"></i>
           </button>
         </div>
