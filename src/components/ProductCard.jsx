@@ -12,22 +12,26 @@ export default function ProductCard({
   const isOutOfStock = !isUnreleased && product.stock === 0;
   const hasMultiplePrices = product.durations && product.durations.length > 1;
 
+  const cleanSubnote = product.priceNote
+    ? String(product.priceNote).replace(/^Mulai\s+Rp\s*[\d.]+\s*/i, '').trim()
+    : '';
+
   let priceHtml = null;
   if (isUnreleased) {
     priceHtml = (
-      <span className="current-price text-amber" style={{ fontSize: '0.95rem', fontWeight: 700 }}>
+      <span className="itemku-status-price itemku-status-sealed">
         <i className="fa-solid fa-lock"></i> Segel Belum Rilis
       </span>
     );
   } else if (isOutOfStock) {
     priceHtml = (
-      <span className="current-price text-danger" style={{ fontSize: '0.95rem', fontWeight: 700 }}>
+      <span className="itemku-status-price itemku-status-empty">
         Habis Terjual
       </span>
     );
-  } else if (product.priceNote) {
+  } else if (product.priceNote && !product.currentPrice) {
     priceHtml = (
-      <span className="current-price itemku-curr-price">
+      <span className="itemku-curr-price">
         {product.priceNote}
       </span>
     );
@@ -42,6 +46,11 @@ export default function ProductCard({
         <span className="itemku-curr-price">
           {formatRupiah(product.currentPrice)}
         </span>
+        {cleanSubnote && (
+          <span className="itemku-price-subnote" title={cleanSubnote}>
+            {cleanSubnote}
+          </span>
+        )}
       </div>
     );
   }
@@ -164,9 +173,11 @@ export default function ProductCard({
               <button
                 type="button"
                 className="btn-itemku-sealed"
-                onClick={() => onShowToast('Grok AI belum dirilis resmi!', 'fa-lock')}
+                onClick={() => onShowToast('Grok AI masih dalam status segel dan belum dirilis resmi!', 'fa-lock')}
+                title="Segel Belum Rilis"
               >
                 <i className="fa-solid fa-lock"></i>
+                <span>Segel</span>
               </button>
             ) : product.isSteamSpecial ? (
               <button
