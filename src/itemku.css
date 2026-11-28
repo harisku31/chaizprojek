@@ -7421,3 +7421,25 @@ body {
 [data-theme="dark"] .mlbb-bottom-bar-price strong {
   color: #38bdf8 !important;
 }
+
+.mlbb-card-icon,
+.mlbb-header-icon {
+  width: 68px;
+  height: 68px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 2px solid #38bdf8;
+  background: #0b1329;
+}
+
+.mlbb-header-icon {
+  margin: 0 auto 10px;
+}
+
+.mlbb-card-photo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}

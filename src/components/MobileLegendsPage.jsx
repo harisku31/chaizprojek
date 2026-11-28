@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { formatRupiah } from '../utils/format';
 import MobileLegendsBuyModal, {
+  MLBB_DIAMOND_IMAGE_URL,
   MLBB_PACKAGES,
   buildMlbbCartItem,
   buildMlbbCheckoutItem
@@ -418,7 +419,17 @@ export default function MobileLegendsPage({
                     className="roblox-card-bg-img"
                   />
                   <div className="roblox-card-icon-wrap mlbb-card-icon">
-                    <i className="fa-solid fa-gem"></i>
+                    <img
+                      src={MLBB_DIAMOND_IMAGE_URL}
+                      alt={`Foto ${pkg.name}`}
+                      className="mlbb-card-photo-img"
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        if (!e.currentTarget.src.endsWith('/mobilelegends.jpg')) {
+                          e.currentTarget.src = '/mobilelegends.jpg';
+                        }
+                      }}
+                    />
                   </div>
                   <h3 className="roblox-card-title">{pkg.name}</h3>
                   <span className="roblox-card-symbol">({pkg.breakdown})</span>

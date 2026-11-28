@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { formatRupiah } from '../utils/format';
 
+export const MLBB_DIAMOND_IMAGE_URL =
+  'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSW81YcqpIwI4cikkUsKf6j6jzJa8YL1ggGVbGhoIGryA&s=10';
+
 export const MLBB_PACKAGES = [
   { id: '10d', amount: 10, base: 9, bonus: 1, name: '10 Diamonds', breakdown: '9+1 Bonus', price: 5000, category: 'hemat', badge: 'Termurah', badgeClass: 'badge-bestseller' },
   { id: '113d', amount: 113, base: 102, bonus: 11, name: '113 Diamonds', breakdown: '102+11 Bonus', price: 36000, category: 'hemat', badge: 'Populer', badgeClass: 'badge-flash' },
@@ -224,7 +227,17 @@ export default function MobileLegendsBuyModal({
         {/* Modal Header */}
         <div className="modal-header-centered roblox-modal-header mlbb-modal-header">
           <div className="trx-header-icon-wrap mlbb-header-icon">
-            <i className="fa-solid fa-gem"></i>
+            <img
+              src={MLBB_DIAMOND_IMAGE_URL}
+              alt="Mobile Legends Diamonds"
+              className="mlbb-card-photo-img"
+              referrerPolicy="no-referrer"
+              onError={(e) => {
+                if (!e.currentTarget.src.endsWith('/mobilelegends.jpg')) {
+                  e.currentTarget.src = '/mobilelegends.jpg';
+                }
+              }}
+            />
           </div>
           <span className="modal-tag mlbb-modal-tag">
             MOBILE LEGENDS INDONESIA • 24 JAM PROSES INSTANT
