@@ -35,25 +35,41 @@ async function fetchWithRetry(url, options, maxRetries = 2) {
   return { success: false };
 }
 
+function invalidateInFlightPath(cleanPath) {
+  for (const cachedKey of inFlightReads.keys()) {
+    if (
+      cachedKey === cleanPath ||
+      cleanPath.startsWith(`${cachedKey}/`) ||
+      cachedKey.startsWith(`${cleanPath}/`)
+    ) {
+      inFlightReads.delete(cachedKey);
+    }
+  }
+}
+
 // 1. Simpan Data ke Firebase (Set / Overwrite with Retry)
 export async function writeToFirebase(path, data) {
   const cleanPath = path.replace(/^\/+|\/+$/g, '');
+  invalidateInFlightPath(cleanPath);
   const result = await fetchWithRetry(`${FIREBASE_DB_URL}/${cleanPath}.json`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data)
   });
+  invalidateInFlightPath(cleanPath);
   return { success: result.success };
 }
 
 // 2. Update Parsial Data ke Firebase (Patch with Retry)
 export async function updateInFirebase(path, partialData) {
   const cleanPath = path.replace(/^\/+|\/+$/g, '');
+  invalidateInFlightPath(cleanPath);
   const result = await fetchWithRetry(`${FIREBASE_DB_URL}/${cleanPath}.json`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(partialData)
   });
+  invalidateInFlightPath(cleanPath);
   return { success: result.success };
 }
 
@@ -85,8 +101,7 @@ export async function readFromFirebase(path) {
       return undefined;
     } finally {
       clearTimeout(timeoutId);
-      // Release in-flight lock after small window
-      setTimeout(() => inFlightReads.delete(cleanPath), 100);
+      inFlightReads.delete(cleanPath);
     }
   })();
 
@@ -97,9 +112,11 @@ export async function readFromFirebase(path) {
 // 4. Hapus Data dari Firebase (Delete with Retry)
 export async function deleteFromFirebase(path) {
   const cleanPath = path.replace(/^\/+|\/+$/g, '');
+  invalidateInFlightPath(cleanPath);
   const result = await fetchWithRetry(`${FIREBASE_DB_URL}/${cleanPath}.json`, {
     method: 'DELETE'
   });
+  invalidateInFlightPath(cleanPath);
   return { success: result.success };
 }
 

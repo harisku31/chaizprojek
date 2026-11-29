@@ -1233,21 +1233,33 @@ export async function recordUserLogin(user) {
   const userId = getUniqueUserId(user);
   const nowIso = new Date().toISOString();
 
-  // 1. Update / Insert to Registered Users Directory
+  // 1. Update / Insert to Registered Users Directory (merge cloud record if fresh browser/device)
   const users = getRegisteredUsers();
-  const existingIndex = users.findIndex((u) => u.id === userId);
+  let existingIndex = users.findIndex((u) => u.id === userId);
+  let cloudExisting = null;
+  if (existingIndex === -1) {
+    try {
+      cloudExisting = await readFromFirebase(`${FIREBASE_PATH_USERS}/${userId}`).catch(() => null);
+    } catch {}
+  }
 
   let userRecord;
   if (existingIndex !== -1) {
+    const prev = users[existingIndex];
     userRecord = {
-      ...users[existingIndex],
-      name: user.name || users[existingIndex].name,
-      email: user.email || users[existingIndex].email,
-      picture: user.picture || users[existingIndex].picture,
+      ...prev,
+      name: user.name || prev.name,
+      email: user.email || prev.email,
+      picture: user.picture || prev.picture,
+      username: user.username || prev.username || null,
+      usernameLower: user.usernameLower || prev.usernameLower || null,
+      usernameVerified: Boolean(user.usernameVerified || prev.usernameVerified),
+      whatsapp: user.whatsapp || prev.whatsapp || null,
+      chaizMoney: prev.chaizMoney != null ? Number(prev.chaizMoney) : (Number(user.chaizMoney) || 0),
       sessionStatus: 'logged_in', // Status Sesi: Masih Login
       lastHeartbeat: Date.now(), // Online
       lastActiveTime: nowIso,
-      loginCount: (users[existingIndex].loginCount || 1) + 1,
+      loginCount: (prev.loginCount || 1) + 1,
       deviceType: device.type,
       os: device.os,
       browser,
@@ -1255,31 +1267,38 @@ export async function recordUserLogin(user) {
     };
     users[existingIndex] = userRecord;
   } else {
+    const base = cloudExisting || {};
     userRecord = {
+      ...base,
       id: userId,
-      name: user.name || 'Pengguna Chaiz',
-      email: user.email || 'tanpa_email@chaizstore.id',
-      picture: user.picture || null,
+      name: user.name || base.name || 'Pengguna Chaiz',
+      email: user.email || base.email || 'tanpa_email@chaizstore.id',
+      picture: user.picture || base.picture || null,
+      username: user.username || base.username || null,
+      usernameLower: user.usernameLower || base.usernameLower || null,
+      usernameVerified: Boolean(user.usernameVerified || base.usernameVerified),
+      whatsapp: user.whatsapp || base.whatsapp || null,
+      chaizMoney: base.chaizMoney != null ? Number(base.chaizMoney) : (Number(user.chaizMoney) || 0),
       sessionStatus: 'logged_in', // Status Sesi: Masih Login
       lastHeartbeat: Date.now(), // Online
-      firstLoginTime: nowIso,
+      firstLoginTime: base.firstLoginTime || nowIso,
       lastActiveTime: nowIso,
-      loginCount: 1,
-      activitiesCount: 1,
+      loginCount: (Number(base.loginCount) || 0) + 1,
+      activitiesCount: (Number(base.activitiesCount) || 0) + 1,
       deviceType: device.type,
       os: device.os,
       isMobile: device.isMobile,
       browser,
-      banStatus: null,
+      banStatus: base.banStatus || null,
       lastActivitySummary: 'Login ke akun toko'
     };
     users.unshift(userRecord);
   }
   saveRegisteredUsers(users);
 
-  // Sync atomic ke Firebase Cloud Realtime Database & Dedicated SQL Backend
+  // Sync atomic ke Firebase Cloud Realtime Database (PATCH/update agar field sensitif tetap aman) & Dedicated SQL Backend
   try {
-    writeToFirebase(`${FIREBASE_PATH_USERS}/${userId}`, userRecord).catch(() => {});
+    updateInFirebase(`${FIREBASE_PATH_USERS}/${userId}`, userRecord).catch(() => {});
     saveUserToSql(userRecord).catch(() => {});
   } catch (e) {}
 

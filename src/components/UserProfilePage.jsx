@@ -20,6 +20,15 @@ import {
 } from '../utils/qrisGateway';
 import { playUserSuccessSound, playUserRejectSound } from '../utils/audioNotification';
 import {
+  MIN_PASSWORD_LENGTH,
+  normalizeUsername,
+  setupUsernamePasswordVerification,
+  verifyCurrentUserPassword,
+  changeVerifiedPassword,
+  migrateVerifiedUsername,
+  syncAuthVerificationState
+} from '../utils/userAuth';
+import {
   getUserStore,
   registerUserStore,
   updateUserStore,
@@ -46,6 +55,28 @@ export default function UserProfilePage({
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
   const [isTopUpMoneyModalOpen, setIsTopUpMoneyModalOpen] = useState(false);
   const [isCompressingProof, setIsCompressingProof] = useState(false);
+
+  // Username & Password Verification Modal State
+  const [isVerifyUsernameModalOpen, setIsVerifyUsernameModalOpen] = useState(false);
+  const [verifyUsernameInput, setVerifyUsernameInput] = useState('');
+  const [verifyPasswordInput, setVerifyPasswordInput] = useState('');
+  const [verifyConfirmPasswordInput, setVerifyConfirmPasswordInput] = useState('');
+  const [showVerifyPw1, setShowVerifyPw1] = useState(false);
+  const [showVerifyPw2, setShowVerifyPw2] = useState(false);
+  const [verifyAuthError, setVerifyAuthError] = useState('');
+  const [isSubmittingVerifyAuth, setIsSubmittingVerifyAuth] = useState(false);
+
+  // Change Password (Verifikasi Password Saat Ini -> Baru Bisa Ubah) Modal State
+  const [isChangePwModalOpen, setIsChangePwModalOpen] = useState(false);
+  const [changePwStep, setChangePwStep] = useState('verify'); // 'verify' | 'update'
+  const [currentPwInput, setCurrentPwInput] = useState('');
+  const [showCurrentPw, setShowCurrentPw] = useState(false);
+  const [newPwInput, setNewPwInput] = useState('');
+  const [confirmNewPwInput, setConfirmNewPwInput] = useState('');
+  const [showNewPw1, setShowNewPw1] = useState(false);
+  const [showNewPw2, setShowNewPw2] = useState(false);
+  const [changePwError, setChangePwError] = useState('');
+  const [isSubmittingChangePw, setIsSubmittingChangePw] = useState(false);
 
   // Form Fields
   const [editUsername, setEditUsername] = useState(
@@ -541,25 +572,158 @@ export default function UserProfilePage({
     setIsAvatarModalOpen(false);
   };
 
+  // Sinkronkan status verifikasi username & password dari Cloud jika user baru login ulang
+  useEffect(() => {
+    if (!authUser || authUser.usernameVerified) return undefined;
+    let active = true;
+    syncAuthVerificationState(authUser)
+      .then((verifiedState) => {
+        if (active && verifiedState?.usernameVerified) {
+          onUpdateUser?.(verifiedState);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [authUser?.id, authUser?.usernameVerified]);
+
   // Handle Save Edit Profile
-  const handleSaveProfile = (e) => {
+  const handleSaveProfile = async (e) => {
     e.preventDefault();
-    const cleanUsername = editUsername.trim().replace(/^@+/, '').replace(/[^a-zA-Z0-9_.-]/g, '');
+    const cleanUsername = normalizeUsername(editUsername);
     const cleanWa = editWhatsApp.trim().replace(/[^0-9+]/g, '');
 
-    if (!cleanUsername) {
-      onShowToast?.('Username tidak boleh kosong!', 'fa-triangle-exclamation text-warning');
+    if (!cleanUsername || cleanUsername.length < 3) {
+      onShowToast?.('Username minimal 3 karakter!', 'fa-triangle-exclamation text-warning');
       return;
+    }
+
+    const oldUsername =
+      authUser?.username ||
+      (authUser?.name ? authUser.name.toLowerCase().replace(/[^a-z0-9]/g, '_') : '');
+
+    if (authUser?.usernameVerified && oldUsername.toLowerCase() !== cleanUsername.toLowerCase()) {
+      const migRes = await migrateVerifiedUsername(authUser, oldUsername, cleanUsername);
+      if (!migRes.success) {
+        onShowToast?.(migRes.message || 'Username sudah dipakai pengguna lain.', 'fa-triangle-exclamation text-warning');
+        return;
+      }
     }
 
     onUpdateUser?.({
       username: cleanUsername,
+      usernameLower: cleanUsername.toLowerCase(),
       whatsapp: cleanWa,
       phone: cleanWa
     });
 
     setIsEditModalOpen(false);
     onShowToast?.('Profil Anda berhasil diperbarui!', 'fa-circle-check text-success');
+  };
+
+  // Handle Verifikasi Username & Password Login
+  const handleOpenVerifyUsernameModal = () => {
+    const fallbackHandle =
+      authUser?.username ||
+      (authUser?.name ? authUser.name.toLowerCase().replace(/[^a-z0-9]/g, '_') : '');
+    setVerifyUsernameInput(fallbackHandle);
+    setVerifyPasswordInput('');
+    setVerifyConfirmPasswordInput('');
+    setShowVerifyPw1(false);
+    setShowVerifyPw2(false);
+    setVerifyAuthError('');
+    setIsVerifyUsernameModalOpen(true);
+  };
+
+  const handleSubmitVerifyUsername = async (e) => {
+    e.preventDefault();
+    setVerifyAuthError('');
+    setIsSubmittingVerifyAuth(true);
+    try {
+      const res = await setupUsernamePasswordVerification(authUser, {
+        username: verifyUsernameInput,
+        password: verifyPasswordInput,
+        confirmPassword: verifyConfirmPasswordInput
+      });
+      setIsSubmittingVerifyAuth(false);
+      if (!res.success) {
+        setVerifyAuthError(res.message || 'Gagal memverifikasi username dan password.');
+        return;
+      }
+      onUpdateUser?.(res.updatedUserFields);
+      setIsVerifyUsernameModalOpen(false);
+      setVerifyPasswordInput('');
+      setVerifyConfirmPasswordInput('');
+      playUserSuccessSound();
+      onShowToast?.(
+        `✅ @${res.updatedUserFields.username} terverifikasi! Anda sekarang bisa login pakai username & password.`,
+        'fa-shield-check text-success'
+      );
+    } catch {
+      setIsSubmittingVerifyAuth(false);
+      setVerifyAuthError('Terjadi kendala saat menyimpan verifikasi. Coba lagi.');
+    }
+  };
+
+  // Handle Ubah Password (Step 1: Tulis Password Sekarang -> Step 2: Jika Benar Baru Bisa Ubah Min 8 Karakter)
+  const handleOpenChangePasswordModal = () => {
+    setChangePwStep('verify');
+    setCurrentPwInput('');
+    setShowCurrentPw(false);
+    setNewPwInput('');
+    setConfirmNewPwInput('');
+    setShowNewPw1(false);
+    setShowNewPw2(false);
+    setChangePwError('');
+    setIsChangePwModalOpen(true);
+  };
+
+  const handleVerifyCurrentPwStep = async (e) => {
+    e.preventDefault();
+    setChangePwError('');
+    setIsSubmittingChangePw(true);
+    try {
+      const check = await verifyCurrentUserPassword(authUser, currentPwInput);
+      setIsSubmittingChangePw(false);
+      if (!check.valid) {
+        setChangePwError(check.message || 'Password salah! Tulis password Anda yang benar.');
+        return;
+      }
+      setChangePwStep('update');
+      setChangePwError('');
+    } catch {
+      setIsSubmittingChangePw(false);
+      setChangePwError('Gagal memeriksa password. Coba lagi.');
+    }
+  };
+
+  const handleSubmitNewPassword = async (e) => {
+    e.preventDefault();
+    setChangePwError('');
+    setIsSubmittingChangePw(true);
+    try {
+      const res = await changeVerifiedPassword(authUser, {
+        currentPassword: currentPwInput,
+        newPassword: newPwInput,
+        confirmPassword: confirmNewPwInput
+      });
+      setIsSubmittingChangePw(false);
+      if (!res.success) {
+        setChangePwError(res.message || 'Gagal mengubah password.');
+        return;
+      }
+      onUpdateUser?.(res.updatedUserFields);
+      setIsChangePwModalOpen(false);
+      setCurrentPwInput('');
+      setNewPwInput('');
+      setConfirmNewPwInput('');
+      playUserSuccessSound();
+      onShowToast?.('🔒 Password berhasil diperbarui!', 'fa-lock text-success');
+    } catch {
+      setIsSubmittingChangePw(false);
+      setChangePwError('Terjadi kendala saat memperbarui password.');
+    }
   };
 
   // =========================================================================
@@ -1050,7 +1214,18 @@ export default function UserProfilePage({
                 <div className="profile-id-details">
                   {/* Di bawah ada username */}
                   <div className="id-field-group">
-                    <span className="field-label">Username</span>
+                    <div className="field-label-row">
+                      <span className="field-label">Username</span>
+                      {authUser.usernameVerified ? (
+                        <span className="username-status-badge verified">
+                          <i className="fa-solid fa-circle-check"></i> Terverifikasi
+                        </span>
+                      ) : (
+                        <span className="username-status-badge unverified">
+                          <i className="fa-solid fa-circle-exclamation"></i> Belum Verifikasi Login
+                        </span>
+                      )}
+                    </div>
                     <div className="field-value-pill">
                       <i className="fa-solid fa-at text-cyan"></i>
                       <strong className="field-text">@{displayUsername}</strong>
@@ -1062,7 +1237,33 @@ export default function UserProfilePage({
                       >
                         <i className={`fa-solid ${copiedField === 'Username' ? 'fa-check text-success' : 'fa-copy'}`}></i>
                       </button>
+                      {!authUser.usernameVerified && (
+                        <button
+                          type="button"
+                          className="btn-verify-username-inline"
+                          onClick={handleOpenVerifyUsernameModal}
+                          title="Verifikasi Username & buat Password Login (minimal 8 karakter)"
+                        >
+                          <i className="fa-solid fa-shield-halved"></i>
+                          <span>Verifikasi</span>
+                        </button>
+                      )}
                     </div>
+                    {authUser.usernameVerified && (
+                      <div className="username-security-actions-row">
+                        <span className="username-login-ready-hint">
+                          <i className="fa-solid fa-key text-emerald"></i> Bisa login pakai @username &amp; password
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-change-pw-inline"
+                          onClick={handleOpenChangePasswordModal}
+                        >
+                          <i className="fa-solid fa-lock"></i>
+                          <span>Ubah Password</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   {/* Di bawah ada nama gmail */}
@@ -1403,6 +1604,15 @@ export default function UserProfilePage({
 
                   <div className="security-row">
                     <span className="sec-label">
+                      <i className="fa-solid fa-user-shield text-cyan"></i> Login Username &amp; Password:
+                    </span>
+                    <strong className="sec-val" style={{ color: authUser.usernameVerified ? '#34d399' : '#fbbf24' }}>
+                      {authUser.usernameVerified ? `Aktif (@${displayUsername})` : 'Belum Diverifikasi'}
+                    </strong>
+                  </div>
+
+                  <div className="security-row">
+                    <span className="sec-label">
                       <i className="fa-solid fa-signal text-success"></i> Status Sesi:
                     </span>
                     <span className="sec-val text-success">
@@ -1411,7 +1621,27 @@ export default function UserProfilePage({
                   </div>
                 </div>
 
-                <div className="security-card-footer">
+                <div className="security-card-footer" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {authUser.usernameVerified ? (
+                    <button
+                      type="button"
+                      className="btn-open-edit-profile"
+                      onClick={handleOpenChangePasswordModal}
+                    >
+                      <i className="fa-solid fa-lock"></i>
+                      <span>Ubah Password Akun</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-open-edit-profile"
+                      onClick={handleOpenVerifyUsernameModal}
+                    >
+                      <i className="fa-solid fa-shield-halved"></i>
+                      <span>Verifikasi Username &amp; Password</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     className="btn-logout-account"
@@ -2998,6 +3228,370 @@ export default function UserProfilePage({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================ */}
+      {/* 9. MODAL VERIFIKASI USERNAME & PASSWORD LOGIN (#profile)      */}
+      {/* ============================================================ */}
+      {isVerifyUsernameModalOpen && (
+        <div className="profile-modal-overlay" style={{ display: 'flex' }}>
+          <div
+            className="profile-modal-backdrop"
+            onClick={() => !isSubmittingVerifyAuth && setIsVerifyUsernameModalOpen(false)}
+          ></div>
+          <div className="profile-edit-modal-card">
+            <div className="modal-top-bar">
+              <div className="modal-title-wrap">
+                <i className="fa-solid fa-shield-halved text-cyan"></i>
+                <h3>Verifikasi Username &amp; Password</h3>
+              </div>
+              <button
+                type="button"
+                className="btn-modal-close"
+                onClick={() => !isSubmittingVerifyAuth && setIsVerifyUsernameModalOpen(false)}
+              >
+                <i className="fa-solid fa-xmark"></i>
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitVerifyUsername} className="profile-edit-form">
+              <div className="pw-auth-step-box">
+                <i className="fa-solid fa-circle-info text-cyan" style={{ marginRight: '6px' }}></i>
+                Daftarkan <strong>@username</strong> &amp; <strong>password</strong> agar Anda tetap bisa masuk ke akun ini setelah Logout tanpa harus login Google ulang.
+              </div>
+
+              <div className="form-group-item">
+                <label className="form-item-label" htmlFor="verifyUsernameField">
+                  <i className="fa-solid fa-at text-cyan"></i>
+                  <span>Username</span>
+                </label>
+                <div className="input-with-icon">
+                  <span className="input-icon-prefix">@</span>
+                  <input
+                    id="verifyUsernameField"
+                    type="text"
+                    className="form-input-styled"
+                    placeholder="Contoh: chaiz_user99"
+                    value={verifyUsernameInput}
+                    onChange={(e) => setVerifyUsernameInput(e.target.value)}
+                    autoComplete="username"
+                    required
+                  />
+                </div>
+                <small className="form-hint-text">
+                  Minimal 3 karakter (huruf, angka, garis bawah `_`, titik `.`, atau strip `-`).
+                </small>
+              </div>
+
+              <div className="form-group-item">
+                <label className="form-item-label" htmlFor="verifyPwField1">
+                  <i className="fa-solid fa-lock text-cyan"></i>
+                  <span>Password (Minimal {MIN_PASSWORD_LENGTH} Karakter)</span>
+                </label>
+                <div className="input-with-icon">
+                  <span className="input-icon-prefix">
+                    <i className="fa-solid fa-key"></i>
+                  </span>
+                  <input
+                    id="verifyPwField1"
+                    type={showVerifyPw1 ? 'text' : 'password'}
+                    className="form-input-styled has-eye"
+                    placeholder={`Masukkan password (min. ${MIN_PASSWORD_LENGTH} karakter)`}
+                    value={verifyPasswordInput}
+                    onChange={(e) => setVerifyPasswordInput(e.target.value)}
+                    autoComplete="new-password"
+                    minLength={MIN_PASSWORD_LENGTH}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="pw-eye-toggle-btn"
+                    onClick={() => setShowVerifyPw1(!showVerifyPw1)}
+                    aria-label="Lihat Password"
+                  >
+                    <i className={showVerifyPw1 ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye'}></i>
+                  </button>
+                </div>
+                <div className="pw-rule-status-row">
+                  <span className={`pw-rule-chip ${verifyPasswordInput.length >= MIN_PASSWORD_LENGTH ? 'ok' : 'pending'}`}>
+                    <i className={verifyPasswordInput.length >= MIN_PASSWORD_LENGTH ? 'fa-solid fa-circle-check' : 'fa-regular fa-circle'}></i>
+                    Minimal {MIN_PASSWORD_LENGTH} karakter ({verifyPasswordInput.length}/{MIN_PASSWORD_LENGTH})
+                  </span>
+                </div>
+              </div>
+
+              <div className="form-group-item">
+                <label className="form-item-label" htmlFor="verifyPwField2">
+                  <i className="fa-solid fa-lock text-cyan"></i>
+                  <span>Konfirmasi Password Kedua</span>
+                </label>
+                <div className="input-with-icon">
+                  <span className="input-icon-prefix">
+                    <i className="fa-solid fa-check-double"></i>
+                  </span>
+                  <input
+                    id="verifyPwField2"
+                    type={showVerifyPw2 ? 'text' : 'password'}
+                    className="form-input-styled has-eye"
+                    placeholder="Ketik ulang password yang sama"
+                    value={verifyConfirmPasswordInput}
+                    onChange={(e) => setVerifyConfirmPasswordInput(e.target.value)}
+                    autoComplete="new-password"
+                    minLength={MIN_PASSWORD_LENGTH}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="pw-eye-toggle-btn"
+                    onClick={() => setShowVerifyPw2(!showVerifyPw2)}
+                    aria-label="Lihat Konfirmasi Password"
+                  >
+                    <i className={showVerifyPw2 ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye'}></i>
+                  </button>
+                </div>
+                {verifyConfirmPasswordInput.length > 0 && (
+                  <div className="pw-rule-status-row">
+                    <span className={`pw-rule-chip ${verifyPasswordInput === verifyConfirmPasswordInput ? 'ok' : 'mismatch'}`}>
+                      <i className={verifyPasswordInput === verifyConfirmPasswordInput ? 'fa-solid fa-circle-check' : 'fa-solid fa-circle-xmark'}></i>
+                      {verifyPasswordInput === verifyConfirmPasswordInput ? 'Password cocok' : 'Password kedua belum sama'}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {verifyAuthError && (
+                <div className="pw-auth-alert-error">
+                  <i className="fa-solid fa-triangle-exclamation"></i>
+                  <span>{verifyAuthError}</span>
+                </div>
+              )}
+
+              <div className="form-actions-row">
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={() => setIsVerifyUsernameModalOpen(false)}
+                  disabled={isSubmittingVerifyAuth}
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-save-profile"
+                  disabled={isSubmittingVerifyAuth}
+                >
+                  <i className={isSubmittingVerifyAuth ? 'fa-solid fa-spinner fa-spin' : 'fa-solid fa-shield-check'}></i>
+                  <span>{isSubmittingVerifyAuth ? 'Menyimpan...' : 'Verifikasi & Simpan'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================ */}
+      {/* 10. MODAL UBAH PASSWORD (VERIFIKASI PASSWORD LAMA DULU)       */}
+      {/* ============================================================ */}
+      {isChangePwModalOpen && (
+        <div className="profile-modal-overlay" style={{ display: 'flex' }}>
+          <div
+            className="profile-modal-backdrop"
+            onClick={() => !isSubmittingChangePw && setIsChangePwModalOpen(false)}
+          ></div>
+          <div className="profile-edit-modal-card">
+            <div className="modal-top-bar">
+              <div className="modal-title-wrap">
+                <i className="fa-solid fa-key text-cyan"></i>
+                <h3>Ubah Password Akun</h3>
+              </div>
+              <button
+                type="button"
+                className="btn-modal-close"
+                onClick={() => !isSubmittingChangePw && setIsChangePwModalOpen(false)}
+              >
+                <i className="fa-solid fa-xmark"></i>
+              </button>
+            </div>
+
+            {changePwStep === 'verify' ? (
+              <form onSubmit={handleVerifyCurrentPwStep} className="profile-edit-form">
+                <div className="pw-auth-step-box">
+                  <i className="fa-solid fa-shield-halved text-cyan" style={{ marginRight: '6px' }}></i>
+                  Langkah 1 dari 2: <strong>Tulis password Anda saat ini</strong> terlebih dahulu. Jika password benar, menu pengubahan password baru akan terbuka.
+                </div>
+
+                <div className="form-group-item">
+                  <label className="form-item-label" htmlFor="currentPwVerifyField">
+                    <i className="fa-solid fa-lock text-cyan"></i>
+                    <span>Password Saat Ini (@{displayUsername})</span>
+                  </label>
+                  <div className="input-with-icon">
+                    <span className="input-icon-prefix">
+                      <i className="fa-solid fa-key"></i>
+                    </span>
+                    <input
+                      id="currentPwVerifyField"
+                      type={showCurrentPw ? 'text' : 'password'}
+                      className="form-input-styled has-eye"
+                      placeholder="Tulis password Anda sekarang"
+                      value={currentPwInput}
+                      onChange={(e) => setCurrentPwInput(e.target.value)}
+                      autoComplete="current-password"
+                      autoFocus
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="pw-eye-toggle-btn"
+                      onClick={() => setShowCurrentPw(!showCurrentPw)}
+                      aria-label="Lihat Password"
+                    >
+                      <i className={showCurrentPw ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye'}></i>
+                    </button>
+                  </div>
+                </div>
+
+                {changePwError && (
+                  <div className="pw-auth-alert-error">
+                    <i className="fa-solid fa-triangle-exclamation"></i>
+                    <span>{changePwError}</span>
+                  </div>
+                )}
+
+                <div className="form-actions-row">
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => setIsChangePwModalOpen(false)}
+                    disabled={isSubmittingChangePw}
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-save-profile"
+                    disabled={isSubmittingChangePw}
+                  >
+                    <i className={isSubmittingChangePw ? 'fa-solid fa-spinner fa-spin' : 'fa-solid fa-unlock-keyhole'}></i>
+                    <span>{isSubmittingChangePw ? 'Memeriksa...' : 'Cek Password'}</span>
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={handleSubmitNewPassword} className="profile-edit-form">
+                <div className="pw-auth-verified-banner">
+                  <i className="fa-solid fa-circle-check"></i>
+                  <span>
+                    Password Anda terkonfirmasi benar! Silakan buat password baru (minimal {MIN_PASSWORD_LENGTH} karakter).
+                  </span>
+                </div>
+
+                <div className="form-group-item">
+                  <label className="form-item-label" htmlFor="newPwField1">
+                    <i className="fa-solid fa-lock text-cyan"></i>
+                    <span>Password Baru (Minimal {MIN_PASSWORD_LENGTH} Karakter)</span>
+                  </label>
+                  <div className="input-with-icon">
+                    <span className="input-icon-prefix">
+                      <i className="fa-solid fa-key"></i>
+                    </span>
+                    <input
+                      id="newPwField1"
+                      type={showNewPw1 ? 'text' : 'password'}
+                      className="form-input-styled has-eye"
+                      placeholder={`Masukkan password baru (min. ${MIN_PASSWORD_LENGTH} karakter)`}
+                      value={newPwInput}
+                      onChange={(e) => setNewPwInput(e.target.value)}
+                      autoComplete="new-password"
+                      minLength={MIN_PASSWORD_LENGTH}
+                      autoFocus
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="pw-eye-toggle-btn"
+                      onClick={() => setShowNewPw1(!showNewPw1)}
+                      aria-label="Lihat Password Baru"
+                    >
+                      <i className={showNewPw1 ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye'}></i>
+                    </button>
+                  </div>
+                  <div className="pw-rule-status-row">
+                    <span className={`pw-rule-chip ${newPwInput.length >= MIN_PASSWORD_LENGTH ? 'ok' : 'pending'}`}>
+                      <i className={newPwInput.length >= MIN_PASSWORD_LENGTH ? 'fa-solid fa-circle-check' : 'fa-regular fa-circle'}></i>
+                      Minimal {MIN_PASSWORD_LENGTH} karakter ({newPwInput.length}/{MIN_PASSWORD_LENGTH})
+                    </span>
+                  </div>
+                </div>
+
+                <div className="form-group-item">
+                  <label className="form-item-label" htmlFor="newPwField2">
+                    <i className="fa-solid fa-lock text-cyan"></i>
+                    <span>Konfirmasi Password Baru (Password Kedua)</span>
+                  </label>
+                  <div className="input-with-icon">
+                    <span className="input-icon-prefix">
+                      <i className="fa-solid fa-check-double"></i>
+                    </span>
+                    <input
+                      id="newPwField2"
+                      type={showNewPw2 ? 'text' : 'password'}
+                      className="form-input-styled has-eye"
+                      placeholder="Ketik ulang password baru"
+                      value={confirmNewPwInput}
+                      onChange={(e) => setConfirmNewPwInput(e.target.value)}
+                      autoComplete="new-password"
+                      minLength={MIN_PASSWORD_LENGTH}
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="pw-eye-toggle-btn"
+                      onClick={() => setShowNewPw2(!showNewPw2)}
+                      aria-label="Lihat Konfirmasi Password Baru"
+                    >
+                      <i className={showNewPw2 ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye'}></i>
+                    </button>
+                  </div>
+                  {confirmNewPwInput.length > 0 && (
+                    <div className="pw-rule-status-row">
+                      <span className={`pw-rule-chip ${newPwInput === confirmNewPwInput ? 'ok' : 'mismatch'}`}>
+                        <i className={newPwInput === confirmNewPwInput ? 'fa-solid fa-circle-check' : 'fa-solid fa-circle-xmark'}></i>
+                        {newPwInput === confirmNewPwInput ? 'Password cocok' : 'Password kedua belum sama'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {changePwError && (
+                  <div className="pw-auth-alert-error">
+                    <i className="fa-solid fa-triangle-exclamation"></i>
+                    <span>{changePwError}</span>
+                  </div>
+                )}
+
+                <div className="form-actions-row">
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    onClick={() => setIsChangePwModalOpen(false)}
+                    disabled={isSubmittingChangePw}
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-save-profile"
+                    disabled={isSubmittingChangePw}
+                  >
+                    <i className={isSubmittingChangePw ? 'fa-solid fa-spinner fa-spin' : 'fa-solid fa-floppy-disk'}></i>
+                    <span>{isSubmittingChangePw ? 'Menyimpan...' : 'Simpan Password Baru'}</span>
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

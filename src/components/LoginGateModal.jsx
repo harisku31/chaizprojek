@@ -6,6 +6,7 @@ import {
   isIpAddressHostname
 } from '../utils/googleAuth';
 import { MEMBER_CREDENTIALS } from '../data/config';
+import { loginWithUsernameCredentials } from '../utils/userAuth';
 
 export default function LoginGateModal({
   isOpen,
@@ -14,6 +15,7 @@ export default function LoginGateModal({
   onShowToast
 }) {
   const [isProcessingGoogle, setIsProcessingGoogle] = useState(false);
+  const [isProcessingMember, setIsProcessingMember] = useState(false);
   const [authError, setAuthError] = useState('');
   const [memberUser, setMemberUser] = useState('');
   const [memberPass, setMemberPass] = useState('');
@@ -63,42 +65,66 @@ export default function LoginGateModal({
     });
   };
 
-  // 2. Handle Login Akun Khusus (Pajangan & Verifikasi Khusus - Rahasia / Tanpa Contoh)
-  const handleMemberSubmit = (e) => {
+  // 2. Handle Login Username Terverifikasi (#profile) & Akun Khusus
+  const handleMemberSubmit = async (e) => {
     e.preventDefault();
     setMemberError('');
 
-    const trimmedUser = memberUser.trim().toLowerCase();
+    const trimmedUser = memberUser.trim().replace(/^@+/, '').toLowerCase();
     const trimmedPass = memberPass.trim();
 
     if (!trimmedUser || !trimmedPass) {
-      setMemberError('Harap isi username dan password khusus.');
+      setMemberError('Harap isi username dan password Anda.');
       return;
     }
 
-    const found = MEMBER_CREDENTIALS.find(
+    // 2A. Cek Akun Khusus terlebih dahulu
+    const foundMember = MEMBER_CREDENTIALS.find(
       (m) =>
         m.username.toLowerCase() === trimmedUser &&
         m.password === trimmedPass
     );
 
-    if (found) {
+    if (foundMember) {
       const user = {
         role: 'member',
-        name: found.name,
-        email: `${found.username}@chaizstore.id`,
-        avatarLetter: found.name.charAt(0).toUpperCase(),
+        name: foundMember.name,
+        username: foundMember.username,
+        email: `${foundMember.username}@chaizstore.id`,
+        avatarLetter: foundMember.name.charAt(0).toUpperCase(),
         isMember: true,
         isGoogle: false,
-        badge: found.badge || 'Akun Khusus',
+        badge: foundMember.badge || 'Akun Khusus',
         loginTime: new Date().toISOString()
       };
       onLoginSuccess(user);
       onClose();
-      onShowToast(`Selamat datang kembali, ${found.name}!`, 'fa-crown text-warning');
-    } else {
-      // Pesan error umum tanpa membocorkan kredensial apa pun
-      setMemberError('Username atau password khusus tidak sesuai.');
+      onShowToast(`Selamat datang kembali, ${foundMember.name}!`, 'fa-crown text-warning');
+      return;
+    }
+
+    // 2B. Cek Akun Pengguna yang sudah Verifikasi Username & Password di #profile
+    setIsProcessingMember(true);
+    try {
+      const res = await loginWithUsernameCredentials(trimmedUser, trimmedPass);
+      setIsProcessingMember(false);
+
+      if (res.matched && res.user) {
+        onLoginSuccess(res.user);
+        onClose();
+        if (!res.banned) {
+          onShowToast(
+            `Selamat datang kembali, @${res.user.username || trimmedUser}!`,
+            'fa-circle-check text-success'
+          );
+        }
+        return;
+      }
+
+      setMemberError(res.message || 'Username atau password tidak sesuai.');
+    } catch {
+      setIsProcessingMember(false);
+      setMemberError('Terjadi kendala saat memeriksa akun. Coba lagi.');
     }
   };
 
@@ -387,17 +413,17 @@ export default function LoginGateModal({
 
         {/* PEMISAH (DIVIDER) */}
         <div className="login-gate-divider">
-          <span>atau masuk akun khusus</span>
+          <span>atau masuk dengan Username</span>
         </div>
 
-        {/* 2. FORM LOGIN USERNAME & PASSWORD KHUSUS (PAJANGAN/INTERNAL - RAHASIA) */}
+        {/* 2. FORM LOGIN USERNAME TERVERIFIKASI / AKUN KHUSUS */}
         <form onSubmit={handleMemberSubmit} className="login-special-form">
           <div className="special-input-group">
-            <i className="fa-solid fa-user special-input-icon"></i>
+            <i className="fa-solid fa-at special-input-icon"></i>
             <input
               type="text"
               className="special-input-field"
-              placeholder="Username khusus"
+              placeholder="Username (contoh: @username)"
               value={memberUser}
               onChange={(e) => setMemberUser(e.target.value)}
               autoComplete="username"
@@ -410,7 +436,7 @@ export default function LoginGateModal({
             <input
               type={showPassword ? 'text' : 'password'}
               className="special-input-field"
-              placeholder="Password khusus"
+              placeholder="Password"
               value={memberPass}
               onChange={(e) => setMemberPass(e.target.value)}
               autoComplete="current-password"
@@ -433,13 +459,22 @@ export default function LoginGateModal({
             </div>
           )}
 
-          <button type="submit" className="btn-special-submit">
-            <i className="fa-solid fa-shield-halved"></i>
-            <span>Masuk Akun Khusus</span>
+          <button type="submit" className="btn-special-submit" disabled={isProcessingMember}>
+            {isProcessingMember ? (
+              <>
+                <i className="fa-solid fa-circle-notch fa-spin"></i>
+                <span>Memeriksa Akun...</span>
+              </>
+            ) : (
+              <>
+                <i className="fa-solid fa-right-to-bracket"></i>
+                <span>Masuk dengan Username</span>
+              </>
+            )}
           </button>
 
           <p className="special-form-note">
-            <i className="fa-solid fa-lock"></i> Kredensial khusus bersifat privat untuk akses terdaftar.
+            <i className="fa-solid fa-shield-check text-cyan"></i> Sudah verifikasi @username &amp; password di Profil? Masuk di sini.
           </p>
         </form>
 

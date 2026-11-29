@@ -230,6 +230,22 @@ for (const colDef of [
   } catch (_) {}
 }
 
+// Migrasi aman kolom username verification & password auth pada registered_users
+for (const colDef of [
+  'username TEXT',
+  'usernameLower TEXT',
+  'usernameVerified INTEGER DEFAULT 0',
+  'passwordSalt TEXT',
+  'passwordHash TEXT',
+  'passwordUpdatedAt TEXT',
+  'whatsapp TEXT',
+  'chaizMoney REAL DEFAULT 0'
+]) {
+  try {
+    db.exec(`ALTER TABLE registered_users ADD COLUMN ${colDef};`);
+  } catch (_) {}
+}
+
 // Inisialisasi kredensial admin dari environment variables server privat (.env)
 // Password dan username TIDAK PERNAH ditulis dalam kode program.
 try {
@@ -504,11 +520,15 @@ export function saveUser(u) {
       id, name, email, picture, sessionStatus, lastHeartbeat,
       firstLoginTime, lastActiveTime, loginCount, activitiesCount,
       deviceType, os, isMobile, browser, banStatus, lastActivitySummary,
+      username, usernameLower, usernameVerified, passwordSalt, passwordHash, passwordUpdatedAt,
+      whatsapp, chaizMoney,
       createdAt, updatedAt
     ) VALUES (
       ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?,
       ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?,
+      ?, ?,
       ?, ?
     )
     ON CONFLICT(id) DO UPDATE SET
@@ -526,6 +546,14 @@ export function saveUser(u) {
       browser = COALESCE(excluded.browser, registered_users.browser),
       banStatus = excluded.banStatus,
       lastActivitySummary = COALESCE(excluded.lastActivitySummary, registered_users.lastActivitySummary),
+      username = COALESCE(excluded.username, registered_users.username),
+      usernameLower = COALESCE(excluded.usernameLower, registered_users.usernameLower),
+      usernameVerified = CASE WHEN excluded.usernameVerified = 1 THEN 1 ELSE COALESCE(registered_users.usernameVerified, 0) END,
+      passwordSalt = COALESCE(excluded.passwordSalt, registered_users.passwordSalt),
+      passwordHash = COALESCE(excluded.passwordHash, registered_users.passwordHash),
+      passwordUpdatedAt = COALESCE(excluded.passwordUpdatedAt, registered_users.passwordUpdatedAt),
+      whatsapp = COALESCE(excluded.whatsapp, registered_users.whatsapp),
+      chaizMoney = COALESCE(excluded.chaizMoney, registered_users.chaizMoney),
       updatedAt = excluded.updatedAt
   `);
 
@@ -546,6 +574,14 @@ export function saveUser(u) {
     merged.browser || 'Google Chrome',
     banStr,
     merged.lastActivitySummary || 'Login ke toko',
+    merged.username || null,
+    merged.usernameLower || (merged.username ? String(merged.username).toLowerCase() : null),
+    merged.usernameVerified ? 1 : 0,
+    merged.passwordSalt || null,
+    merged.passwordHash || null,
+    merged.passwordUpdatedAt || null,
+    merged.whatsapp || merged.phone || null,
+    merged.chaizMoney != null ? Number(merged.chaizMoney) || 0 : 0,
     merged.createdAt || now,
     now
   );
@@ -568,6 +604,8 @@ function formatUserRow(row) {
   return {
     ...row,
     isMobile: Boolean(row.isMobile),
+    usernameVerified: Boolean(row.usernameVerified),
+    chaizMoney: Number(row.chaizMoney) || 0,
     loginCount: Number(row.loginCount) || 1,
     activitiesCount: Number(row.activitiesCount) || 0,
     lastHeartbeat: Number(row.lastHeartbeat) || 0,

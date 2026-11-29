@@ -67,7 +67,7 @@ import {
   syncUserTransactionsFromCloud,
   listenToUserTransactions
 } from './utils/transactions';
-import { listenToFirebase } from './utils/firebase';
+import { listenToFirebase, updateInFirebase } from './utils/firebase';
 import { syncUserWalletBalance } from './utils/dompet';
 import { syncUserToSql } from './utils/sqlApi';
 import { subscribeUserSocket, subscribeVouchersSocket } from './utils/socketClient';
@@ -863,7 +863,22 @@ export default function App() {
     } catch (e) {
       console.error(e);
     }
-    recordUserLogin(cleanUser);
+    recordUserLogin(cleanUser)
+      .then((syncedRecord) => {
+        if (syncedRecord && !syncedRecord.isBanned) {
+          const restoredFields = {
+            username: syncedRecord.username || cleanUser.username,
+            usernameLower: syncedRecord.usernameLower || cleanUser.usernameLower,
+            usernameVerified: Boolean(syncedRecord.usernameVerified || cleanUser.usernameVerified),
+            whatsapp: syncedRecord.whatsapp || cleanUser.whatsapp,
+            phone: syncedRecord.whatsapp || syncedRecord.phone || cleanUser.phone,
+            chaizMoney:
+              syncedRecord.chaizMoney != null ? Number(syncedRecord.chaizMoney) : cleanUser.chaizMoney
+          };
+          handleUpdateUser(restoredFields);
+        }
+      })
+      .catch(() => {});
     syncUserToSql(cleanUser).catch(() => {});
 
     // Jika ada tindakan tertunda saat memilih produk sebelum login, lanjutkan otomatis!
@@ -964,6 +979,13 @@ export default function App() {
       // Sync to SQL & Firebase in background
       try {
         syncUserToSql(updated).catch(() => {});
+        const myKey = updated.id || getUserKey(updated);
+        if (myKey) {
+          const { passwordHash: _ph, passwordSalt: _ps, ...safeFields } = updatedFields || {};
+          if (Object.keys(safeFields).length > 0) {
+            updateInFirebase(`registered_users/${myKey}`, safeFields).catch(() => {});
+          }
+        }
       } catch (e) {}
 
       return updated;
