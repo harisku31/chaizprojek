@@ -29,6 +29,9 @@ import {
   syncAuthVerificationState
 } from '../utils/userAuth';
 import {
+  SELLER_TERMS,
+  SELLER_CATEGORIES,
+  getAllRegisteredStoresList,
   getUserStore,
   registerUserStore,
   updateUserStore,
@@ -45,6 +48,7 @@ export default function UserProfilePage({
   authUser,
   onUpdateUser,
   onBackToStore,
+  onOpenSellerMarketplace,
   onGoToTransactions,
   onOpenLogin,
   onLogout,
@@ -115,16 +119,21 @@ export default function UserProfilePage({
   // Itemku Seller & Dagangan State
   const [userStore, setUserStore] = useState(null);
   const [sellerProducts, setSellerProducts] = useState([]);
+  const [registeredStoresList, setRegisteredStoresList] = useState(() => getAllRegisteredStoresList());
   const [isStoreRegisterModalOpen, setIsStoreRegisterModalOpen] = useState(false);
   const [isEditStoreModalOpen, setIsEditStoreModalOpen] = useState(false);
   const [isAddProductModalOpen, setIsAddProductModalOpen] = useState(false);
+  const [isTermsModalOpen, setIsTermsModalOpen] = useState(false);
   const [visibleCredentials, setVisibleCredentials] = useState({});
 
   // Form State: Buka Toko (Register Store)
   const [regStoreName, setRegStoreName] = useState('');
+  const [regMainCategory, setRegMainCategory] = useState('game');
+  const [regCity, setRegCity] = useState('');
   const [regSlogan, setRegSlogan] = useState('');
   const [regPhone, setRegPhone] = useState('');
   const [regAgreed, setRegAgreed] = useState(false);
+  const [regFormError, setRegFormError] = useState('');
   const [isSubmittingStore, setIsSubmittingStore] = useState(false);
 
   // Form State: Edit Store
@@ -217,7 +226,9 @@ export default function UserProfilePage({
         if (freshStore) {
           setSellerProducts(getSellerProducts(authUser.id));
         }
+        setRegisteredStoresList(getAllRegisteredStoresList());
       });
+      setRegisteredStoresList(getAllRegisteredStoresList());
     }
   }, [authUser]);
 
@@ -230,6 +241,7 @@ export default function UserProfilePage({
       if (freshStore) {
         setSellerProducts(getSellerProducts(authUser.id));
       }
+      setRegisteredStoresList(getAllRegisteredStoresList());
     });
     return unsub;
   }, [authUser]);
@@ -299,7 +311,7 @@ export default function UserProfilePage({
   // ITEMKU SELLER & TOKO SAYA HANDLERS
   // =========================================================================
 
-  // Buka Modal Buka Toko
+  // Buka Modal Buka / Daftar Toko
   const handleOpenStoreRegisterModal = () => {
     if (!regStoreName) {
       setRegStoreName(authUser?.name ? `${authUser.name.split(' ')[0]} Store` : 'Toko Chaiz');
@@ -307,49 +319,73 @@ export default function UserProfilePage({
     if (!regPhone) {
       setRegPhone(authUser?.whatsapp || authUser?.phone || '');
     }
+    setRegFormError('');
     setRegAgreed(false);
     setIsStoreRegisterModalOpen(true);
   };
 
-  // Submit Pendaftaran Buka Toko
+  // Submit Pendaftaran Buka Toko sesuai Ketentuan
   const handleRegisterStoreSubmit = async (e) => {
     e.preventDefault();
+    setRegFormError('');
     if (!authUser) {
-      onShowToast?.('Silakan masuk terlebih dahulu untuk membuka toko!', 'fa-triangle-exclamation text-warning');
+      onShowToast?.('Silakan masuk terlebih dahulu untuk mendaftar toko!', 'fa-triangle-exclamation text-warning');
       return;
     }
-    const cleanStoreName = regStoreName.trim();
-    if (!cleanStoreName) {
-      onShowToast?.('Nama toko tidak boleh kosong!', 'fa-triangle-exclamation text-warning');
-      return;
-    }
-    if (!regAgreed) {
-      onShowToast?.('Anda harus menyetujui ketentuan penjual ChaizStore!', 'fa-triangle-exclamation text-warning');
-      return;
-    }
+
+    const sellerHandle =
+      authUser.username || (authUser.name ? authUser.name.toLowerCase().replace(/[^a-z0-9]/g, '_') : 'penjual');
 
     try {
       setIsSubmittingStore(true);
       const newStore = await registerUserStore(authUser.id, {
-        storeName: cleanStoreName,
+        storeName: regStoreName.trim(),
         slogan: regSlogan || 'Pusat Akun & Layanan Digital Terpercaya',
         phone: regPhone || authUser.whatsapp || authUser.phone || '',
+        mainCategory: regMainCategory,
+        city: regCity.trim(),
+        ownerUsername: sellerHandle,
         ownerName: authUser.name || 'Penjual',
         ownerEmail: authUser.email || '',
-        avatar: avatarPreview
+        avatar: avatarPreview,
+        agreedTerms: regAgreed
       });
       setUserStore(newStore);
+      setRegisteredStoresList(getAllRegisteredStoresList());
       setIsStoreRegisterModalOpen(false);
       setProfileActiveTab('toko');
       playUserSuccessSound();
       onShowToast?.(
-        `🎉 Selamat! Toko "${newStore.storeName}" berhasil dibuka! Mulai tambahkan dagangan Anda sekarang.`,
+        `🎉 Selamat! Toko "${newStore.storeName}" resmi terdaftar! Mulai tambahkan dagangan Anda sekarang.`,
         'fa-store text-success'
       );
     } catch (err) {
-      onShowToast?.(err.message || 'Gagal membuka toko', 'fa-triangle-exclamation text-danger');
+      const msg = err.message || 'Gagal mendaftar toko';
+      setRegFormError(msg);
+      onShowToast?.(msg, 'fa-triangle-exclamation text-warning');
     } finally {
       setIsSubmittingStore(false);
+    }
+  };
+
+  // Toggle Status Toko Buka / Tutup Sementara
+  const handleToggleStoreStatus = async () => {
+    if (!authUser || !userStore) return;
+    const nextStatus = userStore.status === 'closed' ? 'open' : 'closed';
+    try {
+      const updated = await updateUserStore(authUser.id, { status: nextStatus });
+      if (updated) {
+        setUserStore(updated);
+        setRegisteredStoresList(getAllRegisteredStoresList());
+        onShowToast?.(
+          nextStatus === 'open'
+            ? `🟢 Toko "${updated.storeName}" sekarang BUKA & dagangan aktif di katalog!`
+            : `🔴 Toko "${updated.storeName}" ditutup sementara.`,
+          'fa-store text-cyan'
+        );
+      }
+    } catch {
+      onShowToast?.('Gagal mengubah status toko', 'fa-triangle-exclamation text-danger');
     }
   };
 
@@ -1792,6 +1828,45 @@ export default function UserProfilePage({
                       </div>
                     </div>
                   </div>
+
+                  {/* KETENTUAN RESMI PENJUAL CHAIZSTORE */}
+                  <div className="seller-terms-section" id="ketentuanPenjualSection">
+                    <div className="seller-section-head-row">
+                      <div className="seller-section-head-title">
+                        <i className="fa-solid fa-file-contract text-orange" style={{ fontSize: '1.3rem' }}></i>
+                        <div>
+                          <h3>Syarat &amp; Ketentuan Resmi Penjual ChaizStore</h3>
+                          <p className="seller-section-head-sub">
+                            Wajib dibaca &amp; dipatuhi sebelum mendaftar buka toko
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-itemku-open-store"
+                        style={{ padding: '10px 18px', fontSize: '0.84rem' }}
+                        onClick={handleOpenStoreRegisterModal}
+                      >
+                        <i className="fa-solid fa-user-plus"></i>
+                        <span>Daftar Buka Toko Sekarang</span>
+                      </button>
+                    </div>
+
+                    <div className="seller-terms-grid">
+                      {SELLER_TERMS.map((term, idx) => (
+                        <div key={term.id} className="seller-term-card">
+                          <span className="seller-term-num">{idx + 1}</span>
+                          <div className="seller-term-body">
+                            <h4>
+                              <i className={`${term.icon} text-blue`} style={{ marginRight: '5px' }}></i>
+                              {term.title}
+                            </h4>
+                            <p>{term.desc}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               ) : (
                 /* CASE B: USER SUDAH MEMILIKI TOKO (DASHBOARD TOKO SAYA) */
@@ -1817,13 +1892,24 @@ export default function UserProfilePage({
                           <span>
                             <i className="fa-solid fa-user-tie"></i> @{displayUsername}
                           </span>
+                          {userStore.categoryLabel && (
+                            <span>
+                              <i className="fa-solid fa-tag text-orange"></i> {userStore.categoryLabel}
+                            </span>
+                          )}
+                          {userStore.city && (
+                            <span>
+                              <i className="fa-solid fa-location-dot text-cyan"></i> {userStore.city}
+                            </span>
+                          )}
                           {userStore.phone && (
                             <span>
                               <i className="fa-brands fa-whatsapp text-success"></i> {userStore.phone}
                             </span>
                           )}
                           <span>
-                            <i className="fa-solid fa-signal text-success"></i> Menerima Pesanan
+                            <i className={`fa-solid fa-signal ${userStore.status === 'closed' ? 'text-danger' : 'text-success'}`}></i>{' '}
+                            {userStore.status === 'closed' ? 'Toko Tutup Sementara' : 'Menerima Pesanan'}
                           </span>
                         </div>
                       </div>
@@ -1840,11 +1926,28 @@ export default function UserProfilePage({
                       </button>
                       <button
                         type="button"
+                        className={`btn-store-status-toggle ${userStore.status === 'closed' ? 'is-closed' : ''}`}
+                        onClick={handleToggleStoreStatus}
+                        title="Klik untuk mengubah status Toko Buka / Tutup Sementara"
+                      >
+                        <i className={`fa-solid ${userStore.status === 'closed' ? 'fa-door-closed' : 'fa-door-open'}`}></i>
+                        <span>{userStore.status === 'closed' ? 'Tutup (Aktifkan)' : 'Toko Buka'}</span>
+                      </button>
+                      <button
+                        type="button"
                         className="btn-seller-edit-store"
                         onClick={handleOpenEditStoreModal}
                       >
                         <i className="fa-solid fa-gear"></i>
-                        <span>Pengaturan Toko</span>
+                        <span>Pengaturan</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-seller-edit-store"
+                        onClick={() => setIsTermsModalOpen(true)}
+                      >
+                        <i className="fa-solid fa-file-contract text-orange"></i>
+                        <span>Ketentuan</span>
                       </button>
                     </div>
                   </div>
@@ -2005,6 +2108,130 @@ export default function UserProfilePage({
                   </div>
                 </div>
               )}
+
+              {/* DAFTAR TOKO & PENJUAL RESMI TERDAFTAR DI CHAIZSTORE */}
+              <div className="seller-directory-section" id="daftarTokoPenjualSection">
+                <div className="seller-section-head-row">
+                  <div className="seller-section-head-title">
+                    <i className="fa-solid fa-store text-blue" style={{ fontSize: '1.25rem' }}></i>
+                    <div>
+                      <h3>Daftar Toko &amp; Penjual Terdaftar ({registeredStoresList.length})</h3>
+                      <p className="seller-section-head-sub">
+                        Direktori penjual aktif di marketplace ChaizStore yang telah menyetujui Ketentuan Resmi
+                      </p>
+                    </div>
+                  </div>
+                  {typeof onOpenSellerMarketplace === 'function' && (
+                    <button
+                      type="button"
+                      className="btn-dir-browse"
+                      onClick={onOpenSellerMarketplace}
+                    >
+                      <i className="fa-solid fa-bag-shopping"></i>
+                      <span>Belanja di Katalog Penjual</span>
+                    </button>
+                  )}
+                </div>
+
+                {registeredStoresList.length === 0 ? (
+                  <div className="empty-dagangan-box" style={{ padding: '24px 16px' }}>
+                    <div className="empty-dagangan-icon">
+                      <i className="fa-solid fa-shop"></i>
+                    </div>
+                    <h4 className="empty-dagangan-title">Belum Ada Toko Terdaftar</h4>
+                    <p className="empty-dagangan-desc">
+                      Jadilah penjual pertama di ChaizStore! Klik tombol daftar untuk membuka toko gratis sesuai ketentuan resmi.
+                    </p>
+                    {!userStore && (
+                      <button
+                        type="button"
+                        className="btn-seller-add-product"
+                        onClick={handleOpenStoreRegisterModal}
+                      >
+                        <i className="fa-solid fa-user-plus"></i>
+                        <span>Daftar Jadi Penjual Pertama</span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="seller-directory-grid">
+                    {registeredStoresList.map((st) => {
+                      const isOpenStore = st.status !== 'closed';
+                      const isMine =
+                        authUser &&
+                        (st.id === authUser.id ||
+                          (st.ownerEmail && authUser.email && st.ownerEmail.toLowerCase() === authUser.email.toLowerCase()));
+                      return (
+                        <div key={st.id} className="seller-dir-card">
+                          <div className="seller-dir-top">
+                            <div className="seller-dir-avatar">
+                              {st.avatar ? (
+                                <img
+                                  src={st.avatar}
+                                  alt={st.storeName}
+                                  referrerPolicy="no-referrer"
+                                  onError={(e) => {
+                                    e.currentTarget.style.display = 'none';
+                                  }}
+                                />
+                              ) : (
+                                (st.storeName || 'T').charAt(0).toUpperCase()
+                              )}
+                            </div>
+                            <div className="seller-dir-meta">
+                              <div className="seller-dir-name-row">
+                                <strong className="seller-dir-name">{st.storeName}</strong>
+                                {isMine && (
+                                  <span className="dagangan-count-badge" style={{ fontSize: '0.65rem', padding: '1px 6px' }}>
+                                    Milik Anda
+                                  </span>
+                                )}
+                              </div>
+                              <span className="seller-dir-owner">
+                                @{st.ownerUsername || (st.ownerName || 'seller').toLowerCase().replace(/[^a-z0-9]/g, '_')}
+                                {st.city ? ` • ${st.city}` : ''}
+                              </span>
+                            </div>
+                            <span className={`seller-dir-status-pill ${isOpenStore ? 'open' : 'closed'}`}>
+                              {isOpenStore ? 'Buka' : 'Tutup'}
+                            </span>
+                          </div>
+
+                          <p className="seller-dir-slogan">{st.slogan || 'Pusat Akun & Layanan Digital Terpercaya'}</p>
+
+                          <div className="seller-dir-stats-row">
+                            <span className="seller-dir-chip">
+                              <i className="fa-solid fa-tag text-orange"></i> {st.categoryLabel || 'Produk Digital'}
+                            </span>
+                            <span className="seller-dir-chip">
+                              <i className="fa-solid fa-box text-blue"></i> {st.activeProductsCount || 0} Dagangan
+                            </span>
+                            <span className="seller-dir-chip">
+                              <i className="fa-solid fa-star text-warning"></i> {Number(st.rating || 5).toFixed(1)}
+                            </span>
+                          </div>
+
+                          <div className="seller-dir-footer">
+                            <span style={{ fontSize: '0.7rem', color: '#64748b' }}>
+                              <i className="fa-solid fa-shield-check text-success"></i> Setuju Ketentuan Resmi
+                            </span>
+                            {typeof onOpenSellerMarketplace === 'function' && (
+                              <button
+                                type="button"
+                                className="btn-dir-browse"
+                                onClick={onOpenSellerMarketplace}
+                              >
+                                <span>Lihat Produk</span>
+                                <i className="fa-solid fa-arrow-right"></i>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </>
           )}
 
@@ -2864,24 +3091,24 @@ export default function UserProfilePage({
       )}
 
       {/* ============================================================ */}
-      {/* 7. MODAL BUKA TOKO (ITEMKU MULAI JUALAN)                     */}
+      {/* 7. MODAL DAFTAR TOKO & KETENTUAN PENJUAL (MULAI JUALAN)      */}
       {/* ============================================================ */}
       {isStoreRegisterModalOpen && (
         <div className="profile-modal-overlay" style={{ display: 'flex' }}>
           <div
             className="profile-modal-backdrop"
-            onClick={() => setIsStoreRegisterModalOpen(false)}
+            onClick={() => !isSubmittingStore && setIsStoreRegisterModalOpen(false)}
           ></div>
-          <div className="seller-modal-card">
+          <div className="seller-modal-card" style={{ maxWidth: '540px' }}>
             <div className="seller-modal-header">
               <div className="seller-modal-title-wrap">
                 <i className="fa-solid fa-store text-orange"></i>
-                <h3>Buka Toko di ChaizStore</h3>
+                <h3>Daftar Toko &amp; Mulai Jualan</h3>
               </div>
               <button
                 type="button"
                 className="btn-modal-close"
-                onClick={() => setIsStoreRegisterModalOpen(false)}
+                onClick={() => !isSubmittingStore && setIsStoreRegisterModalOpen(false)}
               >
                 <i className="fa-solid fa-xmark"></i>
               </button>
@@ -2891,7 +3118,7 @@ export default function UserProfilePage({
               <div className="seller-modal-body">
                 <div className="seller-form-group">
                   <label className="seller-form-label">
-                    <i className="fa-solid fa-shop text-orange"></i> Nama Toko
+                    <i className="fa-solid fa-shop text-orange"></i> Nama Toko (Min. 3 Karakter &amp; Unik)
                   </label>
                   <input
                     type="text"
@@ -2899,11 +3126,46 @@ export default function UserProfilePage({
                     placeholder="Contoh: Chaiz Gaming Shop"
                     value={regStoreName}
                     onChange={(e) => setRegStoreName(e.target.value)}
+                    minLength={3}
+                    maxLength={32}
                     required
                   />
                   <span className="seller-form-hint">
-                    Nama tokomu akan dilihat oleh calon pembeli di marketplace ChaizStore.
+                    Nama toko tampil di Daftar Penjual &amp; produk katalog (dilarang meniru nama resmi Admin/ChaizStore Official).
                   </span>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                  <div className="seller-form-group">
+                    <label className="seller-form-label">
+                      <i className="fa-solid fa-shapes text-blue"></i> Kategori Utama Jualan
+                    </label>
+                    <select
+                      className="seller-form-select"
+                      value={regMainCategory}
+                      onChange={(e) => setRegMainCategory(e.target.value)}
+                    >
+                      {SELLER_CATEGORIES.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="seller-form-group">
+                    <label className="seller-form-label">
+                      <i className="fa-solid fa-location-dot text-cyan"></i> Kota / Domisili (Opsional)
+                    </label>
+                    <input
+                      type="text"
+                      className="seller-form-input"
+                      placeholder="Contoh: Malang / Jakarta"
+                      value={regCity}
+                      onChange={(e) => setRegCity(e.target.value)}
+                      maxLength={30}
+                    />
+                  </div>
                 </div>
 
                 <div className="seller-form-group">
@@ -2921,7 +3183,7 @@ export default function UserProfilePage({
 
                 <div className="seller-form-group">
                   <label className="seller-form-label">
-                    <i className="fa-brands fa-whatsapp text-success"></i> Nomor WhatsApp Penjual
+                    <i className="fa-brands fa-whatsapp text-success"></i> Nomor WhatsApp Aktif Penjual
                   </label>
                   <input
                     type="tel"
@@ -2932,9 +3194,31 @@ export default function UserProfilePage({
                     required
                   />
                   <span className="seller-form-hint">
-                    Digunakan untuk notifikasi pesanan masuk dan koordinasi dengan Admin.
+                    Wajib diisi (8-15 digit) untuk konfirmasi garansi &amp; notifikasi pesanan masuk.
                   </span>
                 </div>
+
+                {/* Ringkasan Ketentuan Penjual */}
+                <div className="seller-modal-terms-box">
+                  <div className="seller-modal-terms-title">
+                    <i className="fa-solid fa-file-contract"></i>
+                    <span>Ringkasan Ketentuan Penjual ChaizStore:</span>
+                  </div>
+                  <ol className="seller-modal-terms-list">
+                    {SELLER_TERMS.map((term) => (
+                      <li key={term.id}>
+                        <strong>{term.title}:</strong> {term.desc}
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+
+                {regFormError && (
+                  <div className="pw-auth-alert-error">
+                    <i className="fa-solid fa-triangle-exclamation"></i>
+                    <span>{regFormError}</span>
+                  </div>
+                )}
 
                 <label className="seller-checkbox-label">
                   <input
@@ -2944,7 +3228,7 @@ export default function UserProfilePage({
                     required
                   />
                   <span>
-                    Saya setuju mematuhi <strong>Ketentuan Penjual ChaizStore</strong>, menjual produk legal, dan bersedia memberikan garansi akun kepada pembeli.
+                    Saya telah membaca dan menyetujui seluruh <strong>Syarat &amp; Ketentuan Penjual ChaizStore</strong>, menjamin produk legal, serta siap memberikan garansi kepada pembeli.
                   </span>
                 </label>
               </div>
@@ -2954,6 +3238,7 @@ export default function UserProfilePage({
                   type="button"
                   className="btn btn-outline"
                   onClick={() => setIsStoreRegisterModalOpen(false)}
+                  disabled={isSubmittingStore}
                 >
                   Batal
                 </button>
@@ -2963,10 +3248,57 @@ export default function UserProfilePage({
                   disabled={isSubmittingStore}
                 >
                   <i className="fa-solid fa-rocket"></i>
-                  <span>{isSubmittingStore ? 'Memproses...' : 'Daftar & Aktifkan Toko'}</span>
+                  <span>{isSubmittingStore ? 'Mendaftarkan...' : 'Daftar & Aktifkan Toko'}</span>
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================ */}
+      {/* 7B. MODAL KETENTUAN PENJUAL RESMI (READ-ONLY)               */}
+      {/* ============================================================ */}
+      {isTermsModalOpen && (
+        <div className="profile-modal-overlay" style={{ display: 'flex' }}>
+          <div
+            className="profile-modal-backdrop"
+            onClick={() => setIsTermsModalOpen(false)}
+          ></div>
+          <div className="seller-modal-card" style={{ maxWidth: '520px' }}>
+            <div className="seller-modal-header">
+              <div className="seller-modal-title-wrap">
+                <i className="fa-solid fa-file-contract text-orange"></i>
+                <h3>Ketentuan Resmi Penjual ChaizStore</h3>
+              </div>
+              <button
+                type="button"
+                className="btn-modal-close"
+                onClick={() => setIsTermsModalOpen(false)}
+              >
+                <i className="fa-solid fa-xmark"></i>
+              </button>
+            </div>
+            <div className="seller-modal-body" style={{ gap: '10px' }}>
+              {SELLER_TERMS.map((term, idx) => (
+                <div key={term.id} className="seller-term-card">
+                  <span className="seller-term-num">{idx + 1}</span>
+                  <div className="seller-term-body">
+                    <h4>{term.title}</h4>
+                    <p>{term.desc}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="seller-modal-footer">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setIsTermsModalOpen(false)}
+              >
+                Saya Mengerti
+              </button>
+            </div>
           </div>
         </div>
       )}

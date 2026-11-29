@@ -1360,6 +1360,13 @@ export default function App() {
             authUser={authUser}
             onUpdateUser={handleUpdateUser}
             onBackToStore={() => handleSwitchTab('store')}
+            onOpenSellerMarketplace={() => {
+              handleSwitchTab('store');
+              setCurrentCategory('marketplace');
+              setTimeout(() => {
+                document.getElementById('katalog')?.scrollIntoView({ behavior: 'smooth' });
+              }, 120);
+            }}
             onGoToTransactions={() => handleSwitchTab('transaksi')}
             onOpenLogin={() => setIsLoginOpen(true)}
             onLogout={handleLogout}

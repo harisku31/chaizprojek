@@ -1,6 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import ProductCard from './ProductCard';
-import { getAllActiveMarketplaceProducts } from '../utils/sellerStores';
+import {
+  getAllActiveMarketplaceProducts,
+  syncSellerStoresFromCloud,
+  listenToSellerUpdates
+} from '../utils/sellerStores';
 
 export default function ProductCatalog({
   products,
@@ -27,8 +31,13 @@ export default function ProductCatalog({
     const handleUpdate = () => {
       setSellerProducts(getAllActiveMarketplaceProducts());
     };
+    syncSellerStoresFromCloud().then(handleUpdate).catch(() => {});
+    const unsubSeller = listenToSellerUpdates(handleUpdate);
     window.addEventListener('storage', handleUpdate);
-    return () => window.removeEventListener('storage', handleUpdate);
+    return () => {
+      window.removeEventListener('storage', handleUpdate);
+      if (typeof unsubSeller === 'function') unsubSeller();
+    };
   }, []);
 
   const categories = [
