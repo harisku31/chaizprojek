@@ -473,13 +473,15 @@ ${catalog}
         title="Customer Service AI (Komplain & Tanya Jawab)"
         aria-label="Buka Chat Customer Service AI"
       >
-        <div className="cs-btn-pulse"></div>
-        <div className="cs-btn-icon-wrap">
+        <div className="floating-pill-icon cs-pill-icon">
           <i className="fa-solid fa-headset cs-icon-headset"></i>
           <i className="fa-solid fa-xmark cs-icon-close"></i>
+          <span className="cs-live-dot" aria-hidden="true"></span>
         </div>
-        <span className="cs-badge-text">CS</span>
-        <span className="cs-tooltip">CS AI (Komplain & Tanya Jawab)</span>
+        <div className="floating-pill-text">
+          <span className="floating-pill-title">CS Chaiz</span>
+          <span className="floating-pill-sub">{isOpen ? 'Tutup Chat' : 'Online 24/7'}</span>
+        </div>
       </button>
 
       {/* Chat Widget Window */}

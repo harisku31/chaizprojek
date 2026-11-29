@@ -67,10 +67,11 @@ export default function Footer({ onOpenLogin, onOpenInstall, onOpenTestimonials,
           <ul>
             <li>
               <a
-                href="#setting"
+                href="#faq"
                 onClick={(e) => {
                   e.preventDefault();
-                  document.getElementById('floatingSettingBtn')?.click();
+                  const faqEl = document.getElementById('faq') || document.getElementById('cara-order');
+                  faqEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }}
               >
                 <i className="fa-solid fa-book-open"></i> Cara Pemesanan & FAQ
