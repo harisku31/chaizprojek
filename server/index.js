@@ -620,7 +620,7 @@ app.delete('/api/transactions', (req, res) => {
 });
 
 // -------------------------------------------------------------------
-// 1B. CHAIZMONEY DEPOSITS (TOP UP SALDO)
+// 1B. DOMPET DEPOSITS (TOP UP SALDO)
 // -------------------------------------------------------------------
 
 app.get('/api/deposits', (req, res) => {

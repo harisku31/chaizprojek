@@ -4,6 +4,7 @@ import { formatRupiah, copyToClipboard } from '../utils/format';
 import { createTransaction, getUserKey } from '../utils/transactions';
 import { playUserNoticeSound, unlockAudio } from '../utils/audioNotification';
 import { generateQrisDataUrl } from '../utils/qrisGateway';
+import { syncUserWalletBalance, deductWalletBalance, computeDompetDeduction } from '../utils/dompet';
 import { QrisLogo, GopayLogo } from './PaymentLogos';
 
 export default function CheckoutModal({
@@ -14,6 +15,8 @@ export default function CheckoutModal({
   authUser,
   initialVoucher,
   onOrderSuccess,
+  onUpdateUser,
+  onGoToDompet,
   onProceedToPayment,
   onShowToast
 }) {
@@ -30,9 +33,15 @@ export default function CheckoutModal({
   const [appliedVoucher, setAppliedVoucher] = useState(null);
   const [selectedBonusItem, setSelectedBonusItem] = useState('Canva Pro (1 Bulan)');
 
-  const [selectedMethod, setSelectedMethod] = useState('qris'); // 'qris' | 'gopay' | 'ewallet' | 'bank'
+  const [selectedMethod, setSelectedMethod] = useState('qris'); // 'dompet' | 'qris' | 'gopay' | 'ewallet' | 'bank'
+  const [dompetBalance, setDompetBalance] = useState(() => Math.max(0, Number(authUser?.chaizMoney) || 0));
+  const [isSyncingDompet, setIsSyncingDompet] = useState(false);
 
-  // Reset voucher on modal open/close or pre-fill from initialVoucher + tarik voucher terbaru dari Cloud
+  useEffect(() => {
+    setDompetBalance(Math.max(0, Number(authUser?.chaizMoney) || 0));
+  }, [authUser?.chaizMoney]);
+
+  // Reset voucher on modal open/close or pre-fill from initialVoucher + tarik voucher & saldo Dompet terbaru
   useEffect(() => {
     if (!isOpen) {
       setVoucherCodeInput('');
@@ -41,24 +50,46 @@ export default function CheckoutModal({
       setSelectedMethod('qris');
       setMlUserId('');
       setMlZoneId('');
-    } else {
-      syncVouchersFromCloud().catch(() => {});
-      if (initialVoucher) {
-        setAppliedVoucher(initialVoucher);
-        setVoucherCodeInput(initialVoucher.code);
-      }
-      const mlItem = (items || []).find(
-        (it) =>
-          String(it.productId || '').startsWith('mlbb-') ||
-          String(it.name || '').toLowerCase().includes('mobile legends') ||
-          it.customerMlUserId
-      );
-      if (mlItem) {
-        setMlUserId(mlItem.customerMlUserId || '');
-        setMlZoneId(mlItem.customerMlZoneId || '');
-      }
+      return undefined;
     }
-  }, [isOpen, initialVoucher, items]);
+
+    let cancelled = false;
+    syncVouchersFromCloud().catch(() => {});
+    if (authUser) {
+      setIsSyncingDompet(true);
+      syncUserWalletBalance(authUser)
+        .then((freshBal) => {
+          if (cancelled) return;
+          setDompetBalance(freshBal);
+          if (Number(authUser.chaizMoney) !== freshBal) {
+            onUpdateUser?.({ chaizMoney: freshBal });
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!cancelled) setIsSyncingDompet(false);
+        });
+    }
+
+    if (initialVoucher) {
+      setAppliedVoucher(initialVoucher);
+      setVoucherCodeInput(initialVoucher.code);
+    }
+    const mlItem = (items || []).find(
+      (it) =>
+        String(it.productId || '').startsWith('mlbb-') ||
+        String(it.name || '').toLowerCase().includes('mobile legends') ||
+        it.customerMlUserId
+    );
+    if (mlItem) {
+      setMlUserId(mlItem.customerMlUserId || '');
+      setMlZoneId(mlItem.customerMlZoneId || '');
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, initialVoucher, items, authUser?.id]);
 
   // Auto-fill dari akun login (Google / Member / Chaiz) atau item keranjang top-up
   useEffect(() => {
@@ -104,6 +135,7 @@ export default function CheckoutModal({
     }
   }
   const finalTotal = Math.max(0, totalAmount - discountAmount);
+  const dompetCheck = computeDompetDeduction(dompetBalance, finalTotal);
 
   // Dynamic QRIS Generator untuk Total Tagihan (misal Canva Rp 3.000)
   useEffect(() => {
@@ -442,9 +474,36 @@ export default function CheckoutModal({
       return;
     }
 
+    // ===================================================================
+    // PEMBAYARAN SALDO DOMPET (OTOMATIS POTONG SALDO & LUNAS INSTAN)
+    // ===================================================================
+    let dompetSettled = false;
+    let dompetNewBalance = dompetBalance;
+    if (finalTotal > 0 && selectedMethod === 'dompet') {
+      const orderSummary = preparedItems.map((it) => it.name).join(', ');
+      const debitRes = await deductWalletBalance(authUser, finalTotal, orderSummary);
+      if (!debitRes.success) {
+        if (debitRes.currentBalance != null) {
+          setDompetBalance(debitRes.currentBalance);
+          if (authUser && Number(authUser.chaizMoney) !== debitRes.currentBalance) {
+            onUpdateUser?.({ chaizMoney: debitRes.currentBalance });
+          }
+        }
+        setIsSubmitting(false);
+        onShowToast(debitRes.message || 'Saldo Dompet tidak mencukupi!', 'fa-wallet text-warning');
+        return;
+      }
+      dompetSettled = true;
+      dompetNewBalance = debitRes.newBalance;
+      setDompetBalance(debitRes.newBalance);
+      onUpdateUser?.({ chaizMoney: debitRes.newBalance });
+    }
+
     let methodTitle = 'QRIS Payment Gateway Otomatis';
     if (finalTotal === 0) {
       methodTitle = `Voucher Promo Bebas Biaya (100% Full Gratis - ${appliedVoucher ? appliedVoucher.code : 'GRATIS'})`;
+    } else if (selectedMethod === 'dompet') {
+      methodTitle = 'Saldo Dompet';
     } else if (selectedMethod === 'gopay') {
       methodTitle = 'GoPay Instant Otomatis';
     } else if (selectedMethod === 'ewallet') {
@@ -505,13 +564,14 @@ export default function CheckoutModal({
           customerEmail: finalEmail || email,
           customerPhone: wa,
           paymentMethod: methodTitle,
-          paymentStatus: finalTotal === 0 ? 'Lunas (Voucher)' : 'Pending',
+          paymentStatus: finalTotal === 0 ? 'Lunas (Voucher)' : dompetSettled ? 'Lunas' : 'Pending',
+          isGatewayPaid: dompetSettled,
           voucherCode: appliedVoucher ? appliedVoucher.code : null,
           voucherDiscount: appliedVoucher ? (discountAmount || (finalTotal === 0 ? item.total || item.price : 0)) : 0,
           voucherName: appliedVoucher ? appliedVoucher.name : null,
           voucherDescription: appliedVoucher ? (appliedVoucher.description || appliedVoucher.badge) : null,
-          proofUrl: null,
-          proofFileName: null,
+          proofUrl: dompetSettled ? 'DOMPET_SETTLED' : null,
+          proofFileName: dompetSettled ? 'Pembayaran Saldo Dompet' : null,
           proofSize: null,
           warrantyPeriod: item.warrantyPeriod || `Garansi Full ${item.duration || 'Aktif'}`
         });
@@ -533,7 +593,14 @@ export default function CheckoutModal({
     onClose();
 
     playUserNoticeSound();
-    onShowToast('🎉 Pesanan berhasil dikirim ke Admin! Anda dapat memantau status pesanan di menu Transaksi.', 'fa-circle-check');
+    if (dompetSettled) {
+      onShowToast(
+        `✅ Pembayaran ${formatRupiah(finalTotal)} via Saldo Dompet berhasil! Sisa saldo: ${formatRupiah(dompetNewBalance)}.`,
+        'fa-wallet text-success'
+      );
+    } else {
+      onShowToast('🎉 Pesanan berhasil dikirim ke Admin! Anda dapat memantau status pesanan di menu Transaksi.', 'fa-circle-check');
+    }
   };
 
   return (
@@ -1050,6 +1117,34 @@ export default function CheckoutModal({
 
             {/* Pilihan Metode Pembayaran (Grid Bersih, Rapi & Responsif) */}
             <div className="checkout-payment-methods-grid">
+              {/* 0. Saldo Dompet ChaizStore */}
+              <div
+                className={`checkout-pay-card dompet-card ${selectedMethod === 'dompet' ? 'active' : ''}`}
+                onClick={() => handleMethodSelect('dompet')}
+              >
+                <div className="pay-card-top">
+                  <div className="pay-card-icon-wrap" style={{ color: '#f59e0b', background: 'rgba(245, 158, 11, 0.16)' }}>
+                    <i className="fa-solid fa-wallet"></i>
+                  </div>
+                  <span className={`pay-card-badge ${finalTotal === 0 || dompetCheck.canPay ? 'badge-emerald' : 'badge-amber'}`}>
+                    {isSyncingDompet
+                      ? 'Cek Saldo...'
+                      : finalTotal === 0 || dompetCheck.canPay
+                      ? 'Saldo Cukup • Lunas Instan'
+                      : `Kurang ${formatRupiah(dompetCheck.shortfall)}`}
+                  </span>
+                </div>
+                <div className="pay-card-body">
+                  <strong>Bayar Pakai Saldo Dompet</strong>
+                  <small>
+                    Saldo Anda: <strong>{formatRupiah(dompetBalance)}</strong> • Bisa untuk semua Akun Premium &amp; Top Up
+                  </small>
+                </div>
+                <div className="pay-card-indicator">
+                  <i className={selectedMethod === 'dompet' ? 'fa-solid fa-circle-check text-warning' : 'fa-regular fa-circle'}></i>
+                </div>
+              </div>
+
               {/* 1. QRIS Gateway */}
               <div
                 className={`checkout-pay-card ${selectedMethod === 'qris' ? 'active' : ''}`}
@@ -1141,6 +1236,61 @@ export default function CheckoutModal({
             )}
 
             {/* Detail & Panduan Metode Terpilih */}
+            {finalTotal > 0 && selectedMethod === 'dompet' && (
+              <div className="checkout-method-detail-panel dompet-panel">
+                <div className="panel-header-row">
+                  <div className="panel-icon-circle text-warning" style={{ background: 'rgba(245, 158, 11, 0.16)' }}>
+                    <i className="fa-solid fa-wallet"></i>
+                  </div>
+                  <div className="panel-title-text">
+                    <strong>Pembayaran Menggunakan Saldo Dompet</strong>
+                    <small>Potong saldo Dompet secara otomatis tanpa perlu transfer manual</small>
+                  </div>
+                </div>
+                <div className="panel-account-strip">
+                  <div className="strip-left">
+                    <span className="strip-label">Saldo Dompet Anda Saat Ini:</span>
+                    <strong className="strip-number">{formatRupiah(dompetBalance)}</strong>
+                    <span className="strip-owner" style={{ color: dompetCheck.canPay ? '#10b981' : '#f87171', fontWeight: 700 }}>
+                      {dompetCheck.canPay
+                        ? `Tagihan ${formatRupiah(finalTotal)} • Sisa saldo nanti: ${formatRupiah(dompetCheck.newBalance)}`
+                        : `Tagihan ${formatRupiah(finalTotal)} • Saldo kurang ${formatRupiah(dompetCheck.shortfall)}`}
+                    </span>
+                  </div>
+                  {!dompetCheck.canPay && typeof onGoToDompet === 'function' && (
+                    <button
+                      type="button"
+                      className="btn-strip-copy"
+                      onClick={onGoToDompet}
+                    >
+                      <i className="fa-solid fa-plus-circle"></i> Isi Saldo Dompet
+                    </button>
+                  )}
+                </div>
+                <div className="panel-features-list">
+                  {dompetCheck.canPay ? (
+                    <>
+                      <div className="panel-feat-item">
+                        <i className="fa-solid fa-circle-check text-emerald"></i>
+                        <span>Saldo Anda mencukupi untuk membayar tagihan <strong>{formatRupiah(finalTotal)}</strong> secara penuh.</span>
+                      </div>
+                      <div className="panel-feat-item">
+                        <i className="fa-solid fa-bolt text-warning"></i>
+                        <span>Pembayaran langsung berstatus <strong>LUNAS</strong> dan pesanan otomatis masuk antrean Admin.</span>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="panel-feat-item">
+                      <i className="fa-solid fa-triangle-exclamation text-warning"></i>
+                      <span>
+                        Saldo Dompet Anda belum cukup. Klik <strong>Isi Saldo Dompet</strong> untuk top up via QRIS instan atau pilih metode bayar lain di atas.
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
             {finalTotal > 0 && selectedMethod === 'qris' && (
               <div className="checkout-method-detail-panel qris-panel">
                 <div className="panel-header-row">
@@ -1324,6 +1474,8 @@ export default function CheckoutModal({
               className={`btn btn-submit-order ${
                 finalTotal === 0
                   ? 'btn-order-free'
+                  : selectedMethod === 'dompet'
+                  ? 'btn-dompet-order'
                   : selectedMethod === 'gopay'
                   ? 'btn-gopay-order'
                   : selectedMethod === 'qris'
@@ -1331,7 +1483,17 @@ export default function CheckoutModal({
                   : 'btn-manual-order'
               }`}
               disabled={isSubmitting}
-              onClick={handleSubmitOrder}
+              onClick={() => {
+                if (finalTotal > 0 && selectedMethod === 'dompet' && !dompetCheck.canPay) {
+                  onShowToast(
+                    `Saldo Dompet kurang ${formatRupiah(dompetCheck.shortfall)}. Mengarahkan ke menu Top Up Dompet...`,
+                    'fa-wallet text-warning'
+                  );
+                  onGoToDompet?.();
+                  return;
+                }
+                handleSubmitOrder();
+              }}
             >
               {isSubmitting ? (
                 <>
@@ -1344,6 +1506,20 @@ export default function CheckoutModal({
                   <span>Klaim Pesanan Gratis</span>{' '}
                   <i className="fa-solid fa-arrow-right"></i>
                 </>
+              ) : selectedMethod === 'dompet' ? (
+                dompetCheck.canPay ? (
+                  <>
+                    <i className="fa-solid fa-wallet"></i>{' '}
+                    <span>Bayar Pakai Saldo Dompet ({formatRupiah(finalTotal)})</span>{' '}
+                    <i className="fa-solid fa-arrow-right"></i>
+                  </>
+                ) : (
+                  <>
+                    <i className="fa-solid fa-circle-plus"></i>{' '}
+                    <span>Saldo Dompet Kurang ({formatRupiah(dompetCheck.shortfall)}) • Isi Saldo</span>{' '}
+                    <i className="fa-solid fa-arrow-right"></i>
+                  </>
+                )
               ) : selectedMethod === 'gopay' ? (
                 <>
                   <i className="fa-solid fa-bolt"></i>{' '}

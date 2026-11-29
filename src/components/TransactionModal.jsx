@@ -158,7 +158,7 @@ export default function TransactionModal({
           </div>
 
           {/* Status Pembayaran / Verifikasi */}
-          {(transaction.isGatewayPaid || transaction.proofUrl === 'JANSPAYMENT_SETTLED' || transaction.proofUrl === 'GATEWAY_SUCCESS' || transaction.paymentStatus === 'Lunas') ? (
+          {(transaction.isGatewayPaid || transaction.proofUrl === 'JANSPAYMENT_SETTLED' || transaction.proofUrl === 'GATEWAY_SUCCESS' || transaction.proofUrl === 'DOMPET_SETTLED' || transaction.paymentStatus === 'Lunas') ? (
             <div
               className="trx-proof-sent-box"
               style={{
@@ -172,10 +172,14 @@ export default function TransactionModal({
                 <i className="fa-solid fa-circle-check text-emerald" style={{ fontSize: '1.3rem' }}></i>
                 <div>
                   <strong style={{ color: '#10b981', fontSize: '0.88rem', display: 'block' }}>
-                    Pembayaran Terverifikasi Resmi
+                    {transaction.proofUrl === 'DOMPET_SETTLED' || String(transaction.paymentMethod || '').toLowerCase().includes('dompet')
+                      ? 'Pembayaran Lunas via Saldo Dompet'
+                      : 'Pembayaran Terverifikasi Resmi'}
                   </strong>
                   <small style={{ color: '#94a3b8', fontSize: '0.78rem' }}>
-                    Transaksi telah divalidasi dan pesanan otomatis masuk ke sistem pemrosesan Admin.
+                    {transaction.proofUrl === 'DOMPET_SETTLED' || String(transaction.paymentMethod || '').toLowerCase().includes('dompet')
+                      ? 'Saldo Dompet terpotong otomatis dan pesanan langsung masuk antrean Admin.'
+                      : 'Transaksi telah divalidasi dan pesanan otomatis masuk ke sistem pemrosesan Admin.'}
                   </small>
                 </div>
               </div>

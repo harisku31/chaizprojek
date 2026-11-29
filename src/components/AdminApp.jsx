@@ -323,7 +323,7 @@ export default function AdminApp() {
   const [isFulfilling, setIsFulfilling] = useState(false);
   const [isRefreshingOrders, setIsRefreshingOrders] = useState(false);
 
-  // Deposito ChaizMoney State (Menu 5)
+  // Deposito Dompet State (Menu 5)
   const [depositsList, setDepositsList] = useState(() => getDeposits());
   const [depositFilter, setDepositFilter] = useState('all'); // 'all' | 'pending' | 'approved' | 'rejected'
   const [depositSearch, setDepositSearch] = useState('');
@@ -1285,7 +1285,7 @@ export default function AdminApp() {
 
     const nominal = parseInt(creditNominalInput, 10);
     if (isNaN(nominal) || nominal < 1) {
-      showToast('Masukkan jumlah nominal ChaizMoney yang valid!', 'fa-triangle-exclamation', 'warning');
+      showToast('Masukkan jumlah nominal Dompet yang valid!', 'fa-triangle-exclamation', 'warning');
       return;
     }
 
@@ -1302,7 +1302,7 @@ export default function AdminApp() {
         setRegisteredUsers(getRegisteredUsers());
         playAdminOrderSound();
         showToast(
-          `🎉 Berhasil! Saldo ChaizMoney Rp ${nominal.toLocaleString('id-ID')} telah dikirim ke ${selectedDepositForCredit.userName}!`,
+          `🎉 Berhasil! Saldo Dompet Rp ${nominal.toLocaleString('id-ID')} telah dikirim ke ${selectedDepositForCredit.userName}!`,
           'fa-circle-check text-success',
           'success'
         );
@@ -2966,7 +2966,7 @@ export default function AdminApp() {
               </span>
             </button>
 
-            {/* Menu 5: DEPO (DEPOSIT SALDO CHAIZMONEY) */}
+            {/* Menu 5: DEPO (DEPOSIT SALDO DOMPET) */}
             <button
               type="button"
               className={`admin-nav-tab ${activeAdminTab === 'deposits' ? 'active' : ''}`}
@@ -4739,7 +4739,7 @@ export default function AdminApp() {
 
                             {/* Bukti Kiriman (Foto Upload Pembeli / Gateway Lunas) */}
                             <td className="cell-proof">
-                              {order.isGatewayPaid || order.proofUrl === 'GATEWAY_SUCCESS' || order.proofUrl === 'JANSPAYMENT_SETTLED' || order.paymentStatus === 'Lunas' || (order.paymentMethod && order.paymentMethod.includes('Gateway')) ? (
+                              {order.isGatewayPaid || order.proofUrl === 'GATEWAY_SUCCESS' || order.proofUrl === 'JANSPAYMENT_SETTLED' || order.proofUrl === 'DOMPET_SETTLED' || order.paymentStatus === 'Lunas' || (order.paymentMethod && (order.paymentMethod.includes('Gateway') || order.paymentMethod.includes('Dompet'))) ? (
                                 <div className="proof-action-cell">
                                   <button
                                     type="button"
@@ -4748,13 +4748,23 @@ export default function AdminApp() {
                                       setProofImgError(false);
                                       setSelectedOrderProof(order);
                                     }}
-                                    title="Pembayaran Terverifikasi LUNAS Otomatis oleh QRIS Payment Gateway"
+                                    title={order.proofUrl === 'DOMPET_SETTLED' || String(order.paymentMethod || '').includes('Dompet')
+                                      ? 'Pembayaran Lunas Otomatis via Saldo Dompet Akun'
+                                      : 'Pembayaran Terverifikasi LUNAS Otomatis oleh QRIS Payment Gateway'}
                                   >
                                     <i className="fa-solid fa-circle-check text-emerald"></i>
                                     <span>Sukses Pembayaran</span>
                                   </button>
-                                  <span className="proof-timer-badge gateway-badge" title="Status Pembayaran LUNAS Otomatis oleh Payment Gateway">
-                                    <i className="fa-solid fa-bolt text-warning"></i> QRIS Gateway Lunas
+                                  <span
+                                    className="proof-timer-badge gateway-badge"
+                                    title={order.proofUrl === 'DOMPET_SETTLED' || String(order.paymentMethod || '').includes('Dompet')
+                                      ? 'Status Pembayaran LUNAS via Saldo Dompet Pengguna'
+                                      : 'Status Pembayaran LUNAS Otomatis oleh Payment Gateway'}
+                                  >
+                                    <i className={order.proofUrl === 'DOMPET_SETTLED' || String(order.paymentMethod || '').includes('Dompet') ? 'fa-solid fa-wallet text-cyan' : 'fa-solid fa-bolt text-warning'}></i>{' '}
+                                    {order.proofUrl === 'DOMPET_SETTLED' || String(order.paymentMethod || '').includes('Dompet')
+                                      ? 'Saldo Dompet Lunas'
+                                      : 'QRIS Gateway Lunas'}
                                   </span>
                                 </div>
                               ) : order.proofUrl ? (
@@ -4902,17 +4912,17 @@ export default function AdminApp() {
         )}
 
         {/* ===================================================================
-            MENU 5: PESANAN DEPOSIT CHAIZMONEY (VERIFIKASI QRIS & TOP UP INSTAN)
+            MENU 5: PESANAN DEPOSIT DOMPET (VERIFIKASI QRIS & TOP UP INSTAN)
             =================================================================== */}
         {activeAdminTab === 'deposits' && (
           <div className="tab-pane-content">
             {/* Header & Description */}
             <section className="admin-welcome-bar">
               <div className="welcome-text">
-                <h2>🔔 Notifikasi Depo & Pesanan Saldo ChaizMoney</h2>
+                <h2>🔔 Notifikasi Depo & Pesanan Saldo Dompet</h2>
                 <p>
-                  Pantau notifikasi deposit masuk dari akun yang sedang login, cek <strong>saldo ChaizMoney pengguna saat ini</strong>, tanggal & waktu lengkap (WIB), serta verifikasi QRIS secara instan.
-                  Cukup <strong>sekali klik & ketik nominal</strong> untuk mengirimkan saldo ChaizMoney ke dompet pengguna secara realtime!
+                  Pantau notifikasi deposit masuk dari akun yang sedang login, cek <strong>saldo Dompet pengguna saat ini</strong>, tanggal & waktu lengkap (WIB), serta verifikasi QRIS secara instan.
+                  Cukup <strong>sekali klik & ketik nominal</strong> untuk mengirimkan saldo Dompet ke dompet pengguna secara realtime!
                 </p>
               </div>
 
@@ -5074,7 +5084,7 @@ export default function AdminApp() {
                   <i className="fa-solid fa-rupiah-sign"></i>
                 </div>
                 <div className="stat-info">
-                  <span className="stat-label">Total ChaizMoney Terkirim</span>
+                  <span className="stat-label">Total Saldo Dompet Terkirim</span>
                   <strong className="stat-value text-cyan" style={{ fontSize: '1.15rem' }}>
                     Rp {depositsStats.totalApprovedAmount.toLocaleString('id-ID')}
                   </strong>
@@ -5145,7 +5155,7 @@ export default function AdminApp() {
                 <div className="admin-empty-state">
                   <i className="fa-solid fa-money-bill-transfer"></i>
                   <h3>Belum Ada Pesanan Deposit</h3>
-                  <p>Tidak ada data pesanan deposit ChaizMoney pada filter ini.</p>
+                  <p>Tidak ada data pesanan deposit Dompet pada filter ini.</p>
                 </div>
               ) : (
                 <div className="admin-orders-table-wrapper">
@@ -5153,7 +5163,7 @@ export default function AdminApp() {
                     <thead>
                       <tr>
                         <th>ID & Waktu Lengkap (WIB)</th>
-                        <th>Akun Pengguna & Saldo ChaizMoney</th>
+                        <th>Akun Pengguna & Saldo Dompet</th>
                         <th>Nominal Depo & Metode</th>
                         <th>Bukti QRIS / Verifikasi</th>
                         <th>Status Depo</th>
@@ -5195,7 +5205,7 @@ export default function AdminApp() {
                               </div>
                             </td>
 
-                            {/* User details & Current ChaizMoney Balance */}
+                            {/* User details & Current Dompet Balance */}
                             <td>
                               <div className="depo-user-cell">
                                 <div className="depo-user-avatar-wrap">
@@ -5231,8 +5241,8 @@ export default function AdminApp() {
                                       <i className="fa-brands fa-whatsapp"></i> {dep.userPhone}
                                     </a>
                                   )}
-                                  {/* Saldo ChaizMoney Akun Saat Ini */}
-                                  <div className="user-current-chaizmoney-badge" title="Jumlah Saldo ChaizMoney yang dimiliki akun ini saat ini">
+                                  {/* Saldo Dompet Akun Saat Ini */}
+                                  <div className="user-current-chaizmoney-badge" title="Jumlah Saldo Dompet yang dimiliki akun ini saat ini">
                                     <i className="fa-solid fa-wallet text-cyan"></i>
                                     <span className="badge-label">Saldo Akun:</span>
                                     <strong>Rp {userCurrentChaizMoney.toLocaleString('id-ID')}</strong>
@@ -5321,10 +5331,10 @@ export default function AdminApp() {
                                     type="button"
                                     className="btn-action-credit"
                                     onClick={() => handleOpenCreditModal(dep)}
-                                    title="Kirim saldo ChaizMoney ke dompet pengguna"
+                                    title="Kirim saldo Dompet ke dompet pengguna"
                                   >
                                     <i className="fa-solid fa-paper-plane"></i>
-                                    <span>Kirim ChaizMoney</span>
+                                    <span>Kirim Saldo Dompet</span>
                                   </button>
                                   <button
                                     type="button"
@@ -5952,7 +5962,7 @@ export default function AdminApp() {
       </main>
 
       {/* ===================================================================
-          MODAL: KIRIM CHAIZMONEY KE PENGGUNA (SEKALI KETIK RP)
+          MODAL: KIRIM SALDO DOMPET KE PENGGUNA (SEKALI KETIK RP)
           =================================================================== */}
       {selectedDepositForCredit && (() => {
         const creditTargetUser = (registeredUsers || []).find(
@@ -5973,7 +5983,7 @@ export default function AdminApp() {
                 <div className="modal-title-wrap">
                   <i className="fa-solid fa-money-bill-transfer" style={{ color: '#06b6d4', fontSize: '1.3rem' }}></i>
                   <div>
-                    <h3 style={{ margin: 0, fontSize: '1.15rem' }}>Kirim Saldo ChaizMoney</h3>
+                    <h3 style={{ margin: 0, fontSize: '1.15rem' }}>Kirim Saldo Dompet</h3>
                     <span style={{ fontSize: '0.76rem', color: '#94a3b8' }}>Konfirmasi nominal, saldo langsung masuk dompet akun</span>
                   </div>
                 </div>
@@ -6050,10 +6060,10 @@ export default function AdminApp() {
                     </div>
                   )}
 
-                  {/* Nominal Input (Sekali ketik Rp Chaizmoney) */}
+                  {/* Nominal Input (Sekali ketik Rp Dompet) */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                     <label style={{ fontSize: '0.84rem', fontWeight: 700, color: '#ffffff' }}>
-                      Nominal ChaizMoney yang Dikirim (Rp):
+                      Nominal Dompet yang Dikirim (Rp):
                     </label>
                     <div style={{ position: 'relative' }}>
                       <span style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', fontWeight: 800, color: '#22d3ee' }}>
@@ -6109,7 +6119,7 @@ export default function AdminApp() {
                       ) : (
                         <>
                           <i className="fa-solid fa-paper-plane"></i>
-                          <span>Kirim ChaizMoney Sekarang</span>
+                          <span>Kirim Saldo Dompet Sekarang</span>
                         </>
                       )}
                     </button>
@@ -6179,7 +6189,7 @@ export default function AdminApp() {
                     }}
                     style={{ padding: '8px 16px', fontSize: '0.85rem' }}
                   >
-                    <i className="fa-solid fa-paper-plane"></i> Lanjut Kirim ChaizMoney
+                    <i className="fa-solid fa-paper-plane"></i> Lanjut Kirim Saldo Dompet
                   </button>
                 </div>
               )}
@@ -8647,8 +8657,8 @@ export default function AdminApp() {
                 </div>
               </div>
 
-              {/* Bukti QRIS Gateway Otomatis / Foto Display Container */}
-              {selectedOrderProof.isGatewayPaid || selectedOrderProof.proofUrl === 'GATEWAY_SUCCESS' || selectedOrderProof.proofUrl === 'JANSPAYMENT_SETTLED' || selectedOrderProof.paymentStatus === 'Lunas' || (selectedOrderProof.paymentMethod && selectedOrderProof.paymentMethod.includes('Gateway')) ? (
+              {/* Bukti QRIS Gateway Otomatis / Saldo Dompet / Foto Display Container */}
+              {selectedOrderProof.isGatewayPaid || selectedOrderProof.proofUrl === 'GATEWAY_SUCCESS' || selectedOrderProof.proofUrl === 'JANSPAYMENT_SETTLED' || selectedOrderProof.proofUrl === 'DOMPET_SETTLED' || selectedOrderProof.paymentStatus === 'Lunas' || (selectedOrderProof.paymentMethod && (selectedOrderProof.paymentMethod.includes('Gateway') || selectedOrderProof.paymentMethod.includes('Dompet'))) ? (
                 <div className="gateway-proof-card">
                   <div className="gateway-proof-badge-header">
                     <div className="gateway-shield-icon">
@@ -8656,7 +8666,11 @@ export default function AdminApp() {
                     </div>
                     <div>
                       <h4 className="gateway-proof-title">PEMBAYARAN SUKSES & TERVERIFIKASI OTOMATIS</h4>
-                      <p className="gateway-proof-subtitle">QRIS Real Payment Gateway &bull; Sistem Deteksi Realtime</p>
+                      <p className="gateway-proof-subtitle">
+                        {selectedOrderProof.proofUrl === 'DOMPET_SETTLED' || String(selectedOrderProof.paymentMethod || '').includes('Dompet')
+                          ? 'Saldo Dompet ChaizStore • Terpotong Otomatis'
+                          : 'QRIS Real Payment Gateway • Sistem Deteksi Realtime'}
+                      </p>
                     </div>
                   </div>
 
@@ -8664,7 +8678,10 @@ export default function AdminApp() {
                     <div className="receipt-col">
                       <span className="receipt-label">Status Pembayaran:</span>
                       <strong className="receipt-val text-emerald">
-                        <i className="fa-solid fa-check-double"></i> LUNAS (Verified by Gateway)
+                        <i className="fa-solid fa-check-double"></i>{' '}
+                        {selectedOrderProof.proofUrl === 'DOMPET_SETTLED' || String(selectedOrderProof.paymentMethod || '').includes('Dompet')
+                          ? 'LUNAS (Saldo Dompet)'
+                          : 'LUNAS (Verified by Gateway)'}
                       </strong>
                     </div>
                     <div className="receipt-col">

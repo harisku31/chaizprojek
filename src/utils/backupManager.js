@@ -390,7 +390,7 @@ export function downloadBackupExcelCsv(snapshotOrData) {
       }))
     },
     {
-      title: 'LAPORAN DEPOSIT CHAIZMONEY',
+      title: 'LAPORAN DEPOSIT DOMPET',
       rows: (data.deposits || []).map((d) => ({
         ID_Deposit: d.id || '-',
         Tanggal: d.createdAt || '-',

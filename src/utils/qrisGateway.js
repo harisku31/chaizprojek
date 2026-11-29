@@ -174,7 +174,7 @@ export async function createJansPaymentQris({ amount, orderId, note }) {
     paymentId: payload.payment_id,
     amount: payload.amount, // Total tagihan persis dengan kode unik
     requestedAmount: payload.requested_amount || cleanAmount,
-    creditAmount: payload.credit_amount || cleanAmount, // Saldo ChaizMoney yang masuk
+    creditAmount: payload.credit_amount || cleanAmount, // Saldo Dompet yang masuk
     feeAmount: payload.fee_amount || 0,
     uniqueCode: payload.unique_code || 0,
     qrString: payload.qr_string,

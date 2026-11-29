@@ -68,6 +68,7 @@ import {
   listenToUserTransactions
 } from './utils/transactions';
 import { listenToFirebase } from './utils/firebase';
+import { syncUserWalletBalance } from './utils/dompet';
 import { syncUserToSql } from './utils/sqlApi';
 import { subscribeUserSocket, subscribeVouchersSocket } from './utils/socketClient';
 import { syncVouchersFromCloud, listenToVouchers, saveStoredVouchers } from './data/vouchers';
@@ -757,7 +758,22 @@ export default function App() {
                 return clean;
               });
               playUserSuccessSound();
-              showToast(`🎉 Deposit ChaizMoney sebesar ${formatRupiah(ev.data.creditedAmount)} berhasil disetujui Admin! Saldo sudah masuk.`, 'fa-wallet text-success');
+              showToast(`🎉 Deposit Dompet sebesar ${formatRupiah(ev.data.creditedAmount)} berhasil disetujui Admin! Saldo sudah masuk.`, 'fa-wallet text-success');
+            }
+          } else if (type === 'DOMPET_BALANCE_UPDATED') {
+            const myEmail = (authUser?.email || '').toLowerCase().trim();
+            const myId = authUser?.id || '';
+            const depEmail = (ev.data?.userEmail || '').toLowerCase().trim();
+            const depId = ev.data?.userId || '';
+            if ((myEmail && depEmail && myEmail === depEmail) || (myId && depId && myId === depId)) {
+              setAuthUser((prev) => {
+                if (!prev) return null;
+                const clean = { ...prev, chaizMoney: ev.data.newBalance };
+                try {
+                  localStorage.setItem('chaiz_auth_user', JSON.stringify(clean));
+                } catch (e) {}
+                return clean;
+              });
             }
           }
           const updated = ev.data?.data?.updatedTrx || ev.data?.updatedTrx;
@@ -1139,6 +1155,22 @@ export default function App() {
     setIsCartOpen(true);
   };
 
+  // Sinkronkan saldo Dompet terbaru saat user login atau berubah
+  useEffect(() => {
+    if (!authUser) return undefined;
+    let cancelled = false;
+    syncUserWalletBalance(authUser)
+      .then((freshBalance) => {
+        if (!cancelled && Number(authUser.chaizMoney) !== freshBalance) {
+          handleUpdateUser({ chaizMoney: freshBalance });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser?.id]);
+
   const handleOrderSuccess = (source) => {
     if (authUser) {
       recordUserActivity(authUser, 'SUBMIT_ORDER', 'Berhasil memproses pesanan belanja');
@@ -1395,6 +1427,11 @@ export default function App() {
         onClose={() => setCheckoutData({ isOpen: false, source: 'single', items: [], initialVoucher: null })}
         onProceedToPayment={handleProceedToPayment}
         onOrderSuccess={handleOrderSuccess}
+        onUpdateUser={handleUpdateUser}
+        onGoToDompet={() => {
+          setCheckoutData({ isOpen: false, source: 'single', items: [], initialVoucher: null });
+          handleSwitchTab('profile');
+        }}
         onShowToast={showToast}
       />
 

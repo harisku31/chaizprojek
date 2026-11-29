@@ -505,11 +505,11 @@ export default function Navbar({
               </button>
             </div>
 
-            {/* Saldo ChaizMoney Ringkas */}
+            {/* Saldo Dompet Ringkas */}
             <div className="profile-dropdown-saldo-strip itemku-wallet-strip">
               <div className="strip-left">
                 <i className="fa-solid fa-wallet text-blue"></i>
-                <span className="strip-label">Saldo ChaizPay:</span>
+                <span className="strip-label">Saldo Dompet:</span>
               </div>
               <strong className="strip-value">Rp {(authUser.chaizMoney || 0).toLocaleString('id-ID')}</strong>
             </div>

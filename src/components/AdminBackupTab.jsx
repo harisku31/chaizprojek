@@ -49,7 +49,7 @@ export default function AdminBackupTab({
         <div className="welcome-text">
           <h2>🛡️ Fitur Backup Data & Pemulihan (Anti-Hilang)</h2>
           <p>
-            Lindungi seluruh data <strong>Pengguna, Aktivitas, Pesanan, Deposit ChaizMoney, Voucher, & Produk</strong>. Setiap kali Anda menekan tombol <strong>Reset</strong>, sistem otomatis mencadangkan snapshot ke <strong>SQLite Server, Cloud Firebase, & Penyimpanan Lokal</strong> agar data tetap dapat dipulihkan walau terhapus atau di-reset.
+            Lindungi seluruh data <strong>Pengguna, Aktivitas, Pesanan, Deposit Dompet, Voucher, & Produk</strong>. Setiap kali Anda menekan tombol <strong>Reset</strong>, sistem otomatis mencadangkan snapshot ke <strong>SQLite Server, Cloud Firebase, & Penyimpanan Lokal</strong> agar data tetap dapat dipulihkan walau terhapus atau di-reset.
           </p>
         </div>
 

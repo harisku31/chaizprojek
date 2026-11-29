@@ -681,7 +681,7 @@ export function saveVisit(v) {
 }
 
 // ===================================================================
-// DEPOSIT REPOSITORY FUNCTIONS (CHAIZMONEY)
+// DEPOSIT REPOSITORY FUNCTIONS (DOMPET)
 // ===================================================================
 
 function formatDepositRow(r) {

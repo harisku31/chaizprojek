@@ -405,7 +405,7 @@ export async function saveActivityToSql(act) {
 }
 
 // ===================================================================
-// DEPOSIT REPOSITORY CALLS (CHAIZMONEY)
+// DEPOSIT REPOSITORY CALLS (DOMPET)
 // ===================================================================
 
 export async function createDepositInSql(dep) {

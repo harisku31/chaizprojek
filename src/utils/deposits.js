@@ -1,7 +1,7 @@
 /**
- * ChaizStore ChaizMoney Deposits Engine
+ * ChaizStore Dompet Deposits Engine
  * Handles user deposit requests, QRIS proof uploads, admin verification,
- * and crediting ChaizMoney digital balances in realtime across clients.
+ * and crediting Dompet digital balances in realtime across clients.
  */
 
 import {
@@ -151,7 +151,7 @@ export async function createDeposit(depositData) {
     recordUserActivity(
       { id: cleanDeposit.userId, email: cleanDeposit.userEmail, name: cleanDeposit.userName },
       'SUBMIT_DEPOSIT',
-      `Mengajukan deposit ChaizMoney Rp ${(cleanDeposit.amount || 0).toLocaleString('id-ID')} via QRIS`
+      `Mengajukan deposit Dompet Rp ${(cleanDeposit.amount || 0).toLocaleString('id-ID')} via QRIS`
     );
   } catch (e) {}
 
@@ -162,7 +162,7 @@ export async function createDeposit(depositData) {
 }
 
 /**
- * Approve deposit by Admin and credit ChaizMoney to user's wallet
+ * Approve deposit by Admin and credit Dompet to user's wallet
  */
 export async function approveDeposit(depositId, creditedAmount, adminName = 'Admin ChaizStore') {
   const list = getDeposits();
@@ -180,7 +180,7 @@ export async function approveDeposit(depositId, creditedAmount, adminName = 'Adm
   deposit.updatedAt = nowIso;
   saveDeposits(list);
 
-  // 2. Credit ChaizMoney to registered users list
+  // 2. Credit Dompet to registered users list
   let userNewBalance = finalAmount;
   try {
     const users = getRegisteredUsers();
@@ -210,7 +210,7 @@ export async function approveDeposit(depositId, creditedAmount, adminName = 'Adm
       }
     }
   } catch (e) {
-    console.error('Error crediting user ChaizMoney:', e);
+    console.error('Error crediting user Dompet:', e);
   }
 
   // 3. Update localStorage chaiz_auth_user if current tab or active session matches
@@ -273,7 +273,7 @@ export async function approveDeposit(depositId, creditedAmount, adminName = 'Adm
     recordUserActivity(
       { id: deposit.userId, email: deposit.userEmail, name: deposit.userName },
       'DEPOSIT_APPROVED',
-      `Admin menyetujui deposit ChaizMoney Rp ${finalAmount.toLocaleString('id-ID')} (Saldo masuk)`
+      `Admin menyetujui deposit Dompet Rp ${finalAmount.toLocaleString('id-ID')} (Saldo masuk)`
     );
   } catch (e) {}
 
@@ -316,7 +316,7 @@ export async function createApprovedGatewayDeposit({
     paymentId: paymentId || '',
     proofImage: null,
     proofUrl: 'JANSPAYMENT_SETTLED',
-    customerNote: 'Top Up ChaizMoney via JansPayment Gateway (Lunas Otomatis)',
+    customerNote: 'Top Up Dompet via JansPayment Gateway (Lunas Otomatis)',
     status: 'approved',
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -358,7 +358,7 @@ export async function createApprovedGatewayDeposit({
       }
     }
   } catch (e) {
-    console.error('Error crediting user ChaizMoney in gateway deposit:', e);
+    console.error('Error crediting user Dompet in gateway deposit:', e);
   }
 
   // 3. Update localStorage chaiz_auth_user jika session saat ini cocok
@@ -417,7 +417,7 @@ export async function createApprovedGatewayDeposit({
     recordUserActivity(
       { id: cleanDeposit.userId, email: cleanDeposit.userEmail, name: cleanDeposit.userName },
       'DEPOSIT_GATEWAY_SUCCESS',
-      `Top up saldo ChaizMoney Rp ${Number(amount).toLocaleString('id-ID')} via JansPayment (Lunas Otomatis)`
+      `Top up saldo Dompet Rp ${Number(amount).toLocaleString('id-ID')} via JansPayment (Lunas Otomatis)`
     );
   } catch (e) {}
 
@@ -483,7 +483,7 @@ export async function rejectDeposit(depositId, reason = 'Bukti pembayaran tidak 
     recordUserActivity(
       { id: deposit.userId, email: deposit.userEmail, name: deposit.userName },
       'DEPOSIT_REJECTED',
-      `Deposit ChaizMoney Rp ${(deposit.amount || 0).toLocaleString('id-ID')} ditolak admin: "${reason}"`
+      `Deposit Dompet Rp ${(deposit.amount || 0).toLocaleString('id-ID')} ditolak admin: "${reason}"`
     );
   } catch (e) {}
 

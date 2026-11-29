@@ -190,7 +190,7 @@ export default function AdminAnalyticsTab({
       if (raw.includes('LOGIN') || raw.includes('LOGOUT') || raw.includes('AUTH')) group = 'Login & Sesi';
       else if (raw.includes('CHECKOUT') || raw.includes('ORDER') || raw.includes('FULFILLED')) group = 'Checkout & Pesanan';
       else if (raw.includes('CART')) group = 'Keranjang Belanja';
-      else if (raw.includes('TOPUP') || raw.includes('DEPOSIT') || raw.includes('STEAM') || raw.includes('ROBLOX') || raw.includes('MLBB') || raw.includes('MOBILE')) group = 'Top Up & ChaizMoney';
+      else if (raw.includes('TOPUP') || raw.includes('DEPOSIT') || raw.includes('DOMPET') || raw.includes('STEAM') || raw.includes('ROBLOX') || raw.includes('MLBB') || raw.includes('MOBILE')) group = 'Top Up & Dompet';
       else if (raw.includes('VIEW') || raw.includes('SEARCH') || raw.includes('PRODUCT')) group = 'Jelajah Katalog';
       else if (raw.includes('BAN')) group = 'Sanksi & Keamanan';
       actTypeCounts.set(group, (actTypeCounts.get(group) || 0) + 1);
@@ -204,7 +204,8 @@ export default function AdminAnalyticsTab({
     validOrders.forEach((o) => {
       const pm = String(o.paymentMethod || '').toLowerCase();
       let label = 'Lainnya';
-      if (pm.includes('qris')) label = 'QRIS Gateway';
+      if (pm.includes('dompet')) label = 'Saldo Dompet';
+      else if (pm.includes('qris')) label = 'QRIS Gateway';
       else if (pm.includes('gopay')) label = 'GoPay Instant';
       else if (pm.includes('voucher') || pm.includes('gratis') || o.voucherCode) label = 'Voucher Promo';
       else if (pm.includes('wallet') || pm.includes('dana')) label = 'E-Wallet';
@@ -299,7 +300,7 @@ export default function AdminAnalyticsTab({
         <div className="welcome-text">
           <h2>📊 Penghasilan, Grafik & Statistik Toko</h2>
           <p>
-            Pantau grafik <strong>penghasilan penjualan & deposit ChaizMoney</strong>, pertumbuhan <strong>jumlah pengguna</strong>, tren <strong>jumlah aktivitas</strong>, metode pembayaran, status voucher hangus, serta produk terlaris secara realtime.
+            Pantau grafik <strong>penghasilan penjualan & deposit Dompet</strong>, pertumbuhan <strong>jumlah pengguna</strong>, tren <strong>jumlah aktivitas</strong>, metode pembayaran, status voucher hangus, serta produk terlaris secara realtime.
           </p>
         </div>
 
@@ -374,7 +375,7 @@ export default function AdminAnalyticsTab({
             <i className="fa-solid fa-wallet text-cyan"></i>
           </div>
           <div className="stat-card-info">
-            <span className="stat-label">Deposit ChaizMoney (Lunas)</span>
+            <span className="stat-label">Deposit Dompet (Lunas)</span>
             <strong className="stat-value text-cyan">Rp {analytics.depositRevenue.toLocaleString('id-ID')}</strong>
             <small className="stat-sub">{analytics.approvedDepositsCount} top up disetujui</small>
           </div>
@@ -440,11 +441,11 @@ export default function AdminAnalyticsTab({
               <h3>
                 <i className="fa-solid fa-chart-column text-success"></i> Grafik Penghasilan & Transaksi ({period === 'today' ? 'Per 4 Jam Hari Ini' : period === '7d' ? '7 Hari Terakhir' : '14 Hari Terakhir'})
               </h3>
-              <p>Arahkan kursor ke batang grafik untuk melihat detail omset pesanan & deposit ChaizMoney</p>
+              <p>Arahkan kursor ke batang grafik untuk melihat detail omset pesanan & deposit Dompet</p>
             </div>
             <div className="chart-legend-row">
               <span className="legend-chip"><i className="legend-dot dot-emerald"></i> Omset Pesanan</span>
-              <span className="legend-chip"><i className="legend-dot dot-cyan"></i> Deposit ChaizMoney</span>
+              <span className="legend-chip"><i className="legend-dot dot-cyan"></i> Deposit Dompet</span>
             </div>
           </div>
 

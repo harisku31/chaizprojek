@@ -112,7 +112,7 @@ export default function UserProfilePage({
   const [prodAccountNote, setProdAccountNote] = useState('');
   const [isSubmittingProduct, setIsSubmittingProduct] = useState(false);
 
-  // Top Up ChaizMoney Realtime QRIS Flow State
+  // Top Up Dompet Realtime QRIS Flow State
   const PAJAK_TOPUP = 100;
   const [topUpStep, setTopUpStep] = useState(1); // 1: Nominal, 2: Realtime JansPayment QRIS, 3: Success
   const [selectedTopUpAmount, setSelectedTopUpAmount] = useState(2000);
@@ -223,7 +223,7 @@ export default function UserProfilePage({
               setUserDepositsList(getUserDeposits(authUser));
               playUserSuccessSound();
               onShowToast?.(
-                `🎉 Deposit ChaizMoney sebesar ${formatRupiah(credited)} telah disetujui Admin! Saldo sudah masuk.`,
+                `🎉 Deposit Dompet sebesar ${formatRupiah(credited)} telah disetujui Admin! Saldo sudah masuk.`,
                 'fa-wallet text-success'
               );
             }
@@ -237,7 +237,7 @@ export default function UserProfilePage({
               setUserDepositsList(getUserDeposits(authUser));
               playUserRejectSound();
               onShowToast?.(
-                `Deposit ChaizMoney ditolak: "${ev.data.reason || 'Bukti transfer tidak valid'}"`,
+                `Deposit Dompet ditolak: "${ev.data.reason || 'Bukti transfer tidak valid'}"`,
                 'fa-triangle-exclamation text-danger'
               );
             }
@@ -563,7 +563,7 @@ export default function UserProfilePage({
   };
 
   // =========================================================================
-  // ALUR TOP UP CHAIZMONEY REALTIME JANSPAYMENT QRIS GATEWAY (OTOMATIS SUKSES)
+  // ALUR TOP UP DOMPET REALTIME JANSPAYMENT QRIS GATEWAY (OTOMATIS SUKSES)
   // =========================================================================
   const activeNominal = customTopUpAmount ? parseInt(customTopUpAmount, 10) || 0 : selectedTopUpAmount;
   const totalPayableWithTax = activeNominal + PAJAK_TOPUP;
@@ -617,7 +617,7 @@ export default function UserProfilePage({
       const jansRes = await createJansPaymentQris({
         amount: activeNominal,
         orderId: refId,
-        note: `Top Up ChaizMoney Rp ${activeNominal.toLocaleString('id-ID')} (${authUser?.name || 'User'})`
+        note: `Top Up Dompet Rp ${activeNominal.toLocaleString('id-ID')} (${authUser?.name || 'User'})`
       });
 
       if (!jansRes.success || !jansRes.paymentId || jansRes.paymentId.startsWith('fallback_')) {
@@ -628,7 +628,7 @@ export default function UserProfilePage({
         paymentId: jansRes.paymentId,
         amount: jansRes.amount, // Total tagihan persis dari gateway (termasuk kode unik)
         requestedAmount: jansRes.requestedAmount || activeNominal,
-        creditAmount: jansRes.creditAmount || activeNominal, // Saldo ChaizMoney yang masuk: Rp 2.000 PAS
+        creditAmount: jansRes.creditAmount || activeNominal, // Saldo Dompet yang masuk: Rp 2.000 PAS
         uniqueCode: jansRes.uniqueCode,
         feeAmount: jansRes.feeAmount,
         qrImageUrl: jansRes.qrImageUrl, // Barcode QRIS resmi dari JansPayment
@@ -651,7 +651,7 @@ export default function UserProfilePage({
     const nominal = topUpJansData?.amount || activeNominal;
     const a = document.createElement('a');
     a.href = qrUrl;
-    a.download = `QRIS-ChaizMoney-${nominal}.png`;
+    a.download = `QRIS-Dompet-${nominal}.png`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -679,7 +679,7 @@ export default function UserProfilePage({
         userEmail: uEmail,
         userPhone: uPhone,
         userPicture: authUser?.picture || null,
-        amount: creditNominal, // Saldo ChaizMoney yang masuk: Rp 2.000 PAS (tidak boleh kurang)
+        amount: creditNominal, // Saldo Dompet yang masuk: Rp 2.000 PAS (tidak boleh kurang)
         totalPaid: totalPaidAmount,
         paymentId: topUpJansData?.paymentId || `jans_${Date.now()}`
       });
@@ -691,7 +691,7 @@ export default function UserProfilePage({
 
       playUserSuccessSound();
       onShowToast?.(
-        `🎉 Pembayaran QRIS Sukses Terverifikasi! Saldo ChaizMoney Rp ${creditNominal.toLocaleString('id-ID')} telah otomatis ditambahkan!`,
+        `🎉 Pembayaran QRIS Sukses Terverifikasi! Saldo Dompet Rp ${creditNominal.toLocaleString('id-ID')} telah otomatis ditambahkan!`,
         'fa-circle-check text-success'
       );
       setTopUpStep(3);
@@ -813,7 +813,7 @@ export default function UserProfilePage({
               </div>
               <h2>Akses Profil Pengguna</h2>
               <p>
-                Silakan masuk dengan akun Google Anda untuk melihat saldo ChaizMoney, mengelola profil, dan mengakses riwayat pesanan Anda.
+                Silakan masuk dengan akun Google Anda untuk melihat saldo Dompet, mengelola profil, dan mengakses riwayat pesanan Anda.
               </p>
               <button
                 type="button"
@@ -867,7 +867,7 @@ export default function UserProfilePage({
               Profil <span>Pengguna</span>
             </h1>
             <p className="profile-page-subtitle">
-              Kelola saldo ChaizMoney, foto profil, username, dan akses pesanan privat Anda secara aman.
+              Kelola saldo Dompet, foto profil, username, dan akses pesanan privat Anda secara aman.
             </p>
           </div>
         </div>
@@ -917,10 +917,10 @@ export default function UserProfilePage({
           {profileActiveTab === 'profile' && (
             <div className="profile-grid-layout">
               {/* -------------------------------------------------------- */}
-              {/* KOLOM KIRI: KARTU UTAMA PROFIL & CHAIZMONEY              */}
+              {/* KOLOM KIRI: KARTU UTAMA PROFIL & DOMPET              */}
               {/* -------------------------------------------------------- */}
               <div className="profile-column-primary">
-                {/* KARTU 1: CHAIZMONEY DIGITAL WALLET */}
+                {/* KARTU 1: DOMPET DIGITAL WALLET */}
                 <div className="chaizmoney-wallet-card">
                   <div className="wallet-card-glow"></div>
                   <div className="wallet-card-header">
@@ -930,7 +930,7 @@ export default function UserProfilePage({
                       </span>
                       <div>
                         <span className="wallet-label">Dompet Digital Resmi</span>
-                        <h4 className="wallet-name">ChaizMoney</h4>
+                        <h4 className="wallet-name">Dompet</h4>
                       </div>
                     </div>
                     <span className="wallet-badge-active">
@@ -940,7 +940,7 @@ export default function UserProfilePage({
 
                   <div className="wallet-balance-row">
                     <div className="balance-info">
-                      <span className="balance-title">ChaizMoney:</span>
+                      <span className="balance-title">Dompet:</span>
                       <h2 className="balance-amount">
                         Rp. {(authUser.chaizMoney || 0).toLocaleString('id-ID')}
                       </h2>
@@ -993,7 +993,7 @@ export default function UserProfilePage({
                       <p className="seller-banner-sub">
                         {userStore
                           ? `${sellerProducts.length} Dagangan Aktif • Kelola produk, harga & stok toko Anda`
-                          : 'Buka tokomu gratis sekarang! Jual akun game, streaming, AI & raih keuntungan ke ChaizMoney'}
+                          : 'Buka tokomu gratis sekarang! Jual akun game, streaming, AI & raih keuntungan ke Dompet'}
                       </p>
                     </div>
                   </div>
@@ -1110,14 +1110,14 @@ export default function UserProfilePage({
                 </div>
               </div>
 
-              {/* KARTU 3: RIWAYAT DEPOSITO CHAIZMONEY SAYA */}
+              {/* KARTU 3: RIWAYAT DEPOSITO DOMPET SAYA */}
               <div className="profile-box-card">
                 <div className="box-card-header">
                   <div className="header-icon-pill">
                     <i className="fa-solid fa-receipt text-cyan"></i>
                   </div>
                   <div>
-                    <h3 className="box-card-title">Riwayat Deposito ChaizMoney</h3>
+                    <h3 className="box-card-title">Riwayat Deposito Dompet</h3>
                     <p className="box-card-subtitle">Status pengajuan isi saldo Anda</p>
                   </div>
                 </div>
@@ -1156,7 +1156,7 @@ export default function UserProfilePage({
                               </div>
                               <div className="dep-card-amount">
                                 <strong>{formatRupiah(dep.amount)}</strong>
-                                <span className="dep-label-sub">Top Up Saldo ChaizMoney</span>
+                                <span className="dep-label-sub">Top Up Saldo Dompet</span>
                               </div>
                             </div>
                           </div>
@@ -1471,7 +1471,7 @@ export default function UserProfilePage({
                       Mulai Jualan & <span>Raih Cuan Jutaan Rupiah!</span>
                     </h2>
                     <p className="seller-hero-subtitle">
-                      Punya akun game nganggur, langganan AI/streaming sisa slot, voucher atau produk digital? Buka tokomu secara GRATIS dan jual langsung ke ratusan pembeli aktif di ChaizStore. Hasil penjualan langsung cair otomatis ke saldo ChaizMoney Anda!
+                      Punya akun game nganggur, langganan AI/streaming sisa slot, voucher atau produk digital? Buka tokomu secara GRATIS dan jual langsung ke ratusan pembeli aktif di ChaizStore. Hasil penjualan langsung cair otomatis ke saldo Dompet Anda!
                     </p>
                     <div className="seller-hero-cta-row">
                       <button
@@ -1507,7 +1507,7 @@ export default function UserProfilePage({
                       </div>
                       <h4 className="benefit-card-title">Cuan Masuk Otomatis</h4>
                       <p className="benefit-card-desc">
-                        Hasil transaksi dari pembeli langsung terverifikasi otomatis dan bertambah ke saldo dompet ChaizMoney Anda.
+                        Hasil transaksi dari pembeli langsung terverifikasi otomatis dan bertambah ke saldo Dompet Anda.
                       </p>
                     </div>
 
@@ -1557,7 +1557,7 @@ export default function UserProfilePage({
                         <span className="step-num-badge">3</span>
                         <div className="step-content">
                           <h4>Terima Pembayaran</h4>
-                          <p>Begitu ada yang beli, saldo ChaizMoney langsung bertambah tanpa potongan aneh-aneh!</p>
+                          <p>Begitu ada yang beli, saldo Dompet langsung bertambah tanpa potongan aneh-aneh!</p>
                         </div>
                       </div>
                     </div>
@@ -1646,7 +1646,7 @@ export default function UserProfilePage({
                         <i className="fa-solid fa-wallet"></i>
                       </div>
                       <div className="stat-card-content">
-                        <span className="stat-card-label">Saldo ChaizMoney</span>
+                        <span className="stat-card-label">Saldo Dompet</span>
                         <strong className="stat-card-value">Rp {(authUser.chaizMoney || 0).toLocaleString('id-ID')}</strong>
                       </div>
                     </div>
@@ -2073,7 +2073,7 @@ export default function UserProfilePage({
       )}
 
       {/* ============================================================ */}
-      {/* 5. MODAL TOP UP SALDO CHAIZMONEY (QRIS & UPLOAD BUKTI)       */}
+      {/* 5. MODAL TOP UP SALDO DOMPET (QRIS & UPLOAD BUKTI)       */}
       {/* ============================================================ */}
       {isTopUpMoneyModalOpen && (
         <div className="profile-modal-overlay" style={{ display: 'flex', overflowY: 'auto', padding: '20px 12px' }}>
@@ -2094,7 +2094,7 @@ export default function UserProfilePage({
             <div className="modal-top-bar" style={{ flexShrink: 0 }}>
               <div className="modal-title-wrap">
                 <i className="fa-solid fa-wallet text-cyan"></i>
-                <h3>Top Up Saldo ChaizMoney</h3>
+                <h3>Top Up Saldo Dompet</h3>
               </div>
               <button
                 type="button"
@@ -2132,7 +2132,7 @@ export default function UserProfilePage({
               {topUpStep === 1 && (
                 <>
                   <div className="current-balance-banner">
-                    <span>Saldo ChaizMoney Saat Ini:</span>
+                    <span>Saldo Dompet Saat Ini:</span>
                     <strong>Rp. {(authUser.chaizMoney || 0).toLocaleString('id-ID')}</strong>
                   </div>
 
@@ -2378,7 +2378,7 @@ export default function UserProfilePage({
                           Rp {Number(topUpJansData?.amount || activeNominal).toLocaleString('id-ID')}
                         </strong>
                         <div style={{ fontSize: '0.74rem', color: '#38bdf8', marginTop: '3px', fontWeight: 600 }}>
-                          <i className="fa-solid fa-coins"></i> Saldo ChaizMoney Masuk: Rp {Number(topUpJansData?.creditAmount || activeNominal).toLocaleString('id-ID')} PAS
+                          <i className="fa-solid fa-coins"></i> Saldo Dompet Masuk: Rp {Number(topUpJansData?.creditAmount || activeNominal).toLocaleString('id-ID')} PAS
                         </div>
                       </div>
                       <button
@@ -2451,7 +2451,7 @@ export default function UserProfilePage({
                         <li>Pilih menu <strong>Scan QRIS</strong> dan arahkan kamera ke barcode di atas.</li>
                         <li>Batas waktu pembayaran adalah <strong>6 menit</strong>. Jika lewat 6 menit tanpa pembayaran, QRIS otomatis <strong>hangus</strong> demi keamanan.</li>
                         <li>Pastikan nominal transfer tepat <strong>Rp {Number(topUpJansData?.amount || activeNominal).toLocaleString('id-ID')}</strong>.</li>
-                        <li>Setelah Anda bayar di HP, gateway JansPayment akan <strong>mendeteksi otomatis</strong> dalam 1-2 detik dan saldo ChaizMoney Rp {Number(topUpJansData?.creditAmount || activeNominal).toLocaleString('id-ID')} langsung masuk tanpa perlu tombol manual!</li>
+                        <li>Setelah Anda bayar di HP, gateway JansPayment akan <strong>mendeteksi otomatis</strong> dalam 1-2 detik dan saldo Dompet Rp {Number(topUpJansData?.creditAmount || activeNominal).toLocaleString('id-ID')} langsung masuk tanpa perlu tombol manual!</li>
                       </ol>
                     </div>
                   </div>
@@ -2519,7 +2519,7 @@ export default function UserProfilePage({
               )}
 
               {/* ------------------------------------------------------ */}
-              {/* STEP 3: SUKSES OTOMATIS & SALDO CHAIZMONEY BERTAMBAH   */}
+              {/* STEP 3: SUKSES OTOMATIS & SALDO DOMPET BERTAMBAH   */}
               {/* ------------------------------------------------------ */}
               {topUpStep === 3 && (
                 <div className="deposit-success-view" style={{ textAlign: 'center', padding: '24px 16px' }}>
@@ -2540,7 +2540,7 @@ export default function UserProfilePage({
                     <i className="fa-solid fa-circle-check"></i>
                   </div>
                   <h3 style={{ fontSize: '1.35rem', fontWeight: 800, color: '#fff', marginBottom: '6px' }}>
-                    Top Up ChaizMoney Berhasil!
+                    Top Up Dompet Berhasil!
                   </h3>
                   <p style={{ fontSize: '0.88rem', color: '#94a3b8', lineHeight: 1.5, marginBottom: '20px' }}>
                     Pembayaran Anda telah sukses terverifikasi secara realtime oleh gateway JansPayment. Saldo sebesar <strong style={{ color: '#34d399' }}>{formatRupiah(activeNominal)}</strong> telah otomatis ditambahkan ke dompet akun Anda.
@@ -2571,7 +2571,7 @@ export default function UserProfilePage({
                     </div>
                     <div style={{ height: '1px', background: 'rgba(255, 255, 255, 0.1)', margin: '4px 0' }}></div>
                     <div className="dep-info-row" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ color: '#cbd5e1', fontWeight: 700 }}>Total Saldo ChaizMoney Baru:</span>
+                      <span style={{ color: '#cbd5e1', fontWeight: 700 }}>Total Saldo Dompet Baru:</span>
                       <strong style={{ color: '#22d3ee', fontSize: '1.25rem', fontFamily: 'Outfit, sans-serif' }}>
                         Rp {Number(newCalculatedBalance !== null ? newCalculatedBalance : ((authUser.chaizMoney || 0) + activeNominal)).toLocaleString('id-ID')}
                       </strong>
@@ -2906,7 +2906,7 @@ export default function UserProfilePage({
                     required
                   />
                   <span className="seller-form-hint">
-                    Harga bersih yang akan Anda terima via ChaizMoney saat produk terjual.
+                    Harga bersih yang akan Anda terima via Dompet saat produk terjual.
                   </span>
                 </div>
 
