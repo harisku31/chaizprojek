@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import AdminApp from './components/AdminApp';
 import './index.css';
 import './admin.css';
+import './admin-studio.css';
 import './utils/firebase';
 
 /**
