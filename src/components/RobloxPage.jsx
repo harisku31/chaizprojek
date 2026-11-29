@@ -17,7 +17,7 @@ export default function RobloxPage({
   const [activeCategory, setActiveCategory] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [isRobloxModalOpen, setIsRobloxModalOpen] = useState(false);
-  const [modalPackageId, setModalPackageId] = useState('50r');
+  const [modalPackageId, setModalPackageId] = useState('100r');
   const [pendingPackageId, setPendingPackageId] = useState(null);
 
   useEffect(() => {
@@ -29,31 +29,21 @@ export default function RobloxPage({
   }, [authUser, pendingPackageId]);
 
   const categories = [
-    { id: 'all', label: 'Semua Paket Robux (6)', icon: 'fa-border-all' },
-    { id: 'hemat', label: 'Paket Hemat (50r - 200r)', icon: 'fa-piggy-bank' },
-    { id: 'sultan', label: 'Paket Sultan (300r - 500r)', icon: 'fa-crown' }
+    { id: 'all', label: 'robux usn  .ⓘ › (100r • 19.000)', icon: 'fa-cube' }
   ];
 
   const filteredPackages = ROBUX_PACKAGES.filter((pkg) => {
-    let matchCat = true;
-    if (activeCategory === 'hemat') {
-      matchCat = pkg.amount <= 200;
-    } else if (activeCategory === 'sultan') {
-      matchCat = pkg.amount >= 300;
-    }
-
     const q = searchQuery.toLowerCase().trim();
-    if (!q) return matchCat;
+    if (!q) return true;
     return (
-      matchCat &&
-      (pkg.name.toLowerCase().includes(q) ||
-        pkg.symbol.toLowerCase().includes(q) ||
-        pkg.desc.toLowerCase().includes(q) ||
-        pkg.badge.toLowerCase().includes(q))
+      pkg.name.toLowerCase().includes(q) ||
+      pkg.symbol.toLowerCase().includes(q) ||
+      pkg.desc.toLowerCase().includes(q) ||
+      pkg.badge.toLowerCase().includes(q)
     );
   });
 
-  const handleOpenBuyModal = (pkgId = '50r') => {
+  const handleOpenBuyModal = (pkgId = '100r') => {
     if (isBanned) {
       onOpenBannedModal?.();
       onShowToast?.('Akses Ditolak: Akun Anda sedang di-banned!', 'fa-ban text-danger');
@@ -179,11 +169,11 @@ export default function RobloxPage({
         <div className="container">
           <div className="section-title text-center">
             <span className="subheading roblox-subheading">
-              <i className="fa-solid fa-cube"></i> DAFTAR NOMINAL ROBUX VIA USERNAME
+              <i className="fa-solid fa-cube"></i> robux usn  .ⓘ ›
             </span>
-            <h2 className="roblox-section-h2">Pilih Paket Robux Favorit Kamu</h2>
+            <h2 className="roblox-section-h2">Menu Top Up Robux Resmi</h2>
             <p className="roblox-section-p">
-              Tersedia paket <strong>50r, 100r, 200r, 300r, 400r, hingga 500r</strong> dengan harga termurah, proses langsung masuk ke username akun Roblox kamu!
+              <strong> ㅤ╎  ⁺ִ ⋆𐙚 ̊.  100r  ⦂ 19.000</strong> — Top up 100 Robux langsung ke username akun Roblox kamu tanpa perlu password!
             </p>
           </div>
 
@@ -201,8 +191,8 @@ export default function RobloxPage({
             ))}
           </div>
 
-          {/* Product Grid Layout (6 Paket Robux) */}
-          <div className="product-grid roblox-product-grid">
+          {/* Product Grid Layout */}
+          <div className={`product-grid roblox-product-grid ${filteredPackages.length === 1 ? 'single-roblox-grid' : ''}`}>
             {filteredPackages.map((pkg) => (
               <div
                 key={pkg.id}
@@ -212,7 +202,7 @@ export default function RobloxPage({
                 <div className="card-top-bar">
                   <div className="card-top-left">
                     <span className="product-category-pill roblox-card-pill">
-                      <i className="fa-solid fa-cube"></i> ROBUX
+                      <i className="fa-solid fa-cube"></i> {pkg.menuTitle || 'ROBUX USN'}
                     </span>
                   </div>
                   <span className={`badge-status ${pkg.badgeClass}`}>
@@ -230,7 +220,7 @@ export default function RobloxPage({
                   <div className="roblox-card-icon-wrap">
                     <i className="fa-solid fa-cube"></i>
                   </div>
-                  <h3 className="roblox-card-title">{pkg.name}</h3>
+                  <h3 className="roblox-card-title">{pkg.menuTitle || pkg.name}</h3>
                   <span className="roblox-card-symbol">{pkg.decoSymbol}</span>
                 </div>
 
@@ -238,15 +228,15 @@ export default function RobloxPage({
                 <ul className="product-banner-features roblox-card-features">
                   <li>
                     <i className="fa-solid fa-circle-check"></i>
-                    <span>Cukup Username Roblox (No Password)</span>
+                    <span>{pkg.menuTitle}</span>
                   </li>
                   <li>
                     <i className="fa-solid fa-circle-check"></i>
-                    <span>Garansi Robux Resmi Masuk 100%</span>
+                    <span>{pkg.decoSymbol}</span>
                   </li>
                   <li>
                     <i className="fa-solid fa-circle-check"></i>
-                    <span>Estimasi Kilat 1–5 Menit Proses</span>
+                    <span>Cukup Username Roblox (Tanpa Password)</span>
                   </li>
                 </ul>
 

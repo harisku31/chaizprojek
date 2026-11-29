@@ -84,11 +84,11 @@ export default function FlashDeals({
     },
     {
       id: 'topup-robux',
-      name: 'Top Up Robux (Roblox)',
+      name: 'Top Up Robux 100r (Roblox)',
       category: 'topup',
       image: 'roblox.png',
-      currentPrice: 11000,
-      oldPrice: 20000,
+      currentPrice: 19000,
+      oldPrice: 25000,
       stock: 99,
       isTopUp: true,
       isRobuxSpecial: true

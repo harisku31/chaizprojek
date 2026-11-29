@@ -4,70 +4,16 @@ import { fetchRobloxProfile } from '../utils/roblox';
 
 export const ROBUX_PACKAGES = [
   {
-    id: '50r',
-    amount: 50,
-    name: '50 Robux',
-    symbol: '50r',
-    decoSymbol: '⁺ִ ⋆𐙚 ̊.  50r',
-    price: 11000,
-    badge: 'Starter',
-    badgeClass: 'badge-bestseller',
-    desc: 'Top up 50 Robux via username Roblox resmi tanpa password'
-  },
-  {
     id: '100r',
     amount: 100,
     name: '100 Robux',
     symbol: '100r',
-    decoSymbol: '⁺ִ ⋆𐙚 ̊.  100r',
-    price: 20000,
-    badge: 'Populer',
+    menuTitle: 'robux usn  .ⓘ ›',
+    decoSymbol: ' ㅤ╎  ⁺ִ ⋆𐙚 ̊.  100r  ⦂ 19.000',
+    price: 19000,
+    badge: 'robux usn .ⓘ ›',
     badgeClass: 'badge-flash',
-    desc: 'Top up 100 Robux via username Roblox resmi tanpa password'
-  },
-  {
-    id: '200r',
-    amount: 200,
-    name: '200 Robux',
-    symbol: '200r',
-    decoSymbol: '⁺ִ ⋆𐙚 ̊.  200r',
-    price: 34000,
-    badge: 'Hemat',
-    badgeClass: 'badge-guarantee',
-    desc: 'Top up 200 Robux via username Roblox resmi tanpa password'
-  },
-  {
-    id: '300r',
-    amount: 300,
-    name: '300 Robux',
-    symbol: '300r',
-    decoSymbol: '⁺ִ ⋆𐙚 ̊.  300r',
-    price: 55000,
-    badge: 'Best Deal',
-    badgeClass: 'badge-flash',
-    desc: 'Top up 300 Robux via username Roblox resmi tanpa password'
-  },
-  {
-    id: '400r',
-    amount: 400,
-    name: '400 Robux',
-    symbol: '400r',
-    decoSymbol: '⁺ִ ⋆𐙚 ̊.  400r',
-    price: 73000,
-    badge: 'Super Value',
-    badgeClass: 'badge-bestseller',
-    desc: 'Top up 400 Robux via username Roblox resmi tanpa password'
-  },
-  {
-    id: '500r',
-    amount: 500,
-    name: '500 Robux',
-    symbol: '500r',
-    decoSymbol: '⁺ִ ⋆𐙚 ̊.  500r',
-    price: 93000,
-    badge: 'Mega Robux',
-    badgeClass: 'badge-flash',
-    desc: 'Top up 500 Robux via username Roblox resmi tanpa password'
+    desc: 'Top up 100r via username Roblox resmi (19.000) tanpa password'
   }
 ];
 
@@ -81,7 +27,7 @@ export default function RobloxBuyModal({
   onShowToast,
   onAddToCart,
   onProceedCheckout,
-  initialPackageId = '50r'
+  initialPackageId = '100r'
 }) {
   const [selectedPkgId, setSelectedPkgId] = useState(initialPackageId);
   const [robloxUsername, setRobloxUsername] = useState('');
@@ -252,18 +198,18 @@ export default function RobloxBuyModal({
 
         {/* Modal Body */}
         <form onSubmit={handleProceedOrder} className="steam-modal-body roblox-modal-body">
-          {/* 1. Pilih Denominasi Robux */}
+          {/* 1. Paket Robux Tersedia */}
           <div className="roblox-section-group">
             <label className="roblox-form-label-header">
               <span>
-                <i className="fa-solid fa-cube text-cyan"></i> <strong>1. Pilih Jumlah Robux:</strong>
+                <i className="fa-solid fa-cube text-cyan"></i> <strong>1. Paket Robux Tersedia:</strong>
               </span>
               <span className="roblox-current-deco-symbol">
-                {currentPkg.decoSymbol}
+                {currentPkg.menuTitle}
               </span>
             </label>
 
-            <div className="roblox-packages-grid">
+            <div className={`roblox-packages-grid ${ROBUX_PACKAGES.length === 1 ? 'single-pkg' : ''}`}>
               {ROBUX_PACKAGES.map((pkg) => {
                 const isSelected = selectedPkgId === pkg.id;
                 return (
@@ -273,8 +219,9 @@ export default function RobloxBuyModal({
                     className={`roblox-pkg-card ${isSelected ? 'active' : ''}`}
                     onClick={() => setSelectedPkgId(pkg.id)}
                   >
-                    <div className="roblox-pkg-name">{pkg.name}</div>
-                    <div className="roblox-pkg-price">{formatRupiah(pkg.price)}</div>
+                    <div className="roblox-pkg-menu-title">{pkg.menuTitle}</div>
+                    <div className="roblox-pkg-deco-line">{pkg.decoSymbol}</div>
+                    <div className="roblox-pkg-name">{pkg.name} • {formatRupiah(pkg.price)}</div>
                     {isSelected && (
                       <span className="roblox-pkg-check">
                         <i className="fa-solid fa-circle-check"></i>

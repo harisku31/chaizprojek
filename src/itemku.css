@@ -3047,6 +3047,39 @@ body {
   gap: 10px;
 }
 
+.roblox-packages-grid.single-pkg {
+  grid-template-columns: 1fr;
+}
+
+.roblox-product-grid.single-roblox-grid {
+  grid-template-columns: 1fr;
+  max-width: 440px;
+  margin: 0 auto;
+}
+
+.roblox-pkg-menu-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #64748b;
+  letter-spacing: 0.2px;
+}
+
+.roblox-pkg-deco-line {
+  font-size: 0.98rem;
+  font-weight: 800;
+  color: #0284c7;
+  margin: 4px 0 3px;
+  white-space: pre-wrap;
+}
+
+[data-theme="dark"] .roblox-pkg-menu-title {
+  color: #94a3b8 !important;
+}
+
+[data-theme="dark"] .roblox-pkg-deco-line {
+  color: #38bdf8 !important;
+}
+
 .roblox-pkg-card {
   padding: 12px 10px;
   border-radius: 10px;

@@ -59,7 +59,7 @@ export default function TopUpPage({
     { id: 'all', label: 'Semua Layanan (3)', icon: 'fa-border-all' },
     { id: 'mlbb', label: 'Mobile Legends (36 Paket)', icon: 'fa-solid fa-gem' },
     { id: 'steam', label: 'Steam Games (4 Varian)', icon: 'fa-brands fa-steam' },
-    { id: 'roblox', label: 'Roblox & Robux (6 Paket)', icon: 'fa-solid fa-cube' }
+    { id: 'roblox', label: 'robux usn (100r • 19.000)', icon: 'fa-solid fa-cube' }
   ];
 
   // Daftar Layanan Top Up Resmi (Steam, Roblox & Mobile Legends)
@@ -112,24 +112,24 @@ export default function TopUpPage({
     },
     {
       id: 'topup-roblox',
-      name: 'Roblox (Robux Instant via Username)',
+      name: 'robux usn  .ⓘ › (100r)',
       category: 'roblox',
-      badge: 'Robux Murah',
+      badge: '100r • 19.000',
       badgeClass: 'badge-bestseller',
       image: 'roblox.png',
-      desc: 'Pusat isi saldo Robux Roblox via Username. Pilihan lengkap 6 paket: 50r, 100r, 200r, 300r, 400r, hingga 500r. Proses kilat otomatis, aman & legal 100% tanpa perlu password akun.',
+      desc: ' ㅤ╎  ⁺ִ ⋆𐙚 ̊.  100r  ⦂ 19.000 — Top up 100 Robux via Username Roblox resmi tanpa password akun. Proses kilat, aman & legal 100%.',
       features: [
+        'robux usn  .ⓘ ›',
+        ' ㅤ╎  ⁺ִ ⋆𐙚 ̊.  100r  ⦂ 19.000',
         'Top Up Robux via Username (Tanpa Password, 100% Aman)',
-        'Pilihan Lengkap 6 Paket: 50r, 100r, 200r, 300r, 400r, 500r',
-        'Garansi Masuk & Proses Kilat Otomatis 5 - 15 Menit',
-        'Bisa Borong Gamepass, Avatar Outfit & Item Favorit'
+        'Garansi Masuk 100% & Proses Kilat'
       ],
-      price: 11000,
-      priceNote: 'Mulai Rp 11.000 / paket',
+      price: 19000,
+      priceNote: '100r • Rp 19.000',
       unit: 'robux',
       stock: 2000,
       isRobloxMenuTrigger: true,
-      buttonText: 'Buka Menu Roblox (6 Paket)',
+      buttonText: 'Buka Menu Roblox (100r)',
       buttonIcon: 'fa-solid fa-cube',
       accentColor: '#a855f7'
     }
