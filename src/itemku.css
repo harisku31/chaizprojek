@@ -2739,6 +2739,10 @@ body {
   background: #ffffff !important;
   border: 1.5px solid #e2e8f0 !important;
   border-radius: 16px !important;
+  padding: 0 !important;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.05) !important;
   color: var(--itemku-text-dark) !important;
   cursor: pointer;
@@ -7175,12 +7179,53 @@ body {
 
 .mlbb-packages-catalog-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(255px, 1fr));
-  gap: 18px;
+  grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+  gap: 16px;
+}
+
+.mlbb-diamond-card {
+  position: relative;
+}
+
+.mlbb-pill-selected {
+  background: #0284c7 !important;
+  color: #ffffff !important;
+  border-color: #0284c7 !important;
 }
 
 .mlbb-diamond-card .roblox-card-banner {
-  padding: 20px 16px;
+  padding: 18px 14px;
+}
+
+.mlbb-card-meta-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 14px 4px;
+  flex-wrap: wrap;
+}
+
+.mlbb-meta-chip {
+  font-size: 11px;
+  font-weight: 700;
+  color: #334155;
+  background: #f1f5f9;
+  padding: 3px 8px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.mlbb-bonus-chip {
+  background: #e0f2fe;
+  color: #0284c7;
+}
+
+.mlbb-card-price-row {
+  padding: 8px 14px 10px !important;
 }
 
 .mlbb-buy-modal-box {
@@ -7255,10 +7300,6 @@ body {
 @media (max-width: 560px) {
   .mlbb-modal-packages-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .mlbb-packages-catalog-grid {
-    grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
-    gap: 12px;
   }
 }
 
@@ -7388,36 +7429,237 @@ body {
   margin-top: 4px;
 }
 
+/* Dual actions & responsive mobile layout fixes for MLBB, Roblox & Steam cards */
 .mlbb-card-actions-row {
-  display: flex;
+  display: flex !important;
+  flex-direction: row;
   gap: 8px;
-  align-items: center;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+  padding: 0 14px 14px !important;
+}
+
+.steam-page-container .card-actions.mlbb-card-actions-row {
+  padding: 0 !important;
+}
+
+.mlbb-card-actions-row .mlbb-cart-btn,
+.mlbb-card-actions-row .mlbb-buy-now-btn,
+.mlbb-card-actions-row .roblox-buy-btn {
+  width: auto !important;
+  flex: 1 1 0 !important;
+  min-width: 0 !important;
+  margin: 0 !important;
+  padding: 9px 10px !important;
+  border-radius: 9px !important;
+  font-size: 12.5px !important;
+  font-weight: 700 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 5px !important;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 .mlbb-cart-btn {
-  flex: 1;
-  padding: 10px 10px !important;
-  border-radius: 10px !important;
-  font-size: 12.5px !important;
-  font-weight: 700 !important;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
   border: 1.5px solid #0284c7 !important;
   color: #0284c7 !important;
   background: #ffffff !important;
-  cursor: pointer;
 }
 
 .mlbb-cart-btn:hover {
   background: #f0f9ff !important;
 }
 
-.mlbb-buy-now-btn {
-  flex: 1;
-  padding: 10px 12px !important;
-  font-size: 13px !important;
+@media (max-width: 639px) {
+  .mlbb-page-container {
+    padding-bottom: 84px !important;
+  }
+
+  .mlbb-page-hero {
+    padding: 16px 0 22px !important;
+    border-radius: 0 0 18px 18px !important;
+    margin-bottom: 16px !important;
+  }
+
+  .mlbb-page-hero .roblox-page-nav-bar {
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+
+  .mlbb-hero-status-group {
+    margin-left: 0;
+    width: 100%;
+    gap: 6px;
+  }
+
+  .mlbb-page-hero .roblox-hero-title {
+    font-size: 22px !important;
+    line-height: 1.25;
+  }
+
+  .mlbb-page-hero .roblox-hero-sub {
+    font-size: 12.5px !important;
+  }
+
+  .mlbb-page-hero .roblox-hero-stats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 14px;
+  }
+
+  .mlbb-page-hero .roblox-hero-stats .topup-stat-item {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .mlbb-page-hero .roblox-hero-stats .topup-stat-item strong {
+    font-size: 12px;
+  }
+
+  .mlbb-page-hero .roblox-hero-stats .topup-stat-item small {
+    font-size: 10.5px;
+  }
+
+  .mlbb-page-container #robloxCategoryTabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin: 14px 0 18px;
+  }
+
+  .mlbb-page-container #robloxCategoryTabs .cat-btn {
+    width: 100%;
+    justify-content: center;
+    padding: 9px 8px;
+    font-size: 11.5px;
+    border-radius: 12px;
+    text-align: center;
+  }
+
+  .mlbb-page-dual-actions,
+  .modal-dual-actions {
+    flex-direction: column-reverse !important;
+    gap: 8px !important;
+  }
+
+  .mlbb-page-dual-actions .btn,
+  .modal-dual-actions .btn {
+    width: 100% !important;
+    min-height: 44px;
+  }
+
+  .mlbb-packages-catalog-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .mlbb-diamond-card {
+    border-radius: 14px !important;
+  }
+
+  .mlbb-diamond-card .card-top-bar {
+    padding: 9px 10px 6px !important;
+    gap: 4px;
+  }
+
+  .mlbb-diamond-card .roblox-card-pill,
+  .mlbb-diamond-card .badge-status {
+    font-size: 9.5px !important;
+    padding: 2px 6px !important;
+    white-space: nowrap;
+  }
+
+  .mlbb-diamond-card .mlbb-card-banner {
+    padding: 12px 8px !important;
+  }
+
+  .mlbb-diamond-card .mlbb-card-icon {
+    width: 54px;
+    height: 54px;
+    border-radius: 12px;
+    margin-bottom: 8px;
+  }
+
+  .mlbb-diamond-card .roblox-card-title {
+    font-size: 15.5px !important;
+    line-height: 1.25;
+    text-align: center;
+  }
+
+  .mlbb-diamond-card .roblox-card-symbol {
+    font-size: 11.5px !important;
+  }
+
+  .mlbb-card-meta-strip {
+    padding: 6px 8px 2px;
+    gap: 4px;
+  }
+
+  .mlbb-meta-chip {
+    font-size: 10px;
+    padding: 2px 6px;
+  }
+
+  .mlbb-card-price-row {
+    padding: 6px 10px 8px !important;
+  }
+
+  .mlbb-card-price-row .current-price {
+    font-size: 17px !important;
+  }
+
+  .mlbb-card-price-row .price-unit {
+    font-size: 11px !important;
+  }
+
+  .roblox-card-actions.mlbb-card-actions-row,
+  .mlbb-diamond-card .mlbb-card-actions-row {
+    flex-direction: column-reverse !important;
+    align-items: stretch !important;
+    gap: 6px !important;
+    padding: 0 10px 10px !important;
+  }
+
+  .steam-page-container .product-card {
+    padding: 14px !important;
+  }
+
+  .steam-page-container .card-actions.mlbb-card-actions-row {
+    flex-direction: column-reverse !important;
+    align-items: stretch !important;
+    gap: 8px !important;
+    padding: 0 !important;
+  }
+
+  .mlbb-card-actions-row .mlbb-cart-btn,
+  .mlbb-card-actions-row .mlbb-buy-now-btn,
+  .mlbb-card-actions-row .roblox-buy-btn {
+    width: 100% !important;
+    flex: none !important;
+    min-height: 36px;
+    padding: 8px 10px !important;
+    font-size: 12px !important;
+  }
+}
+
+@media (max-width: 340px) {
+  .mlbb-packages-catalog-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+[data-theme="dark"] .mlbb-meta-chip {
+  background: #1e293b !important;
+  color: #cbd5e1 !important;
+}
+
+[data-theme="dark"] .mlbb-bonus-chip {
+  background: rgba(56, 189, 248, 0.16) !important;
+  color: #38bdf8 !important;
 }
 
 .mlbb-modal-actions-row {

@@ -405,8 +405,9 @@ export default function MobileLegendsPage({
               >
                 <div className="card-top-bar">
                   <div className="card-top-left">
-                    <span className="product-category-pill roblox-card-pill">
-                      <i className="fa-solid fa-gem"></i> {isSelected ? 'TERPILIH' : 'DIAMONDS'}
+                    <span className={`product-category-pill roblox-card-pill ${isSelected ? 'mlbb-pill-selected' : ''}`}>
+                      <i className={isSelected ? 'fa-solid fa-circle-check' : 'fa-solid fa-gem'}></i>{' '}
+                      {isSelected ? 'TERPILIH' : 'MLBB'}
                     </span>
                   </div>
                   <span className={`badge-status ${pkg.badgeClass}`}>{pkg.badge}</span>
@@ -435,32 +436,16 @@ export default function MobileLegendsPage({
                   <span className="roblox-card-symbol">({pkg.breakdown})</span>
                 </div>
 
-                <ul className="product-banner-features roblox-card-features">
-                  <li>
-                    <i className="fa-regular fa-clock"></i>
-                    <span>Layanan 24 Jam &amp; Proses Instant</span>
-                  </li>
-                  <li>
-                    <i className="fa-solid fa-id-card"></i>
-                    <span>Via User ID &amp; Zone ID (Tanpa Password)</span>
-                  </li>
-                  <li>
-                    <i className="fa-solid fa-circle-check"></i>
-                    <span>{pkg.base} Diamond + {pkg.bonus} Bonus Resmi</span>
-                  </li>
-                </ul>
-
-                <div className="card-stock-marketing roblox-card-stock">
-                  <div className="stock-mkt-left">
-                    <i className="fa-solid fa-bolt text-emerald"></i>
-                    <span className="stock-mkt-label">Status:</span>
-                  </div>
-                  <span className="stock-mkt-badge badge-available">
-                    <strong>Ready</strong> &bull; Instant
+                <div className="mlbb-card-meta-strip">
+                  <span className="mlbb-meta-chip">
+                    <i className="fa-solid fa-bolt text-emerald"></i> Instant 24 Jam
+                  </span>
+                  <span className="mlbb-meta-chip mlbb-bonus-chip">
+                    +{pkg.bonus} Bonus
                   </span>
                 </div>
 
-                <div className="product-price-box roblox-card-price-box">
+                <div className="product-price-box roblox-card-price-box mlbb-card-price-row">
                   <div>
                     <span className="price-label">Harga Resmi</span>
                     <div className="current-price">{formatRupiah(pkg.price)}</div>
@@ -476,7 +461,7 @@ export default function MobileLegendsPage({
                     title={`Masukkan ${pkg.name} ke keranjang`}
                   >
                     <i className="fa-solid fa-cart-plus"></i>
-                    <span>Keranjang</span>
+                    <span>+ Keranjang</span>
                   </button>
                   <button
                     type="button"
