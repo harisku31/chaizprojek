@@ -2570,7 +2570,7 @@ export default function AdminApp() {
   };
 
   // =========================================================================
-  // VIEW 1: GERBANG LOGIN ADMIN (EDITORIAL SPLIT LOGIN VAULT)
+  // VIEW 1: GERBANG LOGIN ADMIN (EDITORIAL SPLIT LOGIN VAULT v3.0)
   // =========================================================================
   if (!adminSession) {
     return (
@@ -2578,28 +2578,35 @@ export default function AdminApp() {
         <div className="admin-login-aurora-1" aria-hidden="true"></div>
         <div className="admin-login-aurora-2" aria-hidden="true"></div>
 
-        <button
-          type="button"
-          className="admin-nav-btn btn-theme-switch admin-login-theme-float"
-          onClick={toggleAdminTheme}
-          title={adminTheme === 'obsidian' ? 'Ganti ke Tema Terang (Daylight)' : 'Ganti ke Tema Gelap (Obsidian)'}
-        >
-          <i className={`fa-solid ${adminTheme === 'obsidian' ? 'fa-sun' : 'fa-moon'}`}></i>
-          <span>{adminTheme === 'obsidian' ? 'Terang' : 'Gelap'}</span>
-        </button>
+        <header className="admin-login-top-bar">
+          <a href="/" className="login-top-link">
+            <i className="fa-solid fa-arrow-left"></i>
+            <span>Kembali ke Toko</span>
+          </a>
+
+          <button
+            type="button"
+            className="admin-nav-btn btn-theme-switch"
+            onClick={toggleAdminTheme}
+            title={adminTheme === 'obsidian' ? 'Ganti ke Tema Terang (Daylight)' : 'Ganti ke Tema Gelap (Obsidian)'}
+          >
+            <i className={`fa-solid ${adminTheme === 'obsidian' ? 'fa-sun' : 'fa-moon'}`}></i>
+            <span>{adminTheme === 'obsidian' ? 'Mode Terang' : 'Mode Gelap'}</span>
+          </button>
+        </header>
 
         <div className="admin-login-studio">
-          {/* Kolom Kiri: Visual Showcase & Ringkasan Kemampuan Studio */}
+          {/* Kolom Kiri: Visual Showcase & Keunggulan Studio */}
           <aside className="login-showcase-panel">
             <div>
               <div className="login-showcase-orb">
                 <i className="fa-solid fa-shield-halved"></i>
               </div>
               <span className="login-showcase-tag">
-                <i className="fa-solid fa-bolt"></i> CHAIZSTUDIO COMMAND v2.0
+                <i className="fa-solid fa-bolt"></i> CHAIZSTUDIO PRISM v3.0
               </span>
               <h1 className="login-showcase-title">
-                Kendali Penuh <span>ChaizStore</span> dalam Satu Layar
+                Kendali Penuh <span>ChaizStore</span> dalam Satu Ruang
               </h1>
               <p className="login-showcase-sub">
                 Kelola pesanan masuk, verifikasi deposit dompet, stok gudang akun, voucher diskon, serta analitik pendapatan realtime dari laptop maupun HP.
@@ -2615,10 +2622,10 @@ export default function AdminApp() {
                 </div>
               </div>
               <div className="login-feature-pill">
-                <i className="fa-solid fa-layer-group"></i>
+                <i className="fa-solid fa-mobile-screen-button"></i>
                 <div>
-                  <strong>Arsitektur Workspace Modular</strong>
-                  <small>Tampilan presisi di layar laptop & navigasi cepat di HP</small>
+                  <strong>Presisi di Laptop & Nyaman di HP</strong>
+                  <small>Sidebar glass penuh di layar lebar + Bottom App Dock di HP</small>
                 </div>
               </div>
               <div className="login-feature-pill">
@@ -2637,8 +2644,8 @@ export default function AdminApp() {
               <div className="admin-shield-icon">
                 <i className="fa-solid fa-lock"></i>
               </div>
-              <span className="admin-portal-badge">CHAIZSTORE SECURE GATE</span>
-              <h2 className="admin-login-title">Portal Login Admin</h2>
+              <span className="admin-portal-badge">SECURE GATEKEEPER</span>
+              <h2 className="admin-login-title">Masuk ke Portal Admin</h2>
               <p className="admin-login-desc">
                 Masukkan kredensial administrator resmi untuk membuka pusat kendali toko.
               </p>
@@ -2717,32 +2724,17 @@ export default function AdminApp() {
                 ) : (
                   <>
                     <i className="fa-solid fa-right-to-bracket"></i>
-                    <span>Buka Dashboard Admin</span>
+                    <span>Buka Command Center</span>
                   </>
                 )}
               </button>
             </form>
 
-            <div className="admin-login-footer">
-              <div
-                className="admin-credentials-hint"
-                style={{
-                  background: 'rgba(99, 102, 241, 0.08)',
-                  border: '1px solid rgba(99, 102, 241, 0.25)'
-                }}
-              >
-                <i className="fa-solid fa-shield-halved text-cyan"></i>
-                <div>
-                  <strong>Portal Keamanan Administrator:</strong>
-                  <p style={{ margin: '3px 0 0', color: 'var(--studio-text-muted)', fontSize: '11.5px' }}>
-                    Akses dibatasi hanya untuk staf Admin ChaizStore resmi. Semua aktivitas login tercatat di database keamanan.
-                  </p>
-                </div>
-              </div>
-
-              <a href="/" className="admin-back-to-store">
-                <i className="fa-solid fa-store"></i> Kembali ke Toko ChaizStore
-              </a>
+            <div className="login-security-note">
+              <i className="fa-solid fa-shield-halved"></i>
+              <span>
+                Akses dibatasi hanya untuk administrator resmi ChaizStore. Semua aktivitas login tercatat di log keamanan.
+              </span>
             </div>
           </section>
         </div>
@@ -2873,6 +2865,8 @@ export default function AdminApp() {
     showToast('🔔 Ting-Ting! Suara notifikasi pesanan berbunyi nyaring.', 'fa-volume-high text-cyan', 'info');
   };
 
+  const adminInitialChar = ((adminSession?.username || 'A').trim().charAt(0) || 'A').toUpperCase();
+
   const renderSidebarInner = ({ isDrawer = false } = {}) => (
     <>
       <div className="sidebar-brand-lockup">
@@ -2882,7 +2876,7 @@ export default function AdminApp() {
           </span>
           <div className="sidebar-brand-meta">
             <strong>CHAIZSTUDIO</strong>
-            <small>Admin &bull; {adminSession?.username || 'Admin'}</small>
+            <small>Prism v3.0</small>
           </div>
         </div>
         {isDrawer && (
@@ -2897,34 +2891,12 @@ export default function AdminApp() {
         )}
       </div>
 
-      <div className="sidebar-pulse-bento">
-        <button
-          type="button"
-          className="sidebar-pulse-chip is-online"
-          onClick={() => selectAdminTab('users')}
-          title="Lihat user sedang online"
-        >
-          <strong>{userStats.onlineCount}</strong>
-          <span>Online</span>
-        </button>
-        <button
-          type="button"
-          className={`sidebar-pulse-chip ${pendingOrdersCount > 0 ? 'is-urgent' : ''}`}
-          onClick={() => selectAdminTab('orders')}
-          title="Lihat pesanan menunggu proses"
-        >
-          <strong>{pendingOrdersCount}</strong>
-          <span>Order</span>
-        </button>
-        <button
-          type="button"
-          className={`sidebar-pulse-chip ${pendingDepositsCount > 0 ? 'is-urgent' : ''}`}
-          onClick={() => selectAdminTab('deposits')}
-          title="Lihat pengajuan deposit baru"
-        >
-          <strong>{pendingDepositsCount}</strong>
-          <span>Depo</span>
-        </button>
+      <div className="sidebar-admin-card">
+        <span className="sidebar-admin-avatar">{adminInitialChar}</span>
+        <div className="sidebar-admin-info">
+          <strong>{adminSession?.username || 'Administrator'}</strong>
+          <span>Super Admin &bull; Live</span>
+        </div>
       </div>
 
       {adminNavSections.map((section) => (
@@ -2966,7 +2938,7 @@ export default function AdminApp() {
             title={adminSoundOn ? 'Suara aktif. Klik untuk bisukan.' : 'Suara nonaktif. Klik untuk aktifkan.'}
           >
             <i className={`fa-solid ${adminSoundOn ? 'fa-bell' : 'fa-bell-slash'}`}></i>
-            <span>{adminSoundOn ? 'Suara Aktif' : 'Muted'}</span>
+            <span>{adminSoundOn ? 'Bel Aktif' : 'Muted'}</span>
           </button>
           <button
             type="button"
@@ -2978,6 +2950,50 @@ export default function AdminApp() {
             <i className="fa-solid fa-volume-high"></i>
           </button>
         </div>
+
+        {isDrawer && (
+          <div className="drawer-mobile-shortcuts">
+            <button
+              type="button"
+              onClick={() => {
+                setIsMobileDrawerOpen(false);
+                window.open('/', '_blank');
+              }}
+            >
+              <i className="fa-solid fa-store"></i>
+              <span>Buka Toko</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIsMobileDrawerOpen(false);
+                setNewUsername(adminSession?.username || 'chaiz');
+                setIsChangeCredsOpen(true);
+              }}
+            >
+              <i className="fa-solid fa-key"></i>
+              <span>Ubah Akun</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleAdminTheme}
+            >
+              <i className={`fa-solid ${adminTheme === 'obsidian' ? 'fa-sun' : 'fa-moon'}`}></i>
+              <span>{adminTheme === 'obsidian' ? 'Mode Terang' : 'Mode Gelap'}</span>
+            </button>
+            <button
+              type="button"
+              className="is-danger"
+              onClick={() => {
+                setIsMobileDrawerOpen(false);
+                handleLogout();
+              }}
+            >
+              <i className="fa-solid fa-right-from-bracket"></i>
+              <span>Logout</span>
+            </button>
+          </div>
+        )}
       </div>
     </>
   );
@@ -3012,7 +3028,7 @@ export default function AdminApp() {
               title={isServerOnline ? 'Node.js Server + Socket.io Online' : 'Mode Firebase Cloud Realtime Aktif'}
             >
               <span className="pulse-dot"></span>
-              <span className="btn-label-hide-mobile">{isServerOnline ? 'Server Node 0ms' : 'Cloud Live'}</span>
+              <span className="btn-label-hide-mobile">{isServerOnline ? 'Node 0ms' : 'Cloud Live'}</span>
             </div>
           </div>
 
@@ -3045,7 +3061,7 @@ export default function AdminApp() {
 
             <button
               type="button"
-              className="admin-nav-btn btn-store"
+              className="admin-nav-btn btn-store admin-mobile-hide"
               onClick={() => window.open('/', '_blank')}
               title="Buka Website Toko Utama di Tab Baru"
             >
@@ -3055,7 +3071,7 @@ export default function AdminApp() {
 
             <button
               type="button"
-              className="admin-nav-btn btn-settings"
+              className="admin-nav-btn btn-settings admin-mobile-hide"
               onClick={() => {
                 setNewUsername(adminSession?.username || 'chaiz');
                 setIsChangeCredsOpen(true);
@@ -3078,7 +3094,7 @@ export default function AdminApp() {
           </div>
         </div>
 
-        {/* Mobile / Tablet Compact Horizontal Pill Strip */}
+        {/* Tablet Compact Horizontal Pill Strip (769px - 1023px) */}
         <nav className="admin-mobile-tabstrip" aria-label="Menu Admin">
           {allNavItems.map((item) => {
             const isActive = activeAdminTab === item.id;
@@ -3120,64 +3136,63 @@ export default function AdminApp() {
         </aside>
 
         <main className="admin-main-container">
-          {/* Live Workspace Telemetry Strip */}
-          <section className="admin-telemetry-strip" aria-label="Ringkasan Telemetry Cepat">
+          {/* Compact Single-Line Live Pulse Ticker (Replaces Bulky Telemetry Cards) */}
+          <nav className="admin-live-ticker" aria-label="Status Live Cepat">
+            <span className="ticker-brand-label">
+              <span className="ticker-beacon"></span>
+              Live Pulse
+            </span>
+
             <button
               type="button"
-              className="telemetry-mini-card"
+              className="ticker-chip-btn"
               onClick={() => selectAdminTab('users')}
             >
-              <span className="telemetry-mini-icon tone-emerald">
-                <i className="fa-solid fa-signal"></i>
-              </span>
-              <div className="telemetry-mini-meta">
-                <span>User Sedang Online</span>
-                <strong>{userStats.onlineCount} / {userStats.total}</strong>
-              </div>
+              <i className="fa-solid fa-circle-dot text-success"></i>
+              <span>Online</span>
+              <strong>{userStats.onlineCount}/{userStats.total}</strong>
             </button>
 
             <button
               type="button"
-              className="telemetry-mini-card"
+              className={`ticker-chip-btn ${pendingOrdersCount > 0 ? 'is-urgent' : ''}`}
               onClick={() => selectAdminTab('orders')}
             >
-              <span className="telemetry-mini-icon tone-amber">
-                <i className="fa-solid fa-receipt"></i>
-              </span>
-              <div className="telemetry-mini-meta">
-                <span>Order Menunggu</span>
-                <strong>{pendingOrdersCount} Antre</strong>
-              </div>
+              <i className="fa-solid fa-receipt"></i>
+              <span>Order Antre</span>
+              <strong>{pendingOrdersCount}</strong>
             </button>
 
             <button
               type="button"
-              className="telemetry-mini-card"
+              className={`ticker-chip-btn ${pendingDepositsCount > 0 ? 'is-sky' : ''}`}
               onClick={() => selectAdminTab('deposits')}
             >
-              <span className="telemetry-mini-icon tone-sky">
-                <i className="fa-solid fa-money-bill-transfer"></i>
-              </span>
-              <div className="telemetry-mini-meta">
-                <span>Deposit Dompet Baru</span>
-                <strong>{pendingDepositsCount} Baru</strong>
-              </div>
+              <i className="fa-solid fa-money-bill-transfer"></i>
+              <span>Depo Baru</span>
+              <strong>{pendingDepositsCount}</strong>
             </button>
 
             <button
               type="button"
-              className="telemetry-mini-card"
+              className="ticker-chip-btn"
               onClick={() => selectAdminTab('gudang')}
             >
-              <span className="telemetry-mini-icon tone-indigo">
-                <i className="fa-solid fa-boxes-stacked"></i>
-              </span>
-              <div className="telemetry-mini-meta">
-                <span>Katalog Gudang</span>
-                <strong>{productsList.length} Produk</strong>
-              </div>
+              <i className="fa-solid fa-boxes-stacked"></i>
+              <span>Produk</span>
+              <strong>{productsList.length}</strong>
             </button>
-          </section>
+
+            <button
+              type="button"
+              className="ticker-chip-btn"
+              onClick={() => selectAdminTab('vouchers')}
+            >
+              <i className="fa-solid fa-ticket"></i>
+              <span>Voucher Aktif</span>
+              <strong>{activeVouchersCount}</strong>
+            </button>
+          </nav>
 
           <div className="admin-tab-viewport" key={activeAdminTab}>
 
@@ -3998,13 +4013,7 @@ export default function AdminApp() {
               <div className="admin-quick-actions">
                 <button
                   type="button"
-                  className="admin-action-btn action-gudang"
-                  style={{
-                    background: 'linear-gradient(135deg, #0284c7, #2563eb)',
-                    color: '#ffffff',
-                    borderColor: '#38bdf8',
-                    fontWeight: 700
-                  }}
+                  className="admin-action-btn action-refresh"
                   onClick={() => setActiveAdminTab('gudang')}
                   title="Buka Gudang Restock Akun"
                 >
@@ -4550,11 +4559,6 @@ export default function AdminApp() {
                   onClick={() => {
                     playAdminOrderSound();
                     showToast('🔔 Ting-Ting! Suara notifikasi pesanan masuk berbunyi nyaring.', 'fa-volume-high text-cyan', 'info');
-                  }}
-                  style={{
-                    background: 'rgba(56, 189, 248, 0.12)',
-                    borderColor: 'rgba(56, 189, 248, 0.35)',
-                    color: '#38bdf8'
                   }}
                   title="Klik untuk tes suara notifikasi pesanan masuk (Chime Bell)"
                 >
@@ -6099,6 +6103,56 @@ export default function AdminApp() {
           </div>
         </main>
       </div>
+
+      {/* Native Mobile Floating Bottom Navigation Dock (<= 768px) */}
+      <nav className="admin-mobile-bottom-dock" aria-label="Navigasi Bawah Mobile">
+        <button
+          type="button"
+          className={`mobile-dock-btn ${activeAdminTab === 'orders' ? 'active' : ''}`}
+          onClick={() => selectAdminTab('orders')}
+        >
+          <i className="fa-solid fa-receipt"></i>
+          <span>Pesanan</span>
+          {pendingOrdersCount > 0 && <strong className="mobile-dock-badge">{pendingOrdersCount}</strong>}
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-dock-btn ${activeAdminTab === 'deposits' ? 'active' : ''}`}
+          onClick={() => selectAdminTab('deposits')}
+        >
+          <i className="fa-solid fa-money-bill-transfer"></i>
+          <span>Deposit</span>
+          {pendingDepositsCount > 0 && <strong className="mobile-dock-badge">{pendingDepositsCount}</strong>}
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-dock-btn ${activeAdminTab === 'gudang' ? 'active' : ''}`}
+          onClick={() => selectAdminTab('gudang')}
+        >
+          <i className="fa-solid fa-warehouse"></i>
+          <span>Gudang</span>
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-dock-btn ${activeAdminTab === 'users' ? 'active' : ''}`}
+          onClick={() => selectAdminTab('users')}
+        >
+          <i className="fa-solid fa-users-gear"></i>
+          <span>User</span>
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-dock-btn ${isMobileDrawerOpen ? 'active' : ''}`}
+          onClick={() => setIsMobileDrawerOpen(true)}
+        >
+          <i className="fa-solid fa-table-cells-large"></i>
+          <span>Menu</span>
+        </button>
+      </nav>
 
       {/* ===================================================================
           MODAL: KIRIM SALDO DOMPET KE PENGGUNA (SEKALI KETIK RP)
