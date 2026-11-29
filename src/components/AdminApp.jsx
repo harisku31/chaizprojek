@@ -2675,11 +2675,91 @@ export default function AdminApp() {
   }
 
   // =========================================================================
-  // VIEW 2: DASHBOARD UTAMA ADMIN (AUTHENTICATED)
+  // VIEW 2: DASHBOARD UTAMA ADMIN (CLEAN SIDEBAR WORKSPACE)
   // =========================================================================
+  const activeVouchersCount = vouchersList.filter((v) => !v.isUsed && v.isActive !== false).length;
+  const adminNavSections = [
+    {
+      heading: 'Operasional Toko',
+      items: [
+        {
+          id: 'orders',
+          label: 'Pesanan Masuk',
+          desc: 'Proses & kirim akun/kode',
+          icon: 'fa-solid fa-receipt',
+          count: ordersList.length,
+          alert: pendingOrdersCount > 0,
+          accent: 'cyan'
+        },
+        {
+          id: 'deposits',
+          label: 'Deposit Dompet',
+          desc: 'Verifikasi QRIS & isi saldo',
+          icon: 'fa-solid fa-money-bill-transfer',
+          count: pendingDepositsCount > 0 ? `${pendingDepositsCount} Baru` : depositsList.length,
+          alert: pendingDepositsCount > 0,
+          accent: 'cyan'
+        },
+        {
+          id: 'gudang',
+          label: 'Gudang Akun',
+          desc: 'Stok & produk toko',
+          icon: 'fa-solid fa-warehouse',
+          count: productsList.length,
+          accent: 'indigo'
+        },
+        {
+          id: 'vouchers',
+          label: 'Gudang Voucher',
+          desc: 'Kode promo & diskon',
+          icon: 'fa-solid fa-ticket',
+          count: activeVouchersCount > 0 ? `${activeVouchersCount}/${vouchersList.length}` : vouchersList.length,
+          accent: 'purple'
+        }
+      ]
+    },
+    {
+      heading: 'Monitoring & Sistem',
+      items: [
+        {
+          id: 'users',
+          label: 'Daftar Pengguna',
+          desc: 'Status online & sanksi ban',
+          icon: 'fa-solid fa-users-gear',
+          count: registeredUsers.length,
+          accent: 'cyan'
+        },
+        {
+          id: 'activity',
+          label: 'Aktivitas Live',
+          desc: 'Log interaksi pengguna',
+          icon: 'fa-solid fa-clock-rotate-left',
+          count: activityLogs.length,
+          accent: 'indigo'
+        },
+        {
+          id: 'analytics',
+          label: 'Penghasilan & Grafik',
+          desc: 'Omset & statistik realtime',
+          icon: 'fa-solid fa-chart-line',
+          count: 'Live',
+          accent: 'emerald'
+        },
+        {
+          id: 'backup',
+          label: 'Backup & Pulihkan',
+          desc: 'Snapshot & restore data',
+          icon: 'fa-solid fa-database',
+          count: backupsList.length,
+          accent: 'amber'
+        }
+      ]
+    }
+  ];
+
   return (
     <div className="admin-dashboard-wrapper">
-      {/* Top Navbar Admin */}
+      {/* Top Utility Navbar (Bersih, Rapi & Tidak Bertumpuk) */}
       <header className="admin-navbar">
         <div className="admin-nav-container">
           <div className="admin-brand-group">
@@ -2689,174 +2769,64 @@ export default function AdminApp() {
               </span>
               <div className="admin-logo-info">
                 <strong className="admin-brand-title">CHAIZSTORE <span>ADMIN</span></strong>
-                <span className="admin-brand-sub">User & Activity Control Center</span>
+                <span className="admin-brand-sub">Control Center &bull; {adminSession?.username || 'Admin'}</span>
               </div>
             </a>
+
+            <div
+              className={`admin-status-chip ${isServerOnline ? 'is-server' : 'is-cloud'}`}
+              title={isServerOnline ? 'Node.js Server + Socket.io Online' : 'Mode Firebase Cloud Realtime Aktif'}
+            >
+              <span className="pulse-dot"></span>
+              <span>{isServerOnline ? 'Server Node 0ms' : 'Cloud Live'}</span>
+            </div>
           </div>
 
           <div className="admin-nav-actions">
-            <div className="admin-live-pulse">
-              <span className="pulse-dot"></span>
-              <span>Live Sync Online</span>
-            </div>
+            <div className="admin-sound-group">
+              <button
+                type="button"
+                className={`admin-nav-btn ${adminSoundOn ? 'btn-sound-active' : 'btn-sound-muted'}`}
+                onClick={() => {
+                  const nextState = !adminSoundOn;
+                  setAdminSoundOn(nextState);
+                  setSoundEnabled(nextState);
+                  if (nextState) {
+                    playAdminOrderSound();
+                    showToast('Suara notifikasi pesanan AKTIF! (Bel berbunyi)', 'fa-volume-high text-success', 'success');
+                  } else {
+                    showToast('Suara notifikasi dibisukan (MUTE)', 'fa-volume-xmark text-muted', 'info');
+                  }
+                }}
+                title={adminSoundOn ? 'Suara aktif. Klik untuk bisukan.' : 'Suara nonaktif. Klik untuk aktifkan.'}
+              >
+                <i className={`fa-solid ${adminSoundOn ? 'fa-bell' : 'fa-bell-slash'}`}></i>
+                <span>{adminSoundOn ? 'Suara ON' : 'Muted'}</span>
+              </button>
 
-            <button
-              type="button"
-              className={`admin-nav-btn ${adminSoundOn ? 'btn-sound-active' : 'btn-sound-muted'}`}
-              onClick={() => {
-                const nextState = !adminSoundOn;
-                setAdminSoundOn(nextState);
-                setSoundEnabled(nextState);
-                if (nextState) {
+              <button
+                type="button"
+                className="admin-nav-btn admin-nav-icon-btn"
+                onClick={() => {
                   playAdminOrderSound();
-                  showToast('Suara notifikasi pesanan AKTIF! (Bel berbunyi)', 'fa-volume-high text-success', 'success');
-                } else {
-                  showToast('Suara notifikasi dibisukan (MUTE)', 'fa-volume-xmark text-muted', 'info');
-                }
-              }}
-              style={{
-                background: adminSoundOn ? 'rgba(16, 185, 129, 0.16)' : 'rgba(239, 68, 68, 0.16)',
-                border: adminSoundOn ? '1px solid rgba(16, 185, 129, 0.45)' : '1px solid rgba(239, 68, 68, 0.4)',
-                color: adminSoundOn ? '#34d399' : '#fca5a5',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px'
-              }}
-              title={adminSoundOn ? 'Suara notifikasi pesanan aktif. Klik untuk matikan suara.' : 'Suara notifikasi pesanan nonaktif. Klik untuk menyalakan.'}
-            >
-              <i className={`fa-solid ${adminSoundOn ? 'fa-bell text-warning' : 'fa-bell-slash text-danger'}`}></i>
-              <span>{adminSoundOn ? 'Suara: ON' : 'Suara: OFF'}</span>
-            </button>
-
-            <button
-              type="button"
-              className="admin-nav-btn"
-              onClick={() => {
-                playAdminOrderSound();
-                showToast('🔔 Ting-Ting! Suara notifikasi pesanan berbunyi nyaring.', 'fa-volume-high text-cyan', 'info');
-              }}
-              style={{
-                background: 'rgba(56, 189, 248, 0.15)',
-                border: '1px solid rgba(56, 189, 248, 0.4)',
-                color: '#38bdf8',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px'
-              }}
-              title="Klik untuk tes suara notifikasi pesanan sekarang"
-            >
-              <i className="fa-solid fa-volume-high"></i>
-              <span>Tes Suara</span>
-            </button>
-
-            <div
-              className="admin-nav-server-badge"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '7px',
-                padding: '6px 14px',
-                borderRadius: '20px',
-                fontSize: '12px',
-                fontWeight: '600',
-                background: isServerOnline ? 'rgba(16, 185, 129, 0.15)' : 'rgba(234, 179, 8, 0.15)',
-                border: `1px solid ${isServerOnline ? 'rgba(16, 185, 129, 0.4)' : 'rgba(234, 179, 8, 0.4)'}`,
-                color: isServerOnline ? '#34d399' : '#facc15'
-              }}
-              title={isServerOnline ? "Node.js Server Dedicated + Socket.io Online (Sub-10ms Bel Chime Aktif)" : "Mode Cloud Firebase Aktif"}
-            >
-              <span style={{
-                width: '8px',
-                height: '8px',
-                borderRadius: '50%',
-                background: isServerOnline ? '#10b981' : '#eab308',
-                boxShadow: isServerOnline ? '0 0 10px #10b981' : 'none',
-                display: 'inline-block'
-              }} />
-              <span>{isServerOnline ? '⚡ Server Node.js (0ms)' : '☁️ Firebase Cloud'}</span>
+                  showToast('🔔 Ting-Ting! Suara notifikasi pesanan berbunyi nyaring.', 'fa-volume-high text-cyan', 'info');
+                }}
+                title="Tes suara notifikasi pesanan"
+                aria-label="Tes suara"
+              >
+                <i className="fa-solid fa-volume-high"></i>
+              </button>
             </div>
 
             <button
               type="button"
-              className="admin-nav-btn"
+              className="admin-nav-btn btn-sync-cloud"
               onClick={handleForceCloudSync}
               disabled={isRefreshingOrders}
-              style={{
-                background: 'rgba(168, 85, 247, 0.15)',
-                border: '1px solid rgba(168, 85, 247, 0.4)',
-                color: '#c084fc',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                cursor: isRefreshingOrders ? 'not-allowed' : 'pointer'
-              }}
-              title="Sinkronkan ulang seluruh data pesanan, pengguna, dan aktivitas dari Cloud Firebase"
+              title="Sinkronkan ulang seluruh data dari Cloud Firebase"
             >
               <i className={`fa-solid fa-cloud-arrow-down ${isRefreshingOrders ? 'fa-spin' : ''}`}></i>
               <span>{isRefreshingOrders ? 'Sinkron...' : 'Sync Cloud'}</span>
-            </button>
-
-            <button
-              type="button"
-              className={`admin-nav-btn btn-depo-quick ${activeAdminTab === 'deposits' ? 'active-quick-depo' : ''}`}
-              onClick={() => setActiveAdminTab('deposits')}
-              title="Buka Halaman Pesanan Depo (Deposit Saldo Pengguna)"
-            >
-              <i className="fa-solid fa-money-bill-transfer"></i>
-              <span>Depo</span>
-              {pendingDepositsCount > 0 && (
-                <span className="badge-depo-alert">
-                  {pendingDepositsCount} Baru
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              className={`admin-nav-btn btn-voucher-quick ${activeAdminTab === 'vouchers' ? 'active-quick-voucher' : ''}`}
-              onClick={() => setActiveAdminTab('vouchers')}
-              title="Buka Gudang Voucher (Kelola Voucher & Diskon Toko)"
-              style={{
-                background: activeAdminTab === 'vouchers' ? 'linear-gradient(135deg, #8b5cf6, #6366f1)' : 'rgba(139, 92, 246, 0.15)',
-                border: '1px solid rgba(139, 92, 246, 0.4)',
-                color: activeAdminTab === 'vouchers' ? '#ffffff' : '#c084fc',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px'
-              }}
-            >
-              <i className="fa-solid fa-ticket"></i>
-              <span>Gudang Voucher</span>
-              {vouchersList.filter((v) => !v.isUsed && v.isActive !== false).length > 0 && (
-                <span className="badge-depo-alert" style={{ background: '#8b5cf6', color: '#fff' }}>
-                  {vouchersList.filter((v) => !v.isUsed && v.isActive !== false).length}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              className={`admin-nav-btn btn-analytics-quick ${activeAdminTab === 'analytics' ? 'active-quick-analytics' : ''}`}
-              onClick={() => setActiveAdminTab('analytics')}
-              title="Buka Grafik Penghasilan, Pengguna & Aktivitas"
-            >
-              <i className="fa-solid fa-chart-line"></i>
-              <span>Penghasilan & Grafik</span>
-            </button>
-
-            <button
-              type="button"
-              className={`admin-nav-btn btn-backup-quick ${activeAdminTab === 'backup' ? 'active-quick-backup' : ''}`}
-              onClick={() => setActiveAdminTab('backup')}
-              title="Buka Fitur Backup Data & Pulihkan Data"
-            >
-              <i className="fa-solid fa-database"></i>
-              <span>Fitur Backup Data</span>
-              {backupsList.length > 0 && (
-                <span className="badge-depo-alert" style={{ background: '#10b981', color: '#fff' }}>
-                  {backupsList.length}
-                </span>
-              )}
             </button>
 
             <button
@@ -2866,7 +2836,7 @@ export default function AdminApp() {
               title="Buka Website Toko Utama di Tab Baru"
             >
               <i className="fa-solid fa-arrow-up-right-from-square"></i>
-              <span>Buka Toko ↗</span>
+              <span>Toko</span>
             </button>
 
             <button
@@ -2876,10 +2846,10 @@ export default function AdminApp() {
                 setNewUsername(adminSession?.username || 'chaiz');
                 setIsChangeCredsOpen(true);
               }}
-              title="Ganti Nama Akun & Password Admin"
+              title="Ganti Username & Password Admin"
             >
               <i className="fa-solid fa-key"></i>
-              <span>Ganti Password</span>
+              <span>Akun</span>
             </button>
 
             <button
@@ -2893,156 +2863,64 @@ export default function AdminApp() {
             </button>
           </div>
         </div>
+
+        {/* Mobile / Tablet Compact Horizontal Navigation Strip */}
+        <nav className="admin-mobile-tabstrip" aria-label="Menu Admin">
+          {adminNavSections.flatMap((sec) => sec.items).map((item) => {
+            const isActive = activeAdminTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`admin-mobile-pill ${isActive ? 'active' : ''} accent-${item.accent || 'cyan'}`}
+                onClick={() => setActiveAdminTab(item.id)}
+              >
+                <i className={item.icon}></i>
+                <span>{item.label}</span>
+                <strong className={`mobile-pill-count ${item.alert ? 'is-alert' : ''}`}>
+                  {item.count}
+                </strong>
+              </button>
+            );
+          })}
+        </nav>
       </header>
 
-      {/* Main Container */}
-      <main className="admin-main-container">
-        {/* Navigation 2 Menu Utama: 1. DAFTAR PENGGUNA & STATUS | 2. AKTIVITAS */}
-        <section className="admin-tab-nav-section">
-          <div className="admin-tabs-nav-bar">
-            {/* Menu 1 */}
-            <button
-              type="button"
-              className={`admin-nav-tab ${activeAdminTab === 'users' ? 'active' : ''}`}
-              onClick={() => setActiveAdminTab('users')}
-            >
-              <div className="nav-tab-icon">
-                <i className="fa-solid fa-users-gear"></i>
+      {/* Workspace Body: Left Sidebar (Desktop) + Main Content */}
+      <div className="admin-workspace-shell">
+        <aside className="admin-sidebar" aria-label="Navigasi Sidebar Admin">
+          {adminNavSections.map((section) => (
+            <div key={section.heading} className="admin-sidebar-group">
+              <span className="admin-sidebar-heading">{section.heading}</span>
+              <div className="admin-sidebar-list">
+                {section.items.map((item) => {
+                  const isActive = activeAdminTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`admin-sidebar-item ${isActive ? 'active' : ''} accent-${item.accent || 'cyan'}`}
+                      onClick={() => setActiveAdminTab(item.id)}
+                    >
+                      <span className="sidebar-item-icon">
+                        <i className={item.icon}></i>
+                      </span>
+                      <div className="sidebar-item-text">
+                        <strong>{item.label}</strong>
+                        <small>{item.desc}</small>
+                      </div>
+                      <span className={`sidebar-item-badge ${item.alert ? 'badge-alert-pulse' : ''}`}>
+                        {item.count}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
-              <div className="nav-tab-text">
-                <strong>1. Jumlah & Daftar Pengguna</strong>
-                <span>Presensi Online/Offline, Sesi Login, & Sanksi Banned Pengguna</span>
-              </div>
-              <span className="nav-tab-counter">{registeredUsers.length}</span>
-            </button>
+            </div>
+          ))}
+        </aside>
 
-            {/* Menu 2 */}
-            <button
-              type="button"
-              className={`admin-nav-tab ${activeAdminTab === 'activity' ? 'active' : ''}`}
-              onClick={() => setActiveAdminTab('activity')}
-            >
-              <div className="nav-tab-icon">
-                <i className="fa-solid fa-clock-rotate-left"></i>
-              </div>
-              <div className="nav-tab-text">
-                <strong>2. Aktivitas</strong>
-                <span>Catatan Kronologis Interaksi & Riwayat Pengguna Realtime</span>
-              </div>
-              <span className="nav-tab-counter">{activityLogs.length}</span>
-            </button>
-
-            {/* Menu 3: GUDANG (RESTOCK AKUN) */}
-            <button
-              type="button"
-              className={`admin-nav-tab ${activeAdminTab === 'gudang' ? 'active' : ''}`}
-              onClick={() => setActiveAdminTab('gudang')}
-            >
-              <div className="nav-tab-icon">
-                <i className="fa-solid fa-warehouse"></i>
-              </div>
-              <div className="nav-tab-text">
-                <strong>3. Gudang (Restock Akun)</strong>
-                <span>Restock Akun Gemini, YouTube & Tambah Akun / Manuality</span>
-              </div>
-              <span className="nav-tab-counter">{productsList.length}</span>
-            </button>
-
-            {/* Menu 4: PESANAN MASUK (TRANSAKSI) */}
-            <button
-              type="button"
-              className={`admin-nav-tab ${activeAdminTab === 'orders' ? 'active' : ''}`}
-              onClick={() => setActiveAdminTab('orders')}
-            >
-              <div className="nav-tab-icon">
-                <i className="fa-solid fa-receipt"></i>
-              </div>
-              <div className="nav-tab-text">
-                <strong>4. Pesanan Masuk</strong>
-                <span>Proses Pesanan, Kirim Akun/PW/PIN/Code, & Catatan Khusus</span>
-              </div>
-              <span className={`nav-tab-counter ${pendingOrdersCount > 0 ? 'badge-alert-pulse' : ''}`}>
-                {ordersList.length}
-              </span>
-            </button>
-
-            {/* Menu 5: DEPO (DEPOSIT SALDO DOMPET) */}
-            <button
-              type="button"
-              className={`admin-nav-tab ${activeAdminTab === 'deposits' ? 'active' : ''}`}
-              onClick={() => setActiveAdminTab('deposits')}
-              style={activeAdminTab === 'deposits' ? { borderColor: '#06b6d4', boxShadow: '0 0 15px rgba(6, 182, 212, 0.3)' } : {}}
-            >
-              <div className="nav-tab-icon" style={{ background: 'rgba(6, 182, 212, 0.15)', color: '#06b6d4' }}>
-                <i className="fa-solid fa-money-bill-transfer"></i>
-              </div>
-              <div className="nav-tab-text">
-                <strong>5. Depo (Deposit Saldo)</strong>
-                <span>Notifikasi Depo Masuk, Akun Pengguna & Waktu Lengkap</span>
-              </div>
-              <span className={`nav-tab-counter ${pendingDepositsCount > 0 ? 'badge-alert-pulse' : ''}`} style={pendingDepositsCount > 0 ? { background: '#06b6d4', color: '#fff' } : {}}>
-                {pendingDepositsCount > 0 ? `${pendingDepositsCount} Baru` : depositsList.length}
-              </span>
-            </button>
-
-            {/* Menu 6: GUDANG VOUCHER */}
-            <button
-              type="button"
-              className={`admin-nav-tab ${activeAdminTab === 'vouchers' ? 'active' : ''}`}
-              onClick={() => setActiveAdminTab('vouchers')}
-              style={activeAdminTab === 'vouchers' ? { borderColor: '#8b5cf6', boxShadow: '0 0 15px rgba(139, 92, 246, 0.35)' } : {}}
-            >
-              <div className="nav-tab-icon" style={{ background: 'rgba(139, 92, 246, 0.15)', color: '#c084fc' }}>
-                <i className="fa-solid fa-ticket"></i>
-              </div>
-              <div className="nav-tab-text">
-                <strong>6. Gudang Voucher</strong>
-                <span>Tambah Voucher, Aturan Min. Belanja & Hapus Voucher Hangus</span>
-              </div>
-              <span className="nav-tab-counter" style={vouchersList.filter((v) => !v.isUsed && v.isActive !== false).length > 0 ? { background: '#8b5cf6', color: '#fff' } : {}}>
-                {vouchersList.length}
-              </span>
-            </button>
-
-            {/* Menu 7: PENGHASILAN & GRAFIK */}
-            <button
-              type="button"
-              className={`admin-nav-tab ${activeAdminTab === 'analytics' ? 'active' : ''}`}
-              onClick={() => setActiveAdminTab('analytics')}
-              style={activeAdminTab === 'analytics' ? { borderColor: '#10b981', boxShadow: '0 0 15px rgba(16, 185, 129, 0.35)' } : {}}
-            >
-              <div className="nav-tab-icon" style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#34d399' }}>
-                <i className="fa-solid fa-chart-line"></i>
-              </div>
-              <div className="nav-tab-text">
-                <strong>7. Penghasilan & Grafik</strong>
-                <span>Grafik Omset, Jumlah Pengguna, Aktivitas & Produk Terlaris</span>
-              </div>
-              <span className="nav-tab-counter" style={{ background: 'rgba(16, 185, 129, 0.2)', color: '#34d399' }}>
-                Live
-              </span>
-            </button>
-
-            {/* Menu 8: FITUR BACKUP DATA */}
-            <button
-              type="button"
-              className={`admin-nav-tab ${activeAdminTab === 'backup' ? 'active' : ''}`}
-              onClick={() => setActiveAdminTab('backup')}
-              style={activeAdminTab === 'backup' ? { borderColor: '#f59e0b', boxShadow: '0 0 15px rgba(245, 158, 11, 0.35)' } : {}}
-            >
-              <div className="nav-tab-icon" style={{ background: 'rgba(245, 158, 11, 0.15)', color: '#fbbf24' }}>
-                <i className="fa-solid fa-database"></i>
-              </div>
-              <div className="nav-tab-text">
-                <strong>8. Fitur Backup Data</strong>
-                <span>Auto-Backup Sebelum Reset, Download .JSON/.CSV/.SQL/.PDF & Restore</span>
-              </div>
-              <span className="nav-tab-counter" style={backupsList.length > 0 ? { background: '#f59e0b', color: '#0f172a' } : {}}>
-                {backupsList.length}
-              </span>
-            </button>
-          </div>
-        </section>
+        <main className="admin-main-container">
 
         {/* ===================================================================
             MENU 1: JUMLAH & DAFTAR PENGGUNA (DENGAN FITUR BANNED PENGGUNA)
@@ -5959,7 +5837,8 @@ export default function AdminApp() {
             onOpenAnalytics={() => setActiveAdminTab('analytics')}
           />
         )}
-      </main>
+        </main>
+      </div>
 
       {/* ===================================================================
           MODAL: KIRIM SALDO DOMPET KE PENGGUNA (SEKALI KETIK RP)
