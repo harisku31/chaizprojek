@@ -7933,6 +7933,14 @@ body {
   margin-bottom: 14px;
 }
 
+.stop-bullying-badge-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .stop-bullying-badge {
   display: inline-flex;
   align-items: center;
@@ -7944,6 +7952,19 @@ body {
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.5px;
+}
+
+.stop-bullying-step-count {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.stop-bullying-poster-tall .stop-bullying-poster-img {
+  max-height: 410px;
 }
 
 .stop-bullying-title {
@@ -8066,6 +8087,11 @@ body {
 [data-theme="dark"] .stop-bullying-badge {
   background: #334155 !important;
   color: #f8fafc !important;
+}
+
+[data-theme="dark"] .stop-bullying-step-count {
+  background: #1e293b !important;
+  color: #cbd5e1 !important;
 }
 
 [data-theme="dark"] .stop-bullying-title {
