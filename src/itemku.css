@@ -8143,6 +8143,20 @@ body {
 /* ==========================================================================
    USERNAME VERIFICATION & PASSWORD AUTH ON #PROFILE
    ========================================================================== */
+.field-value-pill {
+  flex-wrap: wrap;
+}
+
+.field-value-pill .field-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.field-value-pill .btn-copy-chip {
+  margin-left: 0;
+  flex-shrink: 0;
+}
+
 .field-label-row {
   display: flex;
   align-items: center;
