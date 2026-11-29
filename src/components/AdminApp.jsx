@@ -269,8 +269,9 @@ export default function AdminApp() {
   const [loginError, setLoginError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  // Active Main Admin Tab: 'users' | 'activity' | 'gudang' | 'orders' | 'deposits' | 'vouchers' | 'analytics' | 'backup'
-  const [activeAdminTab, setActiveAdminTab] = useState('users');
+  // Active Main Admin Tab: 'dashboard' | 'users' | 'activity' | 'gudang' | 'orders' | 'deposits' | 'vouchers' | 'analytics' | 'backup'
+  const [activeAdminTab, setActiveAdminTab] = useState('dashboard');
+  const [hoveredDashDay, setHoveredDashDay] = useState(null);
   const [adminTheme, setAdminTheme] = useState(() => {
     try {
       const saved = localStorage.getItem('chaiz_admin_theme');
@@ -387,6 +388,60 @@ export default function AdminApp() {
 
   const [activitySearchQuery, setActivitySearchQuery] = useState('');
   const [activityFilter, setActivityFilter] = useState('all'); // 'all' | 'auth' | 'banned' | 'cart' | 'topup' | 'today'
+
+  const dashboard7Days = useMemo(() => {
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const days = [];
+    const map = new Map();
+
+    for (let i = 6; i >= 0; i--) {
+      const dt = new Date(todayStart - i * 86400000);
+      const y = dt.getFullYear();
+      const m = String(dt.getMonth() + 1).padStart(2, '0');
+      const d = String(dt.getDate()).padStart(2, '0');
+      const key = `${y}-${m}-${d}`;
+      const entry = {
+        key,
+        label: dt.toLocaleDateString('id-ID', { weekday: 'short' }),
+        fullDate: dt.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }),
+        revenue: 0,
+        orders: 0
+      };
+      days.push(entry);
+      map.set(key, entry);
+    }
+
+    (Array.isArray(ordersList) ? ordersList : []).forEach((o) => {
+      if (!o || o.status === 'rejected') return;
+      const dt = new Date(o.createdAt || 0);
+      if (isNaN(dt.getTime())) return;
+      const key = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+      const bucket = map.get(key);
+      if (bucket) {
+        const val = Number(o.total !== undefined && o.total !== null ? o.total : o.price) || 0;
+        bucket.revenue += val;
+        bucket.orders += 1;
+      }
+    });
+
+    (Array.isArray(depositsList) ? depositsList : []).forEach((dep) => {
+      if (!dep || dep.status !== 'approved') return;
+      const dt = new Date(dep.createdAt || 0);
+      if (isNaN(dt.getTime())) return;
+      const key = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+      const bucket = map.get(key);
+      if (bucket) {
+        bucket.revenue += Number(dep.creditedAmount ?? dep.amount) || 0;
+      }
+    });
+
+    const maxRev = Math.max(...days.map((x) => x.revenue), 1);
+    const total7Rev = days.reduce((s, x) => s + x.revenue, 0);
+    const total7Orders = days.reduce((s, x) => s + x.orders, 0);
+
+    return { days, maxRev, total7Rev, total7Orders };
+  }, [ordersList, depositsList]);
 
   // Modals State
   const [selectedUserForHistory, setSelectedUserForHistory] = useState(null);
@@ -2753,83 +2808,78 @@ export default function AdminApp() {
   }
 
   // =========================================================================
-  // VIEW 2: CHAIZSTUDIO COMMAND CENTER WORKSPACE v2.0
+  // VIEW 2: DASHBOARD UTAMA ADMIN (CLEAN MODERN SaaS BACKOFFICE)
   // =========================================================================
   const activeVouchersCount = vouchersList.filter((v) => !v.isUsed && v.isActive !== false).length;
   const adminNavSections = [
     {
-      heading: 'Operasional Toko',
+      heading: 'Overview',
       items: [
         {
-          id: 'orders',
-          label: 'Pesanan Masuk',
-          desc: 'Proses & kirim akun/kode',
-          icon: 'fa-solid fa-receipt',
-          count: ordersList.length,
-          alert: pendingOrdersCount > 0,
-          accent: 'cyan'
-        },
-        {
-          id: 'deposits',
-          label: 'Deposit Dompet',
-          desc: 'Verifikasi QRIS & isi saldo',
-          icon: 'fa-solid fa-money-bill-transfer',
-          count: pendingDepositsCount > 0 ? `${pendingDepositsCount} Baru` : depositsList.length,
-          alert: pendingDepositsCount > 0,
-          accent: 'cyan'
-        },
-        {
-          id: 'gudang',
-          label: 'Gudang Akun',
-          desc: 'Stok & produk toko',
-          icon: 'fa-solid fa-warehouse',
-          count: productsList.length,
-          accent: 'indigo'
-        },
-        {
-          id: 'vouchers',
-          label: 'Gudang Voucher',
-          desc: 'Kode promo & diskon',
-          icon: 'fa-solid fa-ticket',
-          count: activeVouchersCount > 0 ? `${activeVouchersCount}/${vouchersList.length}` : vouchersList.length,
-          accent: 'purple'
+          id: 'dashboard',
+          label: 'Dashboard',
+          icon: 'fa-solid fa-house',
+          count: null
         }
       ]
     },
     {
-      heading: 'Monitoring & Sistem',
+      heading: 'Transaksi & Toko',
+      items: [
+        {
+          id: 'orders',
+          label: 'Pesanan Masuk',
+          icon: 'fa-solid fa-receipt',
+          count: ordersList.length,
+          alert: pendingOrdersCount > 0
+        },
+        {
+          id: 'deposits',
+          label: 'Deposit Dompet',
+          icon: 'fa-solid fa-money-bill-transfer',
+          count: pendingDepositsCount > 0 ? `${pendingDepositsCount} Baru` : depositsList.length,
+          alert: pendingDepositsCount > 0
+        },
+        {
+          id: 'gudang',
+          label: 'Gudang Akun',
+          icon: 'fa-solid fa-warehouse',
+          count: productsList.length
+        },
+        {
+          id: 'vouchers',
+          label: 'Voucher Promo',
+          icon: 'fa-solid fa-ticket',
+          count: activeVouchersCount > 0 ? `${activeVouchersCount}/${vouchersList.length}` : vouchersList.length
+        }
+      ]
+    },
+    {
+      heading: 'Pengguna & Sistem',
       items: [
         {
           id: 'users',
           label: 'Daftar Pengguna',
-          desc: 'Status online & sanksi ban',
           icon: 'fa-solid fa-users-gear',
-          count: registeredUsers.length,
-          accent: 'cyan'
+          count: registeredUsers.length
         },
         {
           id: 'activity',
           label: 'Aktivitas Live',
-          desc: 'Log interaksi pengguna',
           icon: 'fa-solid fa-clock-rotate-left',
-          count: activityLogs.length,
-          accent: 'indigo'
+          count: activityLogs.length
         },
         {
           id: 'analytics',
-          label: 'Penghasilan & Grafik',
-          desc: 'Omset & statistik realtime',
+          label: 'Analitik & Grafik',
           icon: 'fa-solid fa-chart-line',
-          count: 'Live',
-          accent: 'emerald'
+          count: null
         },
         {
           id: 'backup',
           label: 'Backup & Pulihkan',
-          desc: 'Snapshot & restore data',
           icon: 'fa-solid fa-database',
-          count: backupsList.length,
-          accent: 'amber'
+          count: backupsList.length
         }
       ]
     }
@@ -2872,11 +2922,11 @@ export default function AdminApp() {
       <div className="sidebar-brand-lockup">
         <div className="sidebar-brand-left">
           <span className="sidebar-brand-badge">
-            <i className="fa-solid fa-shield-halved"></i>
+            <i className="fa-solid fa-store"></i>
           </span>
           <div className="sidebar-brand-meta">
-            <strong>CHAIZSTUDIO</strong>
-            <small>Prism v3.0</small>
+            <strong>ChaizStore</strong>
+            <small>Admin Dashboard</small>
           </div>
         </div>
         {isDrawer && (
@@ -2891,14 +2941,6 @@ export default function AdminApp() {
         )}
       </div>
 
-      <div className="sidebar-admin-card">
-        <span className="sidebar-admin-avatar">{adminInitialChar}</span>
-        <div className="sidebar-admin-info">
-          <strong>{adminSession?.username || 'Administrator'}</strong>
-          <span>Super Admin &bull; Live</span>
-        </div>
-      </div>
-
       {adminNavSections.map((section) => (
         <div key={section.heading} className="admin-sidebar-group">
           <span className="admin-sidebar-heading">{section.heading}</span>
@@ -2909,19 +2951,18 @@ export default function AdminApp() {
                 <button
                   key={item.id}
                   type="button"
-                  className={`admin-sidebar-item ${isActive ? 'active' : ''} accent-${item.accent || 'cyan'}`}
+                  className={`admin-sidebar-item ${isActive ? 'active' : ''}`}
                   onClick={() => selectAdminTab(item.id)}
                 >
                   <span className="sidebar-item-icon">
                     <i className={item.icon}></i>
                   </span>
-                  <div className="sidebar-item-text">
-                    <strong>{item.label}</strong>
-                    <small>{item.desc}</small>
-                  </div>
-                  <span className={`sidebar-item-badge ${item.alert ? 'badge-alert-pulse' : ''}`}>
-                    {item.count}
-                  </span>
+                  <span className="sidebar-item-label">{item.label}</span>
+                  {item.count !== null && item.count !== undefined && (
+                    <span className={`sidebar-item-badge ${item.alert ? 'badge-alert-pulse' : ''}`}>
+                      {item.count}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -2930,6 +2971,14 @@ export default function AdminApp() {
       ))}
 
       <div className="sidebar-footer-dock">
+        <div className="sidebar-admin-card">
+          <span className="sidebar-admin-avatar">{adminInitialChar}</span>
+          <div className="sidebar-admin-info">
+            <strong>{adminSession?.username || 'Administrator'}</strong>
+            <span>Administrator</span>
+          </div>
+        </div>
+
         <div className="sidebar-sound-bar">
           <button
             type="button"
@@ -2938,7 +2987,7 @@ export default function AdminApp() {
             title={adminSoundOn ? 'Suara aktif. Klik untuk bisukan.' : 'Suara nonaktif. Klik untuk aktifkan.'}
           >
             <i className={`fa-solid ${adminSoundOn ? 'fa-bell' : 'fa-bell-slash'}`}></i>
-            <span>{adminSoundOn ? 'Bel Aktif' : 'Muted'}</span>
+            <span>{adminSoundOn ? 'Notif Suara ON' : 'Muted'}</span>
           </button>
           <button
             type="button"
@@ -2998,9 +3047,12 @@ export default function AdminApp() {
     </>
   );
 
+  const combinedTotalRevenue = (ordersStats.totalRevenue || 0) + (depositsStats.totalApprovedAmount || 0);
+  const activeDashDay = hoveredDashDay !== null ? dashboard7Days.days[hoveredDashDay] : null;
+
   return (
     <div className="admin-dashboard-wrapper" data-admin-theme={adminTheme}>
-      {/* Top Command Header */}
+      {/* Top Dashboard Header Bar */}
       <header className="admin-navbar admin-command-topbar">
         <div className="admin-nav-container">
           <div className="admin-brand-group">
@@ -3010,17 +3062,13 @@ export default function AdminApp() {
               onClick={() => setIsMobileDrawerOpen(true)}
               aria-label="Buka Menu Navigasi Admin"
             >
-              <i className="fa-solid fa-bars-staggered"></i>
+              <i className="fa-solid fa-bars"></i>
             </button>
 
-            <div className="admin-topbar-page-badge">
-              <span className="topbar-view-icon">
-                <i className={currentNavItem?.icon || 'fa-solid fa-shield-halved'}></i>
-              </span>
-              <div className="topbar-view-text">
-                <span className="topbar-breadcrumb">ChaizStudio Command</span>
-                <h1 className="topbar-active-title">{currentNavItem?.label || 'Dashboard'}</h1>
-              </div>
+            <div className="dash-topbar-crumb">
+              <span className="crumb-root">ChaizStore Admin</span>
+              <span className="crumb-sep">/</span>
+              <h1 className="crumb-current">{currentNavItem?.label || 'Dashboard'}</h1>
             </div>
 
             <div
@@ -3042,7 +3090,7 @@ export default function AdminApp() {
               type="button"
               className="admin-nav-btn btn-theme-switch"
               onClick={toggleAdminTheme}
-              title={adminTheme === 'obsidian' ? 'Ganti ke Tema Terang (Daylight)' : 'Ganti ke Tema Gelap (Obsidian)'}
+              title={adminTheme === 'obsidian' ? 'Ganti ke Tema Terang' : 'Ganti ke Tema Gelap'}
             >
               <i className={`fa-solid ${adminTheme === 'obsidian' ? 'fa-sun' : 'fa-moon'}`}></i>
               <span className="btn-label-hide-mobile">{adminTheme === 'obsidian' ? 'Terang' : 'Gelap'}</span>
@@ -3056,7 +3104,7 @@ export default function AdminApp() {
               title="Sinkronkan ulang seluruh data dari Cloud Firebase"
             >
               <i className={`fa-solid fa-cloud-arrow-down ${isRefreshingOrders ? 'fa-spin' : ''}`}></i>
-              <span className="btn-label-hide-mobile">{isRefreshingOrders ? 'Sinkron...' : 'Sync Cloud'}</span>
+              <span className="btn-label-hide-mobile">{isRefreshingOrders ? 'Sinkron...' : 'Sync'}</span>
             </button>
 
             <button
@@ -3102,14 +3150,16 @@ export default function AdminApp() {
               <button
                 key={item.id}
                 type="button"
-                className={`admin-mobile-pill ${isActive ? 'active' : ''} accent-${item.accent || 'cyan'}`}
+                className={`admin-mobile-pill ${isActive ? 'active' : ''}`}
                 onClick={() => selectAdminTab(item.id)}
               >
                 <i className={item.icon}></i>
                 <span>{item.label}</span>
-                <strong className={`mobile-pill-count ${item.alert ? 'is-alert' : ''}`}>
-                  {item.count}
-                </strong>
+                {item.count !== null && item.count !== undefined && (
+                  <strong className={`mobile-pill-count ${item.alert ? 'is-alert' : ''}`}>
+                    {item.count}
+                  </strong>
+                )}
               </button>
             );
           })}
@@ -3129,72 +3179,328 @@ export default function AdminApp() {
         </>
       )}
 
-      {/* Workspace Body: Left Sidebar (Desktop) + Main Command Viewport */}
+      {/* Workspace Body: Left Sidebar (Desktop) + Main Dashboard Stage */}
       <div className="admin-workspace-shell">
         <aside className="admin-sidebar" aria-label="Navigasi Sidebar Admin">
           {renderSidebarInner()}
         </aside>
 
         <main className="admin-main-container">
-          {/* Compact Single-Line Live Pulse Ticker (Replaces Bulky Telemetry Cards) */}
-          <nav className="admin-live-ticker" aria-label="Status Live Cepat">
-            <span className="ticker-brand-label">
-              <span className="ticker-beacon"></span>
-              Live Pulse
-            </span>
-
-            <button
-              type="button"
-              className="ticker-chip-btn"
-              onClick={() => selectAdminTab('users')}
-            >
-              <i className="fa-solid fa-circle-dot text-success"></i>
-              <span>Online</span>
-              <strong>{userStats.onlineCount}/{userStats.total}</strong>
-            </button>
-
-            <button
-              type="button"
-              className={`ticker-chip-btn ${pendingOrdersCount > 0 ? 'is-urgent' : ''}`}
-              onClick={() => selectAdminTab('orders')}
-            >
-              <i className="fa-solid fa-receipt"></i>
-              <span>Order Antre</span>
-              <strong>{pendingOrdersCount}</strong>
-            </button>
-
-            <button
-              type="button"
-              className={`ticker-chip-btn ${pendingDepositsCount > 0 ? 'is-sky' : ''}`}
-              onClick={() => selectAdminTab('deposits')}
-            >
-              <i className="fa-solid fa-money-bill-transfer"></i>
-              <span>Depo Baru</span>
-              <strong>{pendingDepositsCount}</strong>
-            </button>
-
-            <button
-              type="button"
-              className="ticker-chip-btn"
-              onClick={() => selectAdminTab('gudang')}
-            >
-              <i className="fa-solid fa-boxes-stacked"></i>
-              <span>Produk</span>
-              <strong>{productsList.length}</strong>
-            </button>
-
-            <button
-              type="button"
-              className="ticker-chip-btn"
-              onClick={() => selectAdminTab('vouchers')}
-            >
-              <i className="fa-solid fa-ticket"></i>
-              <span>Voucher Aktif</span>
-              <strong>{activeVouchersCount}</strong>
-            </button>
-          </nav>
-
           <div className="admin-tab-viewport" key={activeAdminTab}>
+
+        {/* ===================================================================
+            MENU 0: OVERVIEW DASHBOARD (HALAMAN UTAMA)
+            =================================================================== */}
+        {activeAdminTab === 'dashboard' && (
+          <div className="dash-overview">
+            {/* Top Welcome Row */}
+            <section className="dash-page-header">
+              <div>
+                <h2>Dashboard Overview</h2>
+                <p>Ringkasan performa penjualan, antrean pesanan, deposit dompet, dan status pengguna secara realtime.</p>
+              </div>
+              <div className="dash-header-actions">
+                <button
+                  type="button"
+                  className="dash-btn-ghost"
+                  onClick={() => {
+                    reloadAllData();
+                    showToast('Data dashboard diperbarui!', 'fa-arrows-rotate', 'info');
+                  }}
+                >
+                  <i className="fa-solid fa-arrows-rotate"></i>
+                  <span>Refresh</span>
+                </button>
+                <button
+                  type="button"
+                  className="dash-btn-ghost"
+                  onClick={() => selectAdminTab('analytics')}
+                >
+                  <i className="fa-solid fa-chart-line"></i>
+                  <span>Analitik</span>
+                </button>
+                <button
+                  type="button"
+                  className="dash-btn-primary"
+                  onClick={() => selectAdminTab('orders')}
+                >
+                  <i className="fa-solid fa-receipt"></i>
+                  <span>Proses Pesanan</span>
+                </button>
+              </div>
+            </section>
+
+            {/* Row 1: 4 Main Dashboard KPI Cards */}
+            <section className="dash-kpi-grid" aria-label="Metrik Utama">
+              <button type="button" className="dash-kpi-card" onClick={() => selectAdminTab('analytics')}>
+                <div className="dash-kpi-top">
+                  <span className="dash-kpi-label">Total Omset Masuk</span>
+                  <i className="fa-solid fa-wallet dash-kpi-icon"></i>
+                </div>
+                <strong className="dash-kpi-value">Rp {combinedTotalRevenue.toLocaleString('id-ID')}</strong>
+                <div className="dash-kpi-foot">
+                  <span className="dash-pill is-emerald">{ordersStats.completed} selesai</span>
+                  <span>Order + Deposit Lunas</span>
+                </div>
+              </button>
+
+              <button type="button" className="dash-kpi-card" onClick={() => selectAdminTab('orders')}>
+                <div className="dash-kpi-top">
+                  <span className="dash-kpi-label">Total Pesanan</span>
+                  <i className="fa-solid fa-receipt dash-kpi-icon"></i>
+                </div>
+                <strong className="dash-kpi-value">{ordersStats.total}</strong>
+                <div className="dash-kpi-foot">
+                  <span className={`dash-pill ${pendingOrdersCount > 0 ? 'is-amber' : 'is-emerald'}`}>
+                    {pendingOrdersCount > 0 ? `${pendingOrdersCount} Menunggu` : 'Semua Terproses'}
+                  </span>
+                  <span>Rp {ordersStats.totalRevenue.toLocaleString('id-ID')}</span>
+                </div>
+              </button>
+
+              <button type="button" className="dash-kpi-card" onClick={() => selectAdminTab('deposits')}>
+                <div className="dash-kpi-top">
+                  <span className="dash-kpi-label">Deposit Dompet</span>
+                  <i className="fa-solid fa-money-bill-transfer dash-kpi-icon"></i>
+                </div>
+                <strong className="dash-kpi-value">{depositsStats.total}</strong>
+                <div className="dash-kpi-foot">
+                  <span className={`dash-pill ${pendingDepositsCount > 0 ? 'is-rose' : 'is-indigo'}`}>
+                    {pendingDepositsCount > 0 ? `${pendingDepositsCount} Antre QRIS` : `${depositsStats.approvedCount} Lunas`}
+                  </span>
+                  <span>Rp {depositsStats.totalApprovedAmount.toLocaleString('id-ID')}</span>
+                </div>
+              </button>
+
+              <button type="button" className="dash-kpi-card" onClick={() => selectAdminTab('users')}>
+                <div className="dash-kpi-top">
+                  <span className="dash-kpi-label">Pengguna & Stok</span>
+                  <i className="fa-solid fa-users dash-kpi-icon"></i>
+                </div>
+                <strong className="dash-kpi-value">{userStats.total}</strong>
+                <div className="dash-kpi-foot">
+                  <span className="dash-pill is-emerald">{userStats.onlineCount} Online</span>
+                  <span>{gudangStats.totalStock} stok di {gudangStats.totalProducts} produk</span>
+                </div>
+              </button>
+            </section>
+
+            {/* Row 2: 7-Day Revenue Bar Chart + Priority Queue Panel */}
+            <section className="dash-main-grid">
+              <div className="dash-card">
+                <div className="dash-card-head">
+                  <div>
+                    <h3>Pendapatan 7 Hari Terakhir</h3>
+                    <span>Gabungan pesanan masuk & deposit dompet disetujui</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="dash-link-btn"
+                    onClick={() => selectAdminTab('analytics')}
+                  >
+                    <span>Detail Grafik</span>
+                    <i className="fa-solid fa-chevron-right"></i>
+                  </button>
+                </div>
+
+                <div className="dash-chart-summary">
+                  <strong className="dash-chart-total">Rp {dashboard7Days.total7Rev.toLocaleString('id-ID')}</strong>
+                  <span className="dash-chart-hover-info">
+                    {activeDashDay
+                      ? `${activeDashDay.fullDate}: Rp ${activeDashDay.revenue.toLocaleString('id-ID')} (${activeDashDay.orders} order)`
+                      : `Total ${dashboard7Days.total7Orders} order dalam 7 hari`}
+                  </span>
+                </div>
+
+                <div className="dash-bar-plot">
+                  {dashboard7Days.days.map((day, idx) => {
+                    const heightPct = day.revenue > 0 ? Math.max(8, Math.round((day.revenue / dashboard7Days.maxRev) * 100)) : 3;
+                    const compactVal =
+                      day.revenue >= 1000000
+                        ? `${(day.revenue / 1000000).toFixed(1).replace('.0', '')}jt`
+                        : day.revenue >= 1000
+                          ? `${Math.round(day.revenue / 1000)}rb`
+                          : day.revenue > 0
+                            ? `${day.revenue}`
+                            : '';
+                    return (
+                      <div
+                        key={day.key}
+                        className={`dash-bar-col ${hoveredDashDay === idx ? 'is-active' : ''}`}
+                        onMouseEnter={() => setHoveredDashDay(idx)}
+                        onMouseLeave={() => setHoveredDashDay(null)}
+                      >
+                        <div className="dash-bar-track">
+                          {compactVal && <span className="dash-bar-val">{compactVal}</span>}
+                          <div className="dash-bar-fill" style={{ height: `${heightPct}%` }} />
+                        </div>
+                        <span className="dash-bar-label">{day.label}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="dash-card">
+                <div className="dash-card-head">
+                  <div>
+                    <h3>Perlu Tindakan</h3>
+                    <span>Antrean operasional yang perlu dicek</span>
+                  </div>
+                </div>
+
+                <div className="dash-queue-list">
+                  <button type="button" className="dash-queue-item" onClick={() => selectAdminTab('orders')}>
+                    <div className="dash-queue-left">
+                      <span className={`dash-queue-dot ${pendingOrdersCount > 0 ? 'is-amber' : 'is-emerald'}`}></span>
+                      <span>Pesanan Menunggu Kirim</span>
+                    </div>
+                    <div className="dash-queue-right">
+                      <span>{pendingOrdersCount} order</span>
+                      <i className="fa-solid fa-chevron-right"></i>
+                    </div>
+                  </button>
+
+                  <button type="button" className="dash-queue-item" onClick={() => selectAdminTab('deposits')}>
+                    <div className="dash-queue-left">
+                      <span className={`dash-queue-dot ${pendingDepositsCount > 0 ? 'is-sky' : 'is-emerald'}`}></span>
+                      <span>Verifikasi Deposit QRIS</span>
+                    </div>
+                    <div className="dash-queue-right">
+                      <span>{pendingDepositsCount} baru</span>
+                      <i className="fa-solid fa-chevron-right"></i>
+                    </div>
+                  </button>
+
+                  <button type="button" className="dash-queue-item" onClick={() => selectAdminTab('gudang')}>
+                    <div className="dash-queue-left">
+                      <span className={`dash-queue-dot ${gudangStats.lowStockCount > 0 ? 'is-rose' : 'is-emerald'}`}></span>
+                      <span>Stok Produk Menipis (&le; 3)</span>
+                    </div>
+                    <div className="dash-queue-right">
+                      <span>{gudangStats.lowStockCount} item</span>
+                      <i className="fa-solid fa-chevron-right"></i>
+                    </div>
+                  </button>
+
+                  <button type="button" className="dash-queue-item" onClick={() => selectAdminTab('vouchers')}>
+                    <div className="dash-queue-left">
+                      <span className="dash-queue-dot is-emerald"></span>
+                      <span>Voucher Promo Aktif</span>
+                    </div>
+                    <div className="dash-queue-right">
+                      <span>{activeVouchersCount} aktif</span>
+                      <i className="fa-solid fa-chevron-right"></i>
+                    </div>
+                  </button>
+                </div>
+
+                <div className="dash-shortcuts-grid">
+                  <button type="button" className="dash-shortcut-btn" onClick={() => selectAdminTab('gudang')}>
+                    <i className="fa-solid fa-boxes-stacked"></i>
+                    <span>Restock</span>
+                  </button>
+                  <button type="button" className="dash-shortcut-btn" onClick={() => selectAdminTab('vouchers')}>
+                    <i className="fa-solid fa-ticket"></i>
+                    <span>Voucher</span>
+                  </button>
+                  <button type="button" className="dash-shortcut-btn" onClick={() => selectAdminTab('users')}>
+                    <i className="fa-solid fa-users"></i>
+                    <span>Pengguna</span>
+                  </button>
+                  <button type="button" className="dash-shortcut-btn" onClick={() => selectAdminTab('backup')}>
+                    <i className="fa-solid fa-database"></i>
+                    <span>Backup</span>
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            {/* Row 3: Recent Orders & Recent Activities Feed */}
+            <section className="dash-feeds-grid">
+              <div className="dash-card">
+                <div className="dash-card-head">
+                  <div>
+                    <h3>Pesanan Terbaru</h3>
+                    <span>5 transaksi masuk paling baru</span>
+                  </div>
+                  <button type="button" className="dash-link-btn" onClick={() => selectAdminTab('orders')}>
+                    <span>Lihat Semua</span>
+                    <i className="fa-solid fa-chevron-right"></i>
+                  </button>
+                </div>
+
+                {ordersList.length === 0 ? (
+                  <div className="dash-empty-box">Belum ada pesanan yang masuk.</div>
+                ) : (
+                  <div className="dash-feed-list">
+                    {ordersList.slice(0, 5).map((order, i) => {
+                      const oVal = Number(order?.total ?? order?.price) || 0;
+                      const st = order?.status || 'processing';
+                      const pillClass = st === 'completed' ? 'is-emerald' : st === 'rejected' ? 'is-rose' : 'is-amber';
+                      const stLabel = st === 'completed' ? 'Selesai' : st === 'rejected' ? 'Ditolak' : 'Diproses';
+                      return (
+                        <div key={order?.id || `dash-ord-${i}`} className="dash-feed-row">
+                          <div className="dash-feed-left">
+                            <span className="dash-feed-avatar">
+                              <i className="fa-solid fa-bag-shopping"></i>
+                            </span>
+                            <div className="dash-feed-meta">
+                              <strong>{order?.productName || 'Pesanan Toko'}</strong>
+                              <small>{order?.customerName || order?.customerEmail || 'Pembeli'}</small>
+                            </div>
+                          </div>
+                          <div className="dash-feed-right">
+                            <strong className="dash-feed-amount">Rp {oVal.toLocaleString('id-ID')}</strong>
+                            <span className={`dash-pill ${pillClass}`}>{stLabel}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="dash-card">
+                <div className="dash-card-head">
+                  <div>
+                    <h3>Aktivitas Pengguna Terbaru</h3>
+                    <span>Log interaksi terkini di website toko</span>
+                  </div>
+                  <button type="button" className="dash-link-btn" onClick={() => selectAdminTab('activity')}>
+                    <span>Lihat Semua</span>
+                    <i className="fa-solid fa-chevron-right"></i>
+                  </button>
+                </div>
+
+                {activityLogs.length === 0 ? (
+                  <div className="dash-empty-box">Belum ada catatan aktivitas terbaru.</div>
+                ) : (
+                  <div className="dash-feed-list">
+                    {activityLogs.slice(0, 5).map((act, i) => {
+                      const uName = act?.userName || act?.userEmail || 'Pengguna';
+                      const initial = (uName.trim().charAt(0) || 'U').toUpperCase();
+                      return (
+                        <div key={act?.id || `dash-act-${i}`} className="dash-feed-row">
+                          <div className="dash-feed-left">
+                            <span className="dash-feed-avatar">{initial}</span>
+                            <div className="dash-feed-meta">
+                              <strong>{uName}</strong>
+                              <small>{act?.description || act?.actionType || 'Aktivitas pengguna'}</small>
+                            </div>
+                          </div>
+                          <div className="dash-feed-right">
+                            <span className="dash-feed-time">{formatTimeAgo(act?.timestamp || act?.createdAt)}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
+        )}
 
         {/* ===================================================================
             MENU 1: JUMLAH & DAFTAR PENGGUNA (DENGAN FITUR BANNED PENGGUNA)
@@ -6108,6 +6414,15 @@ export default function AdminApp() {
       <nav className="admin-mobile-bottom-dock" aria-label="Navigasi Bawah Mobile">
         <button
           type="button"
+          className={`mobile-dock-btn ${activeAdminTab === 'dashboard' ? 'active' : ''}`}
+          onClick={() => selectAdminTab('dashboard')}
+        >
+          <i className="fa-solid fa-house"></i>
+          <span>Dashboard</span>
+        </button>
+
+        <button
+          type="button"
           className={`mobile-dock-btn ${activeAdminTab === 'orders' ? 'active' : ''}`}
           onClick={() => selectAdminTab('orders')}
         >
@@ -6137,19 +6452,10 @@ export default function AdminApp() {
 
         <button
           type="button"
-          className={`mobile-dock-btn ${activeAdminTab === 'users' ? 'active' : ''}`}
-          onClick={() => selectAdminTab('users')}
-        >
-          <i className="fa-solid fa-users-gear"></i>
-          <span>User</span>
-        </button>
-
-        <button
-          type="button"
           className={`mobile-dock-btn ${isMobileDrawerOpen ? 'active' : ''}`}
           onClick={() => setIsMobileDrawerOpen(true)}
         >
-          <i className="fa-solid fa-table-cells-large"></i>
+          <i className="fa-solid fa-bars"></i>
           <span>Menu</span>
         </button>
       </nav>
