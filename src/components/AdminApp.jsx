@@ -3088,6 +3088,20 @@ export default function AdminApp() {
 
             <button
               type="button"
+              className="admin-nav-btn mobile-only-inline"
+              onClick={handleToggleNotificationSound}
+              title={adminSoundOn ? 'Suara Notif Aktif (Ketuk untuk Mute)' : 'Suara Dibisukan (Ketuk untuk Aktifkan)'}
+              aria-label="Toggle suara notifikasi"
+              style={{
+                color: adminSoundOn ? '#34d399' : '#fca5a5',
+                borderColor: adminSoundOn ? 'rgba(16, 185, 129, 0.35)' : 'rgba(239, 68, 68, 0.35)'
+              }}
+            >
+              <i className={`fa-solid ${adminSoundOn ? 'fa-bell' : 'fa-bell-slash'}`}></i>
+            </button>
+
+            <button
+              type="button"
               className="admin-nav-btn btn-theme-switch"
               onClick={toggleAdminTheme}
               title={adminTheme === 'obsidian' ? 'Ganti ke Tema Terang' : 'Ganti ke Tema Gelap'}
@@ -3166,16 +3180,146 @@ export default function AdminApp() {
         </nav>
       </header>
 
-      {/* Slide-Out Mobile Navigation Drawer */}
+      {/* Slide-Out Tablet Drawer (769px-1023px) & Native Mobile Bottom App Sheet (<= 768px) */}
       {isMobileDrawerOpen && (
         <>
           <div
             className="admin-drawer-backdrop"
             onClick={() => setIsMobileDrawerOpen(false)}
           />
-          <aside className="admin-mobile-drawer" aria-label="Menu Sidebar Mobile">
+          <aside className="admin-mobile-drawer" aria-label="Menu Sidebar Tablet">
             {renderSidebarInner({ isDrawer: true })}
           </aside>
+
+          <div
+            className="mobile-app-sheet-backdrop"
+            onClick={() => setIsMobileDrawerOpen(false)}
+          />
+          <section className="mobile-app-sheet" aria-label="Menu Navigasi HP">
+            <div className="sheet-drag-handle" onClick={() => setIsMobileDrawerOpen(false)} />
+
+            <div className="mobile-sheet-header">
+              <div className="mobile-sheet-user">
+                <span className="mobile-sheet-avatar">{adminInitialChar}</span>
+                <div>
+                  <strong>{adminSession?.username || 'Administrator'}</strong>
+                  <span>ChaizStore Admin &bull; {isServerOnline ? 'Node 0ms' : 'Cloud Live'}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="mobile-drawer-close-btn"
+                onClick={() => setIsMobileDrawerOpen(false)}
+                aria-label="Tutup Menu"
+              >
+                <i className="fa-solid fa-xmark"></i>
+              </button>
+            </div>
+
+            <span className="mobile-sheet-section-label">Semua Menu Admin</span>
+            <div className="mobile-sheet-grid">
+              {allNavItems.map((item) => {
+                const isActive = activeAdminTab === item.id;
+                return (
+                  <button
+                    key={`sheet-${item.id}`}
+                    type="button"
+                    className={`sheet-app-tile ${isActive ? 'is-active' : ''}`}
+                    onClick={() => selectAdminTab(item.id)}
+                  >
+                    {item.count !== null && item.count !== undefined && (
+                      <strong className={`sheet-tile-badge ${item.alert ? 'is-alert' : ''}`}>
+                        {item.count}
+                      </strong>
+                    )}
+                    <span className="sheet-tile-icon">
+                      <i className={item.icon}></i>
+                    </span>
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <span className="mobile-sheet-section-label">Kontrol Cepat HP</span>
+            <div className="mobile-sheet-controls">
+              <button
+                type="button"
+                className={`mobile-sheet-ctrl-btn ${adminSoundOn ? 'is-sound-on' : 'is-sound-off'}`}
+                onClick={handleToggleNotificationSound}
+              >
+                <i className={`fa-solid ${adminSoundOn ? 'fa-bell' : 'fa-bell-slash'}`}></i>
+                <span>{adminSoundOn ? 'Bel: Aktif' : 'Bel: Muted'}</span>
+              </button>
+
+              <button
+                type="button"
+                className="mobile-sheet-ctrl-btn"
+                onClick={handleTestNotificationChime}
+              >
+                <i className="fa-solid fa-volume-high"></i>
+                <span>Tes Suara Bel</span>
+              </button>
+
+              <button
+                type="button"
+                className="mobile-sheet-ctrl-btn"
+                onClick={() => {
+                  setIsMobileDrawerOpen(false);
+                  window.open('/', '_blank');
+                }}
+              >
+                <i className="fa-solid fa-store"></i>
+                <span>Buka Toko</span>
+              </button>
+
+              <button
+                type="button"
+                className="mobile-sheet-ctrl-btn"
+                onClick={() => {
+                  setIsMobileDrawerOpen(false);
+                  setNewUsername(adminSession?.username || 'chaiz');
+                  setIsChangeCredsOpen(true);
+                }}
+              >
+                <i className="fa-solid fa-key"></i>
+                <span>Ubah Akun</span>
+              </button>
+
+              <button
+                type="button"
+                className="mobile-sheet-ctrl-btn"
+                onClick={toggleAdminTheme}
+              >
+                <i className={`fa-solid ${adminTheme === 'obsidian' ? 'fa-sun' : 'fa-moon'}`}></i>
+                <span>{adminTheme === 'obsidian' ? 'Mode Terang' : 'Mode Gelap'}</span>
+              </button>
+
+              <button
+                type="button"
+                className="mobile-sheet-ctrl-btn"
+                onClick={() => {
+                  setIsMobileDrawerOpen(false);
+                  handleForceCloudSync();
+                }}
+              >
+                <i className={`fa-solid fa-cloud-arrow-down ${isRefreshingOrders ? 'fa-spin' : ''}`}></i>
+                <span>Sync Cloud</span>
+              </button>
+
+              <button
+                type="button"
+                className="mobile-sheet-ctrl-btn is-logout"
+                onClick={() => {
+                  setIsMobileDrawerOpen(false);
+                  handleLogout();
+                }}
+              >
+                <i className="fa-solid fa-right-from-bracket"></i>
+                <span>Keluar dari Portal Admin (Logout)</span>
+              </button>
+            </div>
+          </section>
         </>
       )}
 
@@ -3760,7 +3904,7 @@ export default function AdminApp() {
                   </div>
                 </div>
 
-                <div className="table-responsive">
+                <div className="table-responsive desktop-table-only">
                   <table className="admin-users-table visits-table">
                     <thead>
                       <tr>
@@ -4052,11 +4196,124 @@ export default function AdminApp() {
                     </tbody>
                   </table>
                 </div>
+
+                {/* Tampilan Kartu Khusus Layar HP (<= 768px) */}
+                <div className="mobile-cards-only" style={{ padding: '12px' }}>
+                  {filteredVisits.length === 0 ? (
+                    <div className="empty-box">
+                      <i className="fa-solid fa-shoe-prints empty-icon text-indigo"></i>
+                      <h3>Belum Ada Riwayat Kunjungan</h3>
+                      <p>
+                        {userSearchQuery
+                          ? `Tidak ada data kunjungan yang cocok dengan pencarian "${userSearchQuery}".`
+                          : 'Data pengunjung & aktivitas toko akan otomatis masuk ke sini.'}
+                      </p>
+                    </div>
+                  ) : (
+                    filteredVisits.map((v, index) => {
+                      const online = isVisitOnline(v);
+                      const isGmail = (v.email || '').toLowerCase().includes('@gmail.com');
+                      const banInfo = isUserBanned(v);
+                      const isBanned = Boolean(banInfo.isBanned);
+                      const isPermanentBan = isBanned && banInfo.banType === 'permanent';
+                      const notice = v.adminNotice;
+
+                      return (
+                        <article
+                          key={`mvisit-${v.id || v.userId || index}`}
+                          className={`mobile-record-card ${online ? 'is-online' : ''} ${isBanned ? 'is-banned' : ''}`}
+                        >
+                          <div className="mcard-head">
+                            <div className="mcard-user-row">
+                              <div className="mcard-avatar-wrap">
+                                {v.picture ? (
+                                  <img src={v.picture} alt={v.name} className="mcard-avatar-img" referrerPolicy="no-referrer" />
+                                ) : (
+                                  <div className="mcard-avatar-init">{(v.name || 'G').charAt(0).toUpperCase()}</div>
+                                )}
+                                <span className={`avatar-status-badge ${online ? 'status-online' : 'status-offline'}`}></span>
+                              </div>
+                              <div className="mcard-user-meta">
+                                <strong>{v.name || 'Pengunjung Chaiz'}</strong>
+                                <span>{v.email || 'tanpa_email@chaizstore.id'}</span>
+                              </div>
+                            </div>
+                            <span className={`dash-pill ${online ? 'is-emerald' : 'is-neutral'}`}>
+                              {online ? 'Online' : 'Selesai'}
+                            </span>
+                          </div>
+
+                          <div className="mcard-box">
+                            <div className="mcard-badges-wrap">
+                              <span className={`status-pill-small ${online ? 'pill-live' : 'pill-past'}`}>
+                                {online ? 'SEDANG DILAKUKAN' : 'AKTIVITAS TERAKHIR'}
+                              </span>
+                              <small className="mcard-subtime">{formatTimeAgo(v.lastActiveAt)}</small>
+                            </div>
+                            <strong style={{ fontSize: '12.5px', lineHeight: 1.4 }}>
+                              {v.currentActivity || 'Menjelajahi halaman toko ChaizStore'}
+                            </strong>
+                          </div>
+
+                          <div className="mcard-meta-chips">
+                            <span className="mcard-chip">
+                              <i className={`fa-solid ${v.isMobile ? 'fa-mobile-screen-button' : 'fa-laptop'}`}></i>
+                              {v.os || 'OS'} &bull; {v.browser || 'Browser'}
+                            </span>
+                            <span className="mcard-chip">
+                              <i className="fa-solid fa-repeat"></i> {v.totalVisitsCount || 1}x kunjungan
+                            </span>
+                            {isGmail && (
+                              <span className="mcard-chip">
+                                <i className="fa-brands fa-google text-danger"></i> Gmail
+                              </span>
+                            )}
+                            {isBanned && (
+                              <span className="dash-pill is-rose">
+                                {isPermanentBan ? 'Banned Permanen' : `Ban: ${formatBanRemaining(banInfo.bannedUntil)}`}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="mcard-actions">
+                            {isBanned ? (
+                              <button type="button" className="mbtn mbtn-success" onClick={() => handleExecuteUnban(v)}>
+                                <i className="fa-solid fa-user-check"></i>
+                                <span>Unban</span>
+                              </button>
+                            ) : (
+                              <button type="button" className="mbtn mbtn-danger" onClick={() => handleOpenBanModal(v)}>
+                                <i className="fa-solid fa-ban"></i>
+                                <span>Ban</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className={`mbtn ${notice?.status === 'responded' ? 'mbtn-success' : notice ? 'mbtn-warning' : ''}`}
+                              onClick={() => handleOpenNoticeModal(v)}
+                            >
+                              <i className="fa-solid fa-bullhorn"></i>
+                              <span>Catatan</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="mbtn mbtn-primary"
+                              onClick={() => setSelectedVisitForModal(v)}
+                            >
+                              <i className="fa-solid fa-list-ul"></i>
+                              <span>Aksi ({v.activityHistory?.length || 1})</span>
+                            </button>
+                          </div>
+                        </article>
+                      );
+                    })
+                  )}
+                </div>
               </section>
             ) : (
             /* Tabel Daftar Pengguna Normal */
             <section className="admin-table-card">
-              <div className="table-responsive">
+              <div className="table-responsive desktop-table-only">
                 <table className="admin-users-table">
                   <thead>
                     <tr>
@@ -4297,6 +4554,130 @@ export default function AdminApp() {
                   </tbody>
                 </table>
               </div>
+
+              {/* Tampilan Kartu Pengguna Khusus Layar HP (<= 768px) */}
+              <div className="mobile-cards-only" style={{ padding: '12px' }}>
+                {filteredUsers.length === 0 ? (
+                  <div className="empty-box">
+                    <i className="fa-solid fa-user-slash empty-icon"></i>
+                    <h3>Tidak Ada Pengguna Ditemukan</h3>
+                    <p>
+                      {userSearchQuery
+                        ? `Tidak ada pengguna yang cocok dengan pencarian "${userSearchQuery}".`
+                        : 'Pengguna yang login ke toko akan otomatis muncul di daftar ini.'}
+                    </p>
+                    <button type="button" className="btn-seed-demo" onClick={handleSimulateActiveUser}>
+                      <i className="fa-solid fa-user-plus"></i> Tambah Simulasi Pengguna
+                    </button>
+                  </div>
+                ) : (
+                  filteredUsers.map((u, index) => {
+                    const online = isUserOnline(u);
+                    const isLoggedOut = u.sessionStatus === 'logged_out';
+                    const isBanned = Boolean(u.banStatus?.isBanned);
+                    const isPermanentBan = isBanned && u.banStatus.banType === 'permanent';
+
+                    return (
+                      <article
+                        key={`muser-${u.id || u.userId || index}`}
+                        className={`mobile-record-card ${online ? 'is-online' : ''} ${isBanned ? 'is-banned' : ''}`}
+                      >
+                        <div className="mcard-head">
+                          <div className="mcard-user-row">
+                            <div className="mcard-avatar-wrap">
+                              {u.picture ? (
+                                <img src={u.picture} alt={u.name} className="mcard-avatar-img" referrerPolicy="no-referrer" />
+                              ) : (
+                                <div className="mcard-avatar-init">{(u.name || 'U').charAt(0).toUpperCase()}</div>
+                              )}
+                              <span className={`avatar-status-badge ${online ? 'status-online' : 'status-offline'}`}></span>
+                            </div>
+                            <div className="mcard-user-meta">
+                              <strong>{u.name || 'Pengguna'}</strong>
+                              <span>{u.email || '-'}</span>
+                            </div>
+                          </div>
+                          <span className={`dash-pill ${online ? 'is-emerald' : 'is-neutral'}`}>
+                            {online ? 'Online' : 'Offline'}
+                          </span>
+                        </div>
+
+                        <div className="mcard-meta-chips">
+                          <span className={`dash-pill ${isLoggedOut ? 'is-neutral' : 'is-indigo'}`}>
+                            {isLoggedOut ? 'Log Out' : 'Masih Login'}
+                          </span>
+                          <span className="mcard-chip">
+                            <i className={`fa-solid ${u.isMobile ? 'fa-mobile-screen-button' : 'fa-laptop'}`}></i>
+                            {u.os || 'OS'} &bull; {u.browser || 'Browser'}
+                          </span>
+                          <span className="mcard-chip">
+                            <i className="fa-regular fa-clock"></i>
+                            {formatTimeAgo(u.lastActiveTime || u.firstLoginTime)}
+                          </span>
+                          {u.email && u.email !== '-' && (
+                            <button
+                              type="button"
+                              className="mcard-chip"
+                              style={{ cursor: 'pointer' }}
+                              onClick={() => {
+                                navigator.clipboard?.writeText(u.email);
+                                showToast(`Email ${u.email} disalin!`, 'fa-copy');
+                              }}
+                            >
+                              <i className="fa-regular fa-copy"></i> Salin Email
+                            </button>
+                          )}
+                        </div>
+
+                        {isBanned && (
+                          <div className="mcard-box" style={{ borderColor: 'rgba(239, 68, 68, 0.35)' }}>
+                            <strong style={{ color: '#f87171', fontSize: '12.5px' }}>
+                              <i className="fa-solid fa-ban"></i>{' '}
+                              {isPermanentBan ? 'Banned Permanen — Akses Diblokir' : `Banned Sementara (${formatBanRemaining(u.banStatus.bannedUntil)})`}
+                            </strong>
+                            {u.banStatus?.reason && (
+                              <small style={{ color: 'var(--dash-text-muted)' }}>Alasan: {u.banStatus.reason}</small>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="mcard-actions">
+                          {isBanned ? (
+                            <button type="button" className="mbtn mbtn-success" onClick={() => handleExecuteUnban(u)}>
+                              <i className="fa-solid fa-user-check"></i>
+                              <span>Unban</span>
+                            </button>
+                          ) : (
+                            <button type="button" className="mbtn mbtn-danger" onClick={() => handleOpenBanModal(u)}>
+                              <i className="fa-solid fa-ban"></i>
+                              <span>Ban</span>
+                            </button>
+                          )}
+
+                          <button type="button" className="mbtn" onClick={() => setSelectedUserForHistory(u)}>
+                            <i className="fa-solid fa-clock-rotate-left"></i>
+                            <span>Log ({u.activitiesCount || 1})</span>
+                          </button>
+
+                          <button type="button" className="mbtn mbtn-primary" onClick={() => setSelectedUserDetail(u)}>
+                            <i className="fa-solid fa-eye"></i>
+                            <span>Detail</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            className="mbtn mbtn-danger mbtn-compact"
+                            onClick={() => handleDeleteUser(u.id)}
+                            title="Hapus Pengguna"
+                          >
+                            <i className="fa-solid fa-trash-can"></i>
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })
+                )}
+              </div>
             </section>
             )}
           </div>
@@ -4486,7 +4867,7 @@ export default function AdminApp() {
 
             {/* Tabel History Aktivitas */}
             <section className="admin-table-card">
-              <div className="table-responsive">
+              <div className="table-responsive desktop-table-only">
                 <table className="admin-users-table">
                   <thead>
                     <tr>
@@ -4604,6 +4985,71 @@ export default function AdminApp() {
                     )}
                   </tbody>
                 </table>
+              </div>
+
+              {/* Tampilan Timeline Kartu Aktivitas Khusus Layar HP (<= 768px) */}
+              <div className="mobile-cards-only" style={{ padding: '12px' }}>
+                {filteredActivities.length === 0 ? (
+                  <div className="empty-box">
+                    <i className="fa-solid fa-clock-rotate-left empty-icon"></i>
+                    <h3>Belum Ada Riwayat Aktivitas</h3>
+                    <p>
+                      {activitySearchQuery
+                        ? `Tidak ada aktivitas yang cocok dengan pencarian "${activitySearchQuery}".`
+                        : 'Setiap interaksi pengguna akan tercatat otomatis di sini.'}
+                    </p>
+                  </div>
+                ) : (
+                  filteredActivities.map((act, index) => {
+                    const badgeInfo = getActionBadge(act.actionType);
+                    return (
+                      <article key={`mact-${act.id || index}`} className="mobile-record-card">
+                        <div className="mcard-head">
+                          <span className={`activity-type-badge ${badgeInfo.className}`}>
+                            <i className={`fa-solid ${badgeInfo.icon}`}></i>
+                            <span>{badgeInfo.label}</span>
+                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <small className="mcard-subtime">{formatTimeAgo(act.timestamp)}</small>
+                            <button
+                              type="button"
+                              className="btn-tbl-action btn-del"
+                              style={{ width: '32px', height: '32px' }}
+                              onClick={() => {
+                                deleteActivityLog(act.id);
+                                setActivityLogs(getActivityLogs());
+                                showToast('Item aktivitas dihapus.', 'fa-trash-can');
+                              }}
+                              title="Hapus log aktivitas ini"
+                            >
+                              <i className="fa-solid fa-trash-can"></i>
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="mcard-box">
+                          <span style={{ fontSize: '12.5px', lineHeight: 1.45, color: 'var(--dash-text)' }}>
+                            {act.description}
+                          </span>
+                        </div>
+
+                        <div className="mcard-user-row">
+                          {act.userPicture ? (
+                            <img src={act.userPicture} alt={act.userName} className="mcard-avatar-img" style={{ width: '32px', height: '32px' }} referrerPolicy="no-referrer" />
+                          ) : (
+                            <div className="mcard-avatar-init" style={{ width: '32px', height: '32px', fontSize: '12px' }}>
+                              {(act.userName || 'U').charAt(0).toUpperCase()}
+                            </div>
+                          )}
+                          <div className="mcard-user-meta">
+                            <strong style={{ fontSize: '12.5px' }}>{act.userName}</strong>
+                            <span style={{ fontSize: '11px' }}>{act.userEmail} &bull; {act.device || '-'}</span>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })
+                )}
               </div>
             </section>
           </div>
@@ -5046,7 +5492,8 @@ export default function AdminApp() {
                   <p>Tidak ada data pesanan pada filter ini atau belum ada pesanan masuk dari pembeli.</p>
                 </div>
               ) : (
-                <div className="admin-orders-table-wrapper">
+                <>
+                <div className="admin-orders-table-wrapper desktop-table-only">
                   <table className="admin-orders-table">
                     <thead>
                       <tr>
@@ -5340,7 +5787,7 @@ export default function AdminApp() {
                                     className="btn-admin-order-action-plane"
                                     style={{ background: 'rgba(16, 185, 129, 0.2)', color: '#34d399', borderColor: 'rgba(16, 185, 129, 0.4)' }}
                                     onClick={() => window.open(order.adminProofUrl, '_blank')}
-                                    title="Lihat Foto Bukti Pengiriman yang Dikirim Admin"
+                                  title="Lihat Foto Bukti Pengiriman yang Dikirim Admin"
                                   >
                                     <i className="fa-solid fa-camera"></i>
                                   </button>
@@ -5353,6 +5800,181 @@ export default function AdminApp() {
                     </tbody>
                   </table>
                 </div>
+
+                {/* Tampilan Kartu Pesanan Khusus Layar HP (<= 768px) */}
+                <div className="mobile-cards-only">
+                  {filteredOrders.map((order, index) => {
+                    const isProcessing = order.status === 'processing';
+                    const isRejected = order.status === 'rejected';
+                    const hasCreds =
+                      order.credentials &&
+                      (order.credentials.account || order.credentials.code || order.credentials.password);
+                    const proofTimeInfo = getProofTimeRemaining(order);
+                    const vInfo = parseOrderVoucherInfo(order);
+                    const displayPrice =
+                      vInfo.hasVoucher && !order.voucherCode && (Number(order.total) === 0 || Number(order.price) === 35000)
+                        ? 30000
+                        : Number(order.total !== undefined && order.total !== null ? order.total : (order.price || 0));
+                    const isAutoPaid =
+                      order.isGatewayPaid ||
+                      order.proofUrl === 'GATEWAY_SUCCESS' ||
+                      order.proofUrl === 'JANSPAYMENT_SETTLED' ||
+                      order.proofUrl === 'DOMPET_SETTLED' ||
+                      order.paymentStatus === 'Lunas' ||
+                      (order.paymentMethod && (order.paymentMethod.includes('Gateway') || order.paymentMethod.includes('Dompet')));
+                    const rowEmail =
+                      order.customerEmail && order.customerEmail !== '-'
+                        ? order.customerEmail
+                        : (order.userEmail && order.userEmail !== '-' ? order.userEmail : (order.email && order.email !== '-' ? order.email : ''));
+                    const rowPhone =
+                      order.customerPhone && order.customerPhone !== '-'
+                        ? order.customerPhone
+                        : (order.phone && order.phone !== '-' ? order.phone : (order.wa && order.wa !== '-' ? order.wa : ''));
+
+                    return (
+                      <article
+                        key={`mord-${order.id || index}`}
+                        className={`mobile-record-card ${isProcessing ? 'is-urgent' : isRejected ? 'is-banned' : 'is-online'}`}
+                      >
+                        <div className="mcard-head">
+                          <div className="mcard-id-group">
+                            <span className="mcard-id-code">{order.id || '-'}</span>
+                            <span className="mcard-subtime">
+                              {order.createdAt
+                                ? new Date(order.createdAt).toLocaleString('id-ID', {
+                                    day: 'numeric',
+                                    month: 'short',
+                                    hour: '2-digit',
+                                    minute: '2-digit'
+                                  })
+                                : '-'}
+                            </span>
+                          </div>
+                          {isProcessing ? (
+                            <span className="dash-pill is-amber">Menunggu Proses</span>
+                          ) : isRejected ? (
+                            <span className="dash-pill is-rose">Ditolak</span>
+                          ) : (
+                            <span className="dash-pill is-emerald">
+                              {order.deliveryMethod === 'web' ? 'Selesai di Web' : 'Dikirim WA'}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="mcard-box">
+                          <strong style={{ fontSize: '14px', color: 'var(--dash-text)' }}>
+                            {order.productName} {order.qty > 1 ? `(${order.qty}x)` : ''}
+                          </strong>
+                          <div className="mcard-badges-wrap">
+                            {order.productDuration && <span className="order-pill-duration">{order.productDuration}</span>}
+                            {order.warrantyPeriod && (
+                              <span className="order-pill-warranty">
+                                <i className="fa-solid fa-shield-halved"></i> {order.warrantyPeriod}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mcard-price-row">
+                            <span className="mcard-price-val">Rp {displayPrice.toLocaleString('id-ID')}</span>
+                            <span className="mcard-chip">
+                              <i className="fa-solid fa-wallet"></i> {order.paymentMethod || 'QRIS Instant'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="mcard-meta-chips">
+                          <span className="mcard-chip">
+                            <i className="fa-solid fa-user"></i> {order.customerName || 'Pelanggan'}
+                          </span>
+                          {order.customerUsername && order.customerUsername !== '-' && (
+                            <span className="mcard-chip">@{order.customerUsername}</span>
+                          )}
+                          {rowPhone && (
+                            <span className="mcard-chip">
+                              <i className="fa-brands fa-whatsapp text-success"></i> {rowPhone}
+                            </span>
+                          )}
+                          {rowEmail && (
+                            <span className="mcard-chip">
+                              <i className="fa-regular fa-envelope"></i> {rowEmail}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="mcard-actions">
+                          {(isAutoPaid || order.proofUrl) && (
+                            <button
+                              type="button"
+                              className="mbtn"
+                              onClick={() => {
+                                setProofImgError(false);
+                                setSelectedOrderProof(order);
+                              }}
+                            >
+                              <i className={`fa-solid ${isAutoPaid ? 'fa-circle-check text-emerald' : 'fa-image'}`}></i>
+                              <span>{isAutoPaid ? 'Lunas Otomatis' : `Bukti (${proofTimeInfo.text})`}</span>
+                            </button>
+                          )}
+                          {vInfo.hasVoucher && (
+                            <button
+                              type="button"
+                              className="mbtn mbtn-warning"
+                              onClick={() => setSelectedOrderVoucher(order)}
+                            >
+                              <i className="fa-solid fa-ticket"></i>
+                              <span>Voucher</span>
+                            </button>
+                          )}
+                        </div>
+
+                        {hasCreds && (
+                          <div className="mcard-box" style={{ gap: '3px', fontSize: '12px' }}>
+                            <strong style={{ color: 'var(--dash-text-muted)', fontSize: '11px' }}>Kredensial Terkirim:</strong>
+                            {order.credentials.account && <span>Akun: {order.credentials.account}</span>}
+                            {order.credentials.code && <span>Kode: {order.credentials.code}</span>}
+                          </div>
+                        )}
+
+                        <div className="mcard-actions">
+                          <button
+                            type="button"
+                            className="mbtn mbtn-success mbtn-compact"
+                            onClick={() => handleQuickCompleteOrder(order)}
+                            title="Tandai Selesai"
+                          >
+                            <i className="fa-solid fa-check"></i>
+                          </button>
+                          <button
+                            type="button"
+                            className="mbtn mbtn-danger mbtn-compact"
+                            onClick={() => handleQuickRejectOrder(order)}
+                            title="Tolak Pesanan"
+                          >
+                            <i className="fa-solid fa-xmark"></i>
+                          </button>
+                          <button
+                            type="button"
+                            className="mbtn mbtn-primary mbtn-grow"
+                            onClick={() => handleOpenFulfillModal(order)}
+                          >
+                            <i className="fa-solid fa-paper-plane"></i>
+                            <span>Kirim / Proses Akun</span>
+                          </button>
+                          {order.adminProofUrl && (
+                            <button
+                              type="button"
+                              className="mbtn mbtn-success mbtn-compact"
+                              onClick={() => window.open(order.adminProofUrl, '_blank')}
+                              title="Lihat Foto Bukti Pengiriman"
+                            >
+                              <i className="fa-solid fa-camera"></i>
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+                </>
               )}
             </section>
           </div>
@@ -5605,7 +6227,8 @@ export default function AdminApp() {
                   <p>Tidak ada data pesanan deposit Dompet pada filter ini.</p>
                 </div>
               ) : (
-                <div className="admin-orders-table-wrapper">
+                <>
+                <div className="admin-orders-table-wrapper desktop-table-only">
                   <table className="admin-orders-table">
                     <thead>
                       <tr>
@@ -5805,6 +6428,119 @@ export default function AdminApp() {
                     </tbody>
                   </table>
                 </div>
+
+                {/* Tampilan Kartu Deposit Khusus Layar HP (<= 768px) */}
+                <div className="mobile-cards-only">
+                  {filteredDepositsList.map((dep) => {
+                    const isPending = dep.status === 'pending';
+                    const isApproved = dep.status === 'approved';
+                    const isRejected = dep.status === 'rejected';
+                    const matchedUser = (registeredUsers || []).find(
+                      (u) =>
+                        (dep.userId && (u.id === dep.userId || u.userId === dep.userId)) ||
+                        (dep.userEmail && u.email && u.email.toLowerCase() === dep.userEmail.toLowerCase())
+                    );
+                    const userCurrentChaizMoney = matchedUser?.chaizMoney != null ? Number(matchedUser.chaizMoney) : 0;
+                    const userAvatar = matchedUser?.picture || matchedUser?.photoURL || dep.userAvatar;
+                    const dt = formatDepositFullDateTime(dep.createdAt);
+
+                    return (
+                      <article
+                        key={`mdep-${dep.id}`}
+                        className={`mobile-record-card ${isPending ? 'is-urgent' : isApproved ? 'is-online' : 'is-banned'}`}
+                      >
+                        <div className="mcard-head">
+                          <div className="mcard-id-group">
+                            <span className="mcard-id-code">#{String(dep.id || '').slice(-8)}</span>
+                            <span className="mcard-subtime">{formatTimeAgo(dep.createdAt)} &bull; {dt.timeFormatted}</span>
+                          </div>
+                          <span className={`dash-pill ${isPending ? 'is-amber' : isApproved ? 'is-emerald' : 'is-rose'}`}>
+                            {isPending ? 'Menunggu' : isApproved ? 'Lunas' : 'Ditolak'}
+                          </span>
+                        </div>
+
+                        <div className="mcard-user-row">
+                          {userAvatar ? (
+                            <img src={userAvatar} alt={dep.userName || 'User'} className="mcard-avatar-img" referrerPolicy="no-referrer" />
+                          ) : (
+                            <div className="mcard-avatar-init">
+                              {((dep.userName || matchedUser?.name || 'U').charAt(0)).toUpperCase()}
+                            </div>
+                          )}
+                          <div className="mcard-user-meta">
+                            <strong>{dep.userName || matchedUser?.name || 'Pengguna'}</strong>
+                            <span>{dep.userEmail || matchedUser?.email || '-'}</span>
+                          </div>
+                        </div>
+
+                        <div className="mcard-box">
+                          <div className="mcard-price-row">
+                            <span className="mcard-price-val">+ Rp {Number(dep.amount || 0).toLocaleString('id-ID')}</span>
+                            <span className="mcard-chip">
+                              <i className={`fa-solid ${dep.gateway === 'janspayment' ? 'fa-bolt text-warning' : 'fa-qrcode'}`}></i>
+                              {dep.gateway === 'janspayment' ? 'JansPay QRIS' : 'QRIS Manual'}
+                            </span>
+                          </div>
+                          <div className="mcard-meta-chips">
+                            <span className="mcard-chip">
+                              <i className="fa-solid fa-wallet"></i> Saldo Akun: Rp {userCurrentChaizMoney.toLocaleString('id-ID')}
+                            </span>
+                            {dep.userPhone && (
+                              <a
+                                href={`https://wa.me/${String(dep.userPhone).replace(/\D/g, '')}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="mcard-chip"
+                                style={{ textDecoration: 'none' }}
+                              >
+                                <i className="fa-brands fa-whatsapp text-success"></i> {dep.userPhone}
+                              </a>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="mcard-actions">
+                          {dep.proofUrl && (
+                            <button
+                              type="button"
+                              className="mbtn"
+                              onClick={() => setSelectedDepositProof(dep)}
+                            >
+                              <i className="fa-solid fa-image"></i>
+                              <span>Bukti QRIS</span>
+                            </button>
+                          )}
+                          {isPending ? (
+                            <>
+                              <button
+                                type="button"
+                                className="mbtn mbtn-primary mbtn-grow"
+                                onClick={() => handleOpenCreditModal(dep)}
+                              >
+                                <i className="fa-solid fa-paper-plane"></i>
+                                <span>Kirim Saldo</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="mbtn mbtn-danger"
+                                onClick={() => handleOpenRejectDepositModal(dep)}
+                              >
+                                <i className="fa-solid fa-xmark"></i>
+                                <span>Tolak</span>
+                              </button>
+                            </>
+                          ) : (
+                            <span className="mcard-chip" style={{ flex: 1, justifyContent: 'center' }}>
+                              <i className="fa-solid fa-circle-check text-success"></i>
+                              {isApproved ? `Disetujui ${dep.approvedBy || ''}` : `Alasan: ${dep.rejectReason || 'Ditolak'}`}
+                            </span>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+                </>
               )}
             </section>
           </div>
