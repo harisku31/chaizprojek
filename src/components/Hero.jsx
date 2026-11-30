@@ -149,12 +149,73 @@ export default function Hero({ onSwitchTab }) {
   return (
     <section className="hero-landscape-section itemku-hero-section">
       <style>{`
-        @keyframes chaizEmblemFloat {
+        @keyframes chaizBgBreath {
           0%, 100% {
-            transform: translateY(0px) scale(1);
+            transform: scale(1);
           }
           50% {
-            transform: translateY(-6px) scale(1.02);
+            transform: scale(1.06);
+          }
+        }
+
+        @keyframes chaizLogoFloat {
+          0%, 100% {
+            transform: translateY(0px) rotate(0deg) scale(1);
+            filter: drop-shadow(0 8px 20px rgba(236, 72, 153, 0.45)) drop-shadow(0 0 18px rgba(56, 189, 248, 0.35));
+          }
+          50% {
+            transform: translateY(-8px) rotate(1.2deg) scale(1.025);
+            filter: drop-shadow(0 14px 28px rgba(236, 72, 153, 0.6)) drop-shadow(0 0 26px rgba(56, 189, 248, 0.5));
+          }
+        }
+
+        @keyframes chaizSpinSlow {
+          from {
+            transform: rotate(0deg);
+          }
+          to {
+            transform: rotate(360deg);
+          }
+        }
+
+        @keyframes chaizSpinReverse {
+          from {
+            transform: rotate(360deg);
+          }
+          to {
+            transform: rotate(0deg);
+          }
+        }
+
+        @keyframes chaizSheenSweep {
+          0%, 55% {
+            transform: translateX(-140%) skewX(-18deg);
+          }
+          80%, 100% {
+            transform: translateX(260%) skewX(-18deg);
+          }
+        }
+
+        @keyframes chaizTextFlow {
+          0% {
+            background-position: 0% 50%;
+          }
+          50% {
+            background-position: 100% 50%;
+          }
+          100% {
+            background-position: 0% 50%;
+          }
+        }
+
+        @keyframes chaizSlideReveal {
+          from {
+            opacity: 0;
+            transform: translateY(10px);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0);
           }
         }
 
@@ -163,25 +224,51 @@ export default function Hero({ onSwitchTab }) {
         }
 
         .chaiz-dev-slide .itemku-slide-bg {
-          filter: brightness(0.95) saturate(1.1);
-          object-position: center right;
+          filter: brightness(0.95) saturate(1.12);
+          object-position: 78% center;
+          transition: transform 0.6s ease;
+        }
+
+        .chaiz-dev-slide.active .itemku-slide-bg {
+          animation: chaizBgBreath 12s ease-in-out infinite;
         }
 
         .chaiz-dev-overlay {
           background: linear-gradient(
             95deg,
             rgba(7, 10, 22, 0.94) 0%,
-            rgba(10, 14, 30, 0.82) 52%,
-            rgba(10, 14, 30, 0.28) 84%,
-            rgba(7, 10, 22, 0.15) 100%
+            rgba(10, 14, 30, 0.84) 48%,
+            rgba(10, 14, 30, 0.32) 76%,
+            rgba(7, 10, 22, 0.12) 100%
           ) !important;
-          padding: 0 64px !important;
+          padding: 0 68px !important;
           justify-content: space-between;
-          gap: 24px;
+          align-items: center;
+          gap: 20px;
         }
 
         .chaiz-dev-overlay .itemku-slide-content {
-          max-width: 620px;
+          max-width: 600px;
+        }
+
+        .chaiz-dev-slide.active .itemku-slide-content > * {
+          animation: chaizSlideReveal 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+
+        .chaiz-dev-slide.active .itemku-slide-content > *:nth-child(2) {
+          animation-delay: 0.08s;
+        }
+
+        .chaiz-dev-slide.active .itemku-slide-content > *:nth-child(3) {
+          animation-delay: 0.14s;
+        }
+
+        .chaiz-dev-slide.active .itemku-slide-content > *:nth-child(4) {
+          animation-delay: 0.2s;
+        }
+
+        .chaiz-dev-slide.active .itemku-slide-content > *:nth-child(5) {
+          animation-delay: 0.26s;
         }
 
         .slide-badge-pill.badge-purple {
@@ -191,22 +278,37 @@ export default function Hero({ onSwitchTab }) {
         }
 
         .chaiz-dev-title-accent {
-          background: linear-gradient(135deg, #ffffff 0%, #f472b6 50%, #38bdf8 100%);
+          background: linear-gradient(120deg, #ffffff 0%, #f472b6 38%, #38bdf8 70%, #ffffff 100%);
+          background-size: 200% auto;
           -webkit-background-clip: text;
           -webkit-text-fill-color: transparent;
+          animation: chaizTextFlow 5s ease infinite;
         }
 
         .chaiz-credit-panel {
+          position: relative;
           display: grid;
           grid-template-columns: repeat(3, minmax(0, 1fr));
           margin: 10px 0 16px;
-          background: rgba(12, 17, 34, 0.72);
+          background: rgba(12, 17, 34, 0.74);
           backdrop-filter: blur(16px);
           -webkit-backdrop-filter: blur(16px);
           border: 1px solid rgba(255, 255, 255, 0.16);
           border-radius: 14px;
-          box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+          box-shadow: 0 10px 30px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.14);
           overflow: hidden;
+        }
+
+        .chaiz-credit-panel::after {
+          content: '';
+          position: absolute;
+          top: 0;
+          left: 0;
+          width: 35%;
+          height: 100%;
+          background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.11), transparent);
+          pointer-events: none;
+          animation: chaizSheenSweep 5.5s ease-in-out infinite;
         }
 
         .chaiz-credit-col {
@@ -258,45 +360,82 @@ export default function Hero({ onSwitchTab }) {
         }
 
         .chaiz-dev-logo-showcase {
-          flex-shrink: 0;
+          flex: 0 0 auto;
+          width: 28%;
           z-index: 2;
           display: flex;
           flex-direction: column;
           align-items: center;
           justify-content: center;
-          gap: 8px;
-          padding-right: 26px;
+          gap: 10px;
         }
 
         .chaiz-hero-emblem {
+          position: relative;
           width: 210px;
           height: 210px;
-          border-radius: 50%;
-          padding: 6px;
-          background: linear-gradient(135deg, rgba(236, 72, 153, 0.65), rgba(56, 189, 248, 0.7));
-          box-shadow:
-            0 0 42px rgba(236, 72, 153, 0.42),
-            0 0 36px rgba(56, 189, 248, 0.32),
-            inset 0 0 18px rgba(255, 255, 255, 0.25);
-          animation: chaizEmblemFloat 4.8s ease-in-out infinite;
           display: flex;
           align-items: center;
           justify-content: center;
         }
 
-        .chaiz-hero-emblem img {
-          width: 100%;
-          height: 100%;
-          object-fit: contain;
+        .chaiz-orbit-ring {
+          position: absolute;
+          inset: -6px;
           border-radius: 50%;
-          background: #090d1a;
-          filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.55));
+          border: 1.5px dashed rgba(56, 189, 248, 0.55);
+          pointer-events: none;
+          animation: chaizSpinSlow 16s linear infinite;
+        }
+
+        .chaiz-orbit-ring::after {
+          content: '';
+          position: absolute;
+          top: -4px;
+          left: 50%;
+          transform: translateX(-50%);
+          width: 8px;
+          height: 8px;
+          border-radius: 50%;
+          background: #38bdf8;
+          box-shadow: 0 0 12px #38bdf8, 0 0 22px #38bdf8;
+        }
+
+        .chaiz-orbit-ring-2 {
+          position: absolute;
+          inset: -16px;
+          border-radius: 50%;
+          border: 1px solid rgba(236, 72, 153, 0.32);
+          pointer-events: none;
+          animation: chaizSpinReverse 22s linear infinite;
+        }
+
+        .chaiz-orbit-ring-2::after {
+          content: '';
+          position: absolute;
+          bottom: -4px;
+          left: 50%;
+          transform: translateX(-50%);
+          width: 7px;
+          height: 7px;
+          border-radius: 50%;
+          background: #f472b6;
+          box-shadow: 0 0 12px #f472b6, 0 0 22px #ec4899;
+        }
+
+        .chaiz-hero-emblem img {
+          position: relative;
+          z-index: 2;
+          width: 92%;
+          height: 92%;
+          object-fit: contain;
+          animation: chaizLogoFloat 4.6s ease-in-out infinite;
         }
 
         .chaiz-emblem-caption {
           padding: 4px 12px;
           border-radius: 999px;
-          background: rgba(9, 13, 26, 0.82);
+          background: rgba(9, 13, 26, 0.84);
           border: 1px solid rgba(56, 189, 248, 0.45);
           color: #e0f2fe;
           font-size: 10.5px;
@@ -307,6 +446,10 @@ export default function Hero({ onSwitchTab }) {
         }
 
         @media (max-width: 960px) {
+          .chaiz-dev-overlay {
+            padding: 0 54px !important;
+          }
+
           .chaiz-hero-emblem {
             width: 150px;
             height: 150px;
@@ -320,35 +463,41 @@ export default function Hero({ onSwitchTab }) {
         @media (max-width: 768px) {
           .chaiz-dev-slide {
             aspect-ratio: 16 / 9 !important;
-            min-height: 235px;
-            max-height: 265px !important;
+            min-height: 244px;
+            max-height: 274px !important;
           }
 
           .chaiz-dev-overlay {
-            padding: 10px 44px 26px !important;
-            gap: 10px;
-            align-items: center;
+            padding: 12px 44px 28px !important;
+            display: block !important;
+          }
+
+          .chaiz-dev-overlay .itemku-slide-content {
+            max-width: 100%;
           }
 
           .chaiz-dev-slide .itemku-slide-top-badges {
-            margin-bottom: 6px !important;
+            max-width: calc(100% - 76px);
+            margin-bottom: 5px !important;
             flex-wrap: wrap;
-            gap: 5px;
+            gap: 4px;
           }
 
           .chaiz-dev-slide .itemku-slide-title {
-            font-size: 15.5px !important;
-            margin-bottom: 6px !important;
+            max-width: calc(100% - 76px);
+            font-size: 15px !important;
+            margin-bottom: 8px !important;
+            line-height: 1.2 !important;
           }
 
           .chaiz-credit-panel {
             grid-template-columns: 1fr;
-            margin: 6px 0 10px;
+            margin: 6px 0 9px;
             border-radius: 10px;
           }
 
           .chaiz-credit-col {
-            padding: 6px 10px;
+            padding: 5px 10px;
             flex-direction: row;
             align-items: center;
             justify-content: space-between;
@@ -374,27 +523,45 @@ export default function Hero({ onSwitchTab }) {
           }
 
           .chaiz-credit-col strong {
-            font-size: 10.5px;
+            font-size: 10px;
           }
 
           .chaiz-credit-col small {
-            display: block;
+            display: inline;
+            margin-left: 4px;
             font-size: 9px;
           }
 
           .chaiz-dev-slide .btn-itemku-hero-cta {
-            padding: 7px 12px !important;
-            font-size: 11.5px !important;
+            padding: 6px 12px !important;
+            font-size: 11px !important;
           }
 
           .chaiz-dev-logo-showcase {
-            padding-right: 0;
+            position: absolute;
+            top: 12px;
+            right: 44px;
+            width: auto;
+            gap: 0;
           }
 
           .chaiz-hero-emblem {
-            width: 86px;
-            height: 86px;
-            padding: 4px;
+            width: 66px;
+            height: 66px;
+          }
+
+          .chaiz-orbit-ring {
+            inset: -3px;
+          }
+
+          .chaiz-orbit-ring-2 {
+            inset: -7px;
+          }
+
+          .chaiz-orbit-ring::after,
+          .chaiz-orbit-ring-2::after {
+            width: 5px;
+            height: 5px;
           }
 
           .chaiz-emblem-caption {
@@ -511,6 +678,8 @@ export default function Hero({ onSwitchTab }) {
                   {slide.isChaizDevSlide && (
                     <div className="chaiz-dev-logo-showcase">
                       <div className="chaiz-hero-emblem">
+                        <span className="chaiz-orbit-ring" aria-hidden="true"></span>
+                        <span className="chaiz-orbit-ring-2" aria-hidden="true"></span>
                         <img src={slide.logoImage || '/chaizz.png'} alt="Logo ChaizStore" />
                       </div>
                       <span className="chaiz-emblem-caption">
