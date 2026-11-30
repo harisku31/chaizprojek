@@ -1,9 +1,28 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import {
+  getCustomerReviews,
+  syncCustomerReviewsFromCloud,
+  listenToCustomerReviews
+} from '../utils/transactions';
 
 export default function FaqTestiModal() {
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('faq'); // 'faq' | 'testi'
   const [activeFaqIndex, setActiveFaqIndex] = useState(0);
+  const [liveReviews, setLiveReviews] = useState(() => getCustomerReviews());
+
+  useEffect(() => {
+    setLiveReviews(getCustomerReviews());
+    syncCustomerReviewsFromCloud().then((fresh) => {
+      if (Array.isArray(fresh) && fresh.length > 0) setLiveReviews(fresh);
+    });
+    const unsub = listenToCustomerReviews((next) => {
+      if (Array.isArray(next) && next.length > 0) setLiveReviews(next);
+    });
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
+  }, []);
 
   const faqs = [
     {
@@ -46,33 +65,6 @@ export default function FaqTestiModal() {
           Ya, semua akun dibeli melalui metode pembayaran resmi (Credit Card / Gift Card / Region Official) sehingga aman digunakan di device kamu tanpa risiko banned perangkat.
         </>
       )
-    }
-  ];
-
-  const testimonials = [
-    {
-      name: 'Dimas Pratama',
-      role: 'Pelanggan Netflix & Spotify',
-      rating: 5,
-      text: 'Gokil cepet banget pelayanannya! Transfer QRIS, 2 menit kemudian akun Netflix udah dikirim dan langsung bisa nonton 4K bareng keluarga. Garansinya beneran aman.'
-    },
-    {
-      name: 'Siti Rahmawati',
-      role: 'Freelance Designer',
-      rating: 5,
-      text: 'Langganan Canva Pro di sini hemat banyak buat tugas kuliah dan desain freelance. Udah 6 bulan lancar jaya no kendala. Pasti bakal repurchase terus di sini.'
-    },
-    {
-      name: 'Fajar Kurniawan',
-      role: 'Software Engineer',
-      rating: 5,
-      text: 'Gemini Advanced AI nya mantap banget, kencang buat bantu kerjaan koding dan riset. Adminnya juga ramah ditanya-tanya malam-malam tetep dibales gercep. Recommended seller JB akun!'
-    },
-    {
-      name: 'Rian Hidayat',
-      role: 'Video Editor & Content Creator',
-      rating: 5,
-      text: 'CapCut Pro dan YouTube Premiumnya super mantap. No watermark, export lancar 4K. Pelayanan ChaizStore memang paling top dan terpercaya!'
     }
   ];
 
@@ -192,24 +184,31 @@ export default function FaqTestiModal() {
               {activeTab === 'testi' && (
                 <div className="testi-modal-content">
                   <div className="testi-modal-grid">
-                    {testimonials.map((testi, i) => (
-                      <div key={i} className="testi-card-modal">
+                    {liveReviews.slice(0, 6).map((testi, i) => (
+                      <div key={testi.id || i} className="testi-card-modal">
                         <div className="testi-stars-row">
-                          {[...Array(testi.rating || 5)].map((_, s) => (
-                            <i key={s} className="fa-solid fa-star"></i>
-                          ))}
+                          <div>
+                            {[...Array(testi.stars || testi.rating || 5)].map((_, s) => (
+                              <i key={s} className="fa-solid fa-star"></i>
+                            ))}
+                          </div>
                           <span className="verified-buyer-tag">
-                            <i className="fa-solid fa-circle-check"></i> Pembeli Terverifikasi
+                            <i className="fa-regular fa-clock"></i> {testi.dateTime || testi.date || 'Aktif'}
                           </span>
                         </div>
                         <p className="testi-text-modal">"{testi.text}"</p>
                         <div className="testi-user-meta">
                           <div className="testi-avatar-circle">
-                            {testi.name.charAt(0)}
+                            {(testi.name || 'P').charAt(0).toUpperCase()}
                           </div>
                           <div>
-                            <h5>{testi.name}</h5>
-                            <small>{testi.role}</small>
+                            <h5>{testi.name || 'Pelanggan ChaizStore'}</h5>
+                            <small>
+                              {testi.category || testi.role || 'Pembeli Terverifikasi'}
+                              {Array.isArray(testi.comments) && testi.comments.length > 0
+                                ? ` • ${testi.comments.length} balasan`
+                                : ''}
+                            </small>
                           </div>
                         </div>
                       </div>

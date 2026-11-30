@@ -1058,13 +1058,20 @@ export function rateTransaction(id, stars, comment, authUser = null) {
       rating: ratedTrx.rating
     }).catch(() => {});
 
+    const reviewNow = new Date();
+    const reviewDateTime = formatIndonesianDateTime(reviewNow);
     addCustomerReview({
-      id: `REV-${Date.now()}`,
+      id: `REV-${reviewNow.getTime()}`,
       name: ratedTrx.customerName || 'Pelanggan Setia',
       role: `Pembeli ${ratedTrx.productName}`,
+      category: `Pembeli ${ratedTrx.productName}`,
       stars: ratedTrx.rating.stars,
       text: ratedTrx.rating.comment,
-      date: new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })
+      date: reviewDateTime,
+      dateTime: reviewDateTime,
+      createdAt: reviewNow.toISOString(),
+      timestamp: reviewNow.getTime(),
+      comments: []
     });
   }
 
@@ -1123,7 +1130,7 @@ export function getActiveNotificationCount(user = null) {
 }
 
 // ===================================================================
-// 4. TESTIMONI PUBLIK
+// 4. TESTIMONI & KOMENTAR PUBLIK REALTIME (CLOUD + TIMESTAMP AKTIF)
 // ===================================================================
 
 const INITIAL_REVIEWS = [
@@ -1131,44 +1138,48 @@ const INITIAL_REVIEWS = [
     id: 'REV-1',
     name: 'Dimas Pratama',
     role: 'Pelanggan Netflix & Spotify',
+    category: 'Netflix Premium',
     stars: 5,
     text: 'Gokil cepet banget pelayanannya! Transfer QRIS, 2 menit kemudian akun Netflix udah dikirim dan langsung bisa nonton 4K bareng keluarga. Garansinya beneran aman.',
-    date: '3 Okt 2026'
+    date: '3 Okt 2026, 10:15 WIB',
+    dateTime: '3 Okt 2026, 10:15 WIB',
+    createdAt: '2026-10-03T03:15:00.000Z',
+    timestamp: 1791004500000,
+    isVerifiedUser: true,
+    comments: []
   },
   {
     id: 'REV-2',
     name: 'Siti Rahmawati',
     role: 'Freelance Designer - Canva Pro',
+    category: 'Canva Pro',
     stars: 5,
     text: 'Langganan Canva Pro di sini hemat banyak buat tugas kuliah dan desain freelance. Udah 6 bulan lancar jaya no kendala. Pasti bakal repurchase terus di sini.',
-    date: '3 Okt 2026'
+    date: '3 Okt 2026, 09:30 WIB',
+    dateTime: '3 Okt 2026, 09:30 WIB',
+    createdAt: '2026-10-03T02:30:00.000Z',
+    timestamp: 1791001800000,
+    isVerifiedUser: true,
+    comments: []
   },
   {
     id: 'REV-3',
     name: 'Fajar Kurniawan',
     role: 'Software Engineer - Gemini AI',
+    category: 'Gemini AI',
     stars: 5,
     text: 'Gemini Advanced AI nya mantap banget, kencang buat bantu kerjaan koding dan riset. Adminnya juga ramah ditanya-tanya malam-malam tetep dibales gercep. Recommended seller JB akun!',
-    date: '2 Okt 2026'
+    date: '2 Okt 2026, 21:05 WIB',
+    dateTime: '2 Okt 2026, 21:05 WIB',
+    createdAt: '2026-10-02T14:05:00.000Z',
+    timestamp: 1790949900000,
+    isVerifiedUser: true,
+    comments: []
   }
 ];
 
-export function getCustomerReviews() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_REVIEWS);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEY_REVIEWS, JSON.stringify(INITIAL_REVIEWS));
-      return INITIAL_REVIEWS;
-    }
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_REVIEWS;
-  } catch (e) {
-    return INITIAL_REVIEWS;
-  }
-}
-
 /**
- * Format tanggal dan jam bahasa Indonesia realtime (contoh: 30 Okt 2026, 21:15 WIB)
+ * Format tanggal dan jam bahasa Indonesia realtime (contoh: 30 Nov 2026, 14:25 WIB)
  */
 export function formatIndonesianDateTime(dateInput = new Date()) {
   const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
@@ -1184,38 +1195,153 @@ export function formatIndonesianDateTime(dateInput = new Date()) {
 }
 
 /**
- * Tambah ulasan / kritik baru dari pembeli (Realtime Cloud + Local + Broadcast)
+ * Format waktu relatif berbahasa Indonesia (contoh: Baru saja, 5 mnt lalu, 2 jam lalu)
+ */
+export function formatRelativeTimeId(dateInput) {
+  if (!dateInput) return 'Aktif';
+  const ts = typeof dateInput === 'number' ? dateInput : new Date(dateInput).getTime();
+  if (isNaN(ts) || ts <= 0) return 'Aktif';
+
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 30) return 'Baru saja';
+  if (diffSec < 60) return `${diffSec} dtk lalu`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} mnt lalu`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour} jam lalu`;
+  const diffDay = Math.floor(diffHour / 24);
+  if (diffDay < 30) return `${diffDay} hr lalu`;
+  return formatIndonesianDateTime(ts);
+}
+
+function normalizeReviewCommentsList(rawComments) {
+  if (!rawComments) return [];
+  const arr = Array.isArray(rawComments)
+    ? rawComments.filter(Boolean)
+    : Object.values(rawComments).filter(Boolean);
+
+  return arr
+    .filter((c) => c && String(c.text || '').trim().length > 0)
+    .map((c) => {
+      const ts = Number(c.timestamp) || new Date(c.createdAt || 0).getTime() || Date.now();
+      return {
+        ...c,
+        id: c.id || `COM-${ts}-${Math.floor(100 + Math.random() * 900)}`,
+        name: c.name || 'Pengunjung ChaizStore',
+        text: String(c.text || '').trim(),
+        timestamp: ts,
+        createdAt: c.createdAt || new Date(ts).toISOString(),
+        dateTime: c.dateTime || formatIndonesianDateTime(ts)
+      };
+    })
+    .sort((a, b) => a.timestamp - b.timestamp);
+}
+
+function normalizeReviewItem(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const seedMatch = INITIAL_REVIEWS.find((s) => s.id === raw.id);
+  const base = seedMatch ? { ...seedMatch, ...raw } : { ...raw };
+  const ts =
+    Number(base.timestamp) ||
+    (base.createdAt ? new Date(base.createdAt).getTime() : 0) ||
+    (seedMatch?.timestamp || 0);
+
+  return {
+    ...base,
+    name: base.name || 'Pelanggan ChaizStore',
+    stars: Math.max(1, Math.min(5, parseInt(base.stars, 10) || 5)),
+    category: base.category || base.role || 'Pelanggan Setia',
+    dateTime: base.dateTime || (ts > 0 ? formatIndonesianDateTime(ts) : base.date || 'Baru saja'),
+    createdAt: base.createdAt || (ts > 0 ? new Date(ts).toISOString() : undefined),
+    timestamp: ts,
+    comments: normalizeReviewCommentsList(base.comments)
+  };
+}
+
+function mergeAndSortReviews(cloudList = []) {
+  const map = new Map();
+  INITIAL_REVIEWS.forEach((item) => {
+    const norm = normalizeReviewItem(item);
+    if (norm) map.set(norm.id, norm);
+  });
+  (Array.isArray(cloudList) ? cloudList : []).forEach((item) => {
+    const norm = normalizeReviewItem(item);
+    if (norm && norm.id) {
+      const existing = map.get(norm.id);
+      if (existing && (!norm.text || !norm.name)) {
+        map.set(norm.id, normalizeReviewItem({ ...existing, ...norm }));
+      } else {
+        map.set(norm.id, norm);
+      }
+    }
+  });
+  return Array.from(map.values()).sort(
+    (a, b) => (Number(b.timestamp) || new Date(b.createdAt || 0).getTime() || 0) - (Number(a.timestamp) || new Date(a.createdAt || 0).getTime() || 0)
+  );
+}
+
+export function getCustomerReviews() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_REVIEWS);
+    if (!raw) {
+      localStorage.setItem(STORAGE_KEY_REVIEWS, JSON.stringify(INITIAL_REVIEWS));
+      return INITIAL_REVIEWS.map(normalizeReviewItem);
+    }
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return mergeAndSortReviews(parsed);
+    }
+    return INITIAL_REVIEWS.map(normalizeReviewItem);
+  } catch (e) {
+    return INITIAL_REVIEWS.map(normalizeReviewItem);
+  }
+}
+
+/**
+ * Tambah ulasan / komentar baru dari pembeli atau pengunjung (Realtime Cloud + Local + Broadcast)
  */
 export function createNewCustomerReview({
   user,
+  guestName = '',
   stars = 5,
   text,
-  category = 'Akun Premium'
+  category = 'Komentar & Testimoni'
 }) {
   const now = new Date();
   const formattedDateTime = formatIndonesianDateTime(now);
-  const newId = `REV-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+  const newId = `REV-${now.getTime()}-${Math.floor(100 + Math.random() * 900)}`;
+
+  const resolvedName =
+    user?.name ||
+    user?.displayName ||
+    (user?.username ? `@${user.username}` : '') ||
+    String(guestName || '').trim() ||
+    'Pelanggan ChaizStore';
+  const isVerified = Boolean(user);
 
   const newReview = {
     id: newId,
     userId: user?.id || user?.userId || null,
-    name: user?.name || user?.displayName || 'Pengguna Terverifikasi',
+    username: user?.username || '',
+    name: resolvedName,
     email: user?.email || '-',
     picture: user?.picture || user?.photoURL || null,
-    avatarLetter: (user?.name || 'U').charAt(0).toUpperCase(),
+    avatarLetter: resolvedName.replace(/^@/, '').charAt(0).toUpperCase() || 'P',
     isGoogle: !!(user?.isGoogle || (user?.email && user?.email.includes('@'))),
+    isVerifiedUser: isVerified,
     stars: Math.max(1, Math.min(5, parseInt(stars, 10) || 5)),
     text: String(text || '').trim(),
-    role: category || 'Pelanggan Setia',
-    category: category || 'Akun Premium',
+    role: category || 'Komentar & Testimoni',
+    category: category || 'Komentar & Testimoni',
     date: formattedDateTime,
     dateTime: formattedDateTime,
     createdAt: now.toISOString(),
-    timestamp: now.getTime()
+    timestamp: now.getTime(),
+    comments: []
   };
 
   const current = getCustomerReviews();
-  const updated = [newReview, ...current.filter((r) => r.id !== newId)];
+  const updated = mergeAndSortReviews([newReview, ...current.filter((r) => r.id !== newId)]);
   localStorage.setItem(STORAGE_KEY_REVIEWS, JSON.stringify(updated));
 
   // Sync atomic ke Cloud Firebase RTDB
@@ -1227,13 +1353,93 @@ export function createNewCustomerReview({
   return newReview;
 }
 
+/**
+ * Tambah balasan / komentar di dalam kartu testimoni tertentu (aktif realtime + tanggal & jam WIB)
+ */
+export function addReplyToCustomerReview(reviewId, { user = null, guestName = '', text = '' } = {}) {
+  const cleanText = String(text || '').trim();
+  if (!reviewId || cleanText.length < 2) {
+    throw new Error('Komentar minimal 2 karakter.');
+  }
+
+  const now = new Date();
+  const formattedDateTime = formatIndonesianDateTime(now);
+  const resolvedName =
+    user?.name ||
+    user?.displayName ||
+    (user?.username ? `@${user.username}` : '') ||
+    String(guestName || '').trim() ||
+    'Pengunjung ChaizStore';
+
+  const replyId = `COM-${now.getTime()}-${Math.floor(100 + Math.random() * 900)}`;
+  const replyObj = {
+    id: replyId,
+    reviewId,
+    name: resolvedName,
+    email: user?.email || '',
+    username: user?.username || '',
+    picture: user?.picture || user?.photoURL || null,
+    avatarLetter: resolvedName.replace(/^@/, '').charAt(0).toUpperCase() || 'K',
+    isVerifiedUser: Boolean(user),
+    text: cleanText,
+    dateTime: formattedDateTime,
+    createdAt: now.toISOString(),
+    timestamp: now.getTime()
+  };
+
+  const current = getCustomerReviews();
+  let targetParent = current.find((r) => r.id === reviewId) || INITIAL_REVIEWS.find((r) => r.id === reviewId);
+  if (!targetParent) {
+    throw new Error('Testimoni tidak ditemukan.');
+  }
+
+  const normalizedParent = normalizeReviewItem(targetParent);
+  const nextComments = [...(normalizedParent.comments || []), replyObj];
+  const updatedParent = {
+    ...normalizedParent,
+    comments: nextComments
+  };
+
+  const updatedList = mergeAndSortReviews(
+    current.some((r) => r.id === reviewId)
+      ? current.map((r) => (r.id === reviewId ? updatedParent : r))
+      : [updatedParent, ...current]
+  );
+
+  localStorage.setItem(STORAGE_KEY_REVIEWS, JSON.stringify(updatedList));
+
+  // Pastikan parent review ikut tertulis di Firebase agar tidak kehilangan metadata jika seed review pertama kali dibalas
+  const commentsMap = {};
+  nextComments.forEach((c) => {
+    commentsMap[c.id] = c;
+  });
+  updateInFirebase(`${FIREBASE_PATH_REVIEWS}/${reviewId}`, {
+    ...updatedParent,
+    comments: commentsMap
+  }).catch(() => {});
+
+  broadcastSync('REVIEWS_UPDATED', updatedList);
+
+  return { reply: replyObj, reviews: updatedList };
+}
+
 export function addCustomerReview(review) {
   try {
+    const now = new Date();
+    const formattedDateTime = review?.dateTime || formatIndonesianDateTime(review?.createdAt || now);
+    const enriched = normalizeReviewItem({
+      ...review,
+      date: review?.date || formattedDateTime,
+      dateTime: formattedDateTime,
+      createdAt: review?.createdAt || now.toISOString(),
+      timestamp: review?.timestamp || now.getTime(),
+      comments: review?.comments || []
+    });
     const reviews = getCustomerReviews();
-    const updated = [review, ...reviews.filter((r) => r.id !== review.id)];
+    const updated = mergeAndSortReviews([enriched, ...reviews.filter((r) => r.id !== enriched.id)]);
     localStorage.setItem(STORAGE_KEY_REVIEWS, JSON.stringify(updated));
-    broadcastSync('NEW_CUSTOMER_REVIEW', review);
-    writeToFirebase(`${FIREBASE_PATH_REVIEWS}/${review.id}`, review);
+    broadcastSync('NEW_CUSTOMER_REVIEW', enriched);
+    writeToFirebase(`${FIREBASE_PATH_REVIEWS}/${enriched.id}`, enriched).catch(() => {});
     return updated;
   } catch (e) {
     return [];
@@ -1247,11 +1453,10 @@ export async function syncCustomerReviewsFromCloud() {
   try {
     const cloudReviews = await readFromFirebase(FIREBASE_PATH_REVIEWS);
     if (cloudReviews) {
-      const revList = Array.isArray(cloudReviews)
+      const rawList = Array.isArray(cloudReviews)
         ? cloudReviews.filter(Boolean)
         : Object.values(cloudReviews).filter(Boolean);
-
-      revList.sort((a, b) => new Date(b.createdAt || b.timestamp || 0).getTime() - new Date(a.createdAt || a.timestamp || 0).getTime());
+      const revList = mergeAndSortReviews([...getCustomerReviews(), ...rawList]);
       localStorage.setItem(STORAGE_KEY_REVIEWS, JSON.stringify(revList));
       return revList;
     }
@@ -1271,16 +1476,15 @@ export function listenToCustomerReviews(callback) {
       return;
     }
     if (cloudReviews === null) {
-      callback(INITIAL_REVIEWS);
+      callback(INITIAL_REVIEWS.map(normalizeReviewItem));
       return;
     }
 
     try {
-      const revList = Array.isArray(cloudReviews)
+      const rawList = Array.isArray(cloudReviews)
         ? cloudReviews.filter(Boolean)
         : Object.values(cloudReviews).filter(Boolean);
-
-      revList.sort((a, b) => new Date(b.createdAt || b.timestamp || 0).getTime() - new Date(a.createdAt || a.timestamp || 0).getTime());
+      const revList = mergeAndSortReviews(rawList);
       localStorage.setItem(STORAGE_KEY_REVIEWS, JSON.stringify(revList));
       callback(revList);
     } catch (e) {
@@ -1299,14 +1503,15 @@ export function initTransactionsFirebaseSync() {
   if (isListenerActive || typeof window === 'undefined') return;
   isListenerActive = true;
 
-  // Sinkronisasi Realtime Ulasan Pelanggan dari Cloud
+  // Sinkronisasi Realtime Ulasan & Komentar Pelanggan dari Cloud
   listenToFirebase(FIREBASE_PATH_REVIEWS, (cloudReviews) => {
     if (cloudReviews === null) return;
 
     try {
-      const revList = Array.isArray(cloudReviews)
+      const rawList = Array.isArray(cloudReviews)
         ? cloudReviews.filter(Boolean)
         : Object.values(cloudReviews).filter(Boolean);
+      const revList = mergeAndSortReviews(rawList);
 
       localStorage.setItem(STORAGE_KEY_REVIEWS, JSON.stringify(revList));
       broadcastSync('REVIEWS_UPDATED', revList);

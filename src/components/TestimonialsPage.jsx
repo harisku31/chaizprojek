@@ -2,10 +2,14 @@ import React, { useState, useEffect } from 'react';
 import {
   getCustomerReviews,
   createNewCustomerReview,
+  addReplyToCustomerReview,
   listenToCustomerReviews,
-  syncCustomerReviewsFromCloud
+  syncCustomerReviewsFromCloud,
+  formatIndonesianDateTime,
+  formatRelativeTimeId
 } from '../utils/transactions';
 import { playUserSuccessSound } from '../utils/audioNotification';
+import { recordUserActivity } from '../utils/userTracker';
 
 export default function TestimonialsPage({
   onBackToStore,
@@ -14,58 +18,77 @@ export default function TestimonialsPage({
   onOpenLogin
 }) {
   const [reviews, setReviews] = useState(() => getCustomerReviews());
-  const [filterRating, setFilterRating] = useState('all'); // 'all' | '5' | '4' | 'kritik'
+  const [filterRating, setFilterRating] = useState('all'); // 'all' | '5' | '4' | 'replies' | 'kritik'
 
   // Form State
+  const [guestName, setGuestName] = useState('');
   const [stars, setStars] = useState(5);
   const [hoverStars, setHoverStars] = useState(0);
-  const [category, setCategory] = useState('Netflix Premium');
+  const [category, setCategory] = useState('Komentar & Testimoni');
   const [commentText, setCommentText] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Reply State per Card
+  const [openReplyCardId, setOpenReplyCardId] = useState(null);
+  const [replyTextMap, setReplyTextMap] = useState({});
+  const [replyGuestName, setReplyGuestName] = useState('');
+  const [timeTick, setTimeTick] = useState(0);
+
   // Sync realtime reviews from Firebase Cloud & BroadcastChannel
   useEffect(() => {
-    // 1. Initial load
     setReviews(getCustomerReviews());
 
-    // 2. Fetch fresh cloud reviews
     syncCustomerReviewsFromCloud().then((fresh) => {
       if (Array.isArray(fresh) && fresh.length > 0) {
         setReviews(fresh);
       }
     });
 
-    // 3. Realtime listener via Firebase RTDB
     const unsubscribe = listenToCustomerReviews((liveReviews) => {
       if (Array.isArray(liveReviews) && liveReviews.length > 0) {
         setReviews(liveReviews);
       }
     });
 
-    // Scroll to top
+    let bc = null;
+    try {
+      if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+        bc = new BroadcastChannel('chaiz_admin_sync');
+        bc.onmessage = (ev) => {
+          if (ev.data?.type === 'NEW_CUSTOMER_REVIEW' || ev.data?.type === 'REVIEWS_UPDATED') {
+            setReviews(getCustomerReviews());
+          }
+        };
+      }
+    } catch {}
+
+    const timer = setInterval(() => setTimeTick((t) => t + 1), 30000);
+
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
     return () => {
       if (typeof unsubscribe === 'function') unsubscribe();
+      if (bc) bc.close();
+      clearInterval(timer);
     };
   }, []);
 
-  // Handle Submit Testimoni
+  // Handle Submit Komentar / Testimoni
   const handleSubmitReview = (e) => {
     e.preventDefault();
 
-    if (!authUser) {
-      if (typeof onOpenLogin === 'function') onOpenLogin();
+    const cleanGuest = guestName.trim();
+    if (!authUser && cleanGuest.length < 2) {
       if (typeof onShowToast === 'function') {
-        onShowToast('Silakan login dengan akun Google terlebih dahulu!', 'fa-brands fa-google text-danger');
+        onShowToast('Masukkan nama kamu (minimal 2 huruf) atau masuk dengan akun terlebih dahulu!', 'fa-triangle-exclamation text-warning');
       }
       return;
     }
 
     const cleanText = commentText.trim();
-    if (!cleanText || cleanText.length < 5) {
+    if (!cleanText || cleanText.length < 3) {
       if (typeof onShowToast === 'function') {
-        onShowToast('Mohon tulis catatan ulasan minimal 5 karakter.', 'fa-triangle-exclamation text-warning');
+        onShowToast('Mohon tulis komentar atau ulasan minimal 3 karakter.', 'fa-triangle-exclamation text-warning');
       }
       return;
     }
@@ -75,43 +98,88 @@ export default function TestimonialsPage({
     try {
       const created = createNewCustomerReview({
         user: authUser,
+        guestName: cleanGuest,
         stars,
         text: cleanText,
         category
       });
 
-      // Update state lokal langsung
       setReviews((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
       setCommentText('');
       setStars(5);
+
+      if (authUser) {
+        recordUserActivity(authUser, 'POST_TESTIMONIAL_COMMENT', `Menulis komentar testimoni: "${cleanText.slice(0, 60)}"`);
+      }
 
       try {
         playUserSuccessSound();
       } catch (err) {}
 
       if (typeof onShowToast === 'function') {
-        onShowToast('Testimoni berhasil dipublikasikan secara realtime! ✨', 'fa-circle-check text-success');
+        onShowToast('Komentar & testimoni berhasil diterbitkan realtime! ✨', 'fa-circle-check text-success');
       }
     } catch (err) {
       console.error('Error submitting review:', err);
       if (typeof onShowToast === 'function') {
-        onShowToast('Gagal mengirim testimoni. Silakan coba kembali.', 'fa-triangle-exclamation text-danger');
+        onShowToast('Gagal mengirim komentar. Silakan coba kembali.', 'fa-triangle-exclamation text-danger');
       }
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // Hitung rata-rata rating bintang
+  // Handle Submit Balasan Komentar di Kartu
+  const handleSubmitCardReply = (e, reviewId) => {
+    e.preventDefault();
+    const rawReply = String(replyTextMap[reviewId] || '').trim();
+    const cleanGuest = replyGuestName.trim();
+
+    if (!authUser && cleanGuest.length < 2) {
+      onShowToast?.('Masukkan nama kamu atau login sebelum membalas komentar.', 'fa-triangle-exclamation text-warning');
+      return;
+    }
+
+    if (rawReply.length < 2) {
+      onShowToast?.('Tulis balasan komentar minimal 2 karakter.', 'fa-triangle-exclamation text-warning');
+      return;
+    }
+
+    try {
+      const { reviews: nextReviews } = addReplyToCustomerReview(reviewId, {
+        user: authUser,
+        guestName: cleanGuest,
+        text: rawReply
+      });
+      setReviews(nextReviews);
+      setReplyTextMap((prev) => ({ ...prev, [reviewId]: '' }));
+
+      if (authUser) {
+        recordUserActivity(authUser, 'REPLY_TESTIMONIAL', `Membalas komentar di testimoni (${reviewId})`);
+      }
+
+      try {
+        playUserSuccessSound();
+      } catch {}
+
+      onShowToast?.('Balasan komentar berhasil dikirim!', 'fa-circle-check text-success');
+    } catch (err) {
+      onShowToast?.(err.message || 'Gagal menambahkan balasan.', 'fa-triangle-exclamation text-danger');
+    }
+  };
+
+  // Hitung rata-rata rating bintang & total balasan
   const averageRating = reviews.length > 0
     ? (reviews.reduce((acc, r) => acc + (Number(r.stars) || 5), 0) / reviews.length).toFixed(1)
     : '5.0';
+  const totalReplies = reviews.reduce((acc, r) => acc + (Array.isArray(r.comments) ? r.comments.length : 0), 0);
 
   // Filter daftar ulasan
   const filteredReviews = reviews.filter((r) => {
     if (filterRating === 'all') return true;
     if (filterRating === '5') return Number(r.stars) === 5;
     if (filterRating === '4') return Number(r.stars) === 4;
+    if (filterRating === 'replies') return Array.isArray(r.comments) && r.comments.length > 0;
     if (filterRating === 'kritik') {
       return (
         Number(r.stars) <= 3 ||
@@ -712,6 +780,119 @@ export default function TestimonialsPage({
           gap: 4px;
         }
 
+        .page-rel-pill {
+          padding: 2px 7px;
+          border-radius: 999px;
+          background: rgba(16, 185, 129, 0.14);
+          color: #34d399;
+          font-size: 10.5px;
+          font-weight: 700;
+        }
+
+        .page-guest-bar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          flex-wrap: wrap;
+          margin-bottom: 16px;
+        }
+
+        .page-guest-input {
+          flex: 1;
+          min-width: 210px;
+          background: rgba(15, 23, 42, 0.8);
+          border: 1px solid rgba(255, 255, 255, 0.16);
+          border-radius: 10px;
+          padding: 10px 14px;
+          color: #f8fafc;
+          font-size: 14px;
+          font-family: inherit;
+        }
+
+        .page-guest-input:focus {
+          outline: none;
+          border-color: #a855f7;
+        }
+
+        .page-comments-section {
+          margin-top: 12px;
+          padding-top: 10px;
+          border-top: 1px dashed rgba(255, 255, 255, 0.12);
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+
+        .page-reply-item {
+          background: rgba(15, 23, 42, 0.65);
+          border: 1px solid rgba(255, 255, 255, 0.08);
+          border-radius: 10px;
+          padding: 8px 11px;
+        }
+
+        .page-reply-meta {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          margin-bottom: 3px;
+          font-size: 11px;
+        }
+
+        .page-reply-meta strong {
+          color: #e2e8f0;
+        }
+
+        .page-reply-meta span {
+          color: #64748b;
+        }
+
+        .page-reply-text {
+          margin: 0;
+          font-size: 12.5px;
+          color: #cbd5e1;
+          line-height: 1.45;
+        }
+
+        .page-reply-toggle {
+          align-self: flex-start;
+          background: rgba(255, 255, 255, 0.06);
+          border: 1px solid rgba(255, 255, 255, 0.12);
+          color: #cbd5e1;
+          border-radius: 8px;
+          padding: 5px 11px;
+          font-size: 11.5px;
+          font-weight: 600;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+        }
+
+        .page-reply-form {
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
+
+        .page-reply-row {
+          display: flex;
+          gap: 6px;
+        }
+
+        .page-reply-btn {
+          padding: 0 14px;
+          border-radius: 9px;
+          border: none;
+          background: linear-gradient(135deg, #7c3aed, #6366f1);
+          color: #ffffff;
+          font-size: 12px;
+          font-weight: 700;
+          cursor: pointer;
+          white-space: nowrap;
+        }
+
         @media (max-width: 640px) {
           .testi-header-hero h1 {
             font-size: 1.8rem;
@@ -721,6 +902,9 @@ export default function TestimonialsPage({
           }
           .testi-cards-grid {
             grid-template-columns: 1fr;
+          }
+          .page-guest-input {
+            font-size: 16px;
           }
         }
       `}</style>
@@ -733,19 +917,19 @@ export default function TestimonialsPage({
             <span>Kembali ke Beranda Toko</span>
           </button>
 
-          <div className="testi-live-badge">
+          <div className="testi-live-badge" data-tick={timeTick}>
             <span className="live-dot-pulse"></span>
-            <span>Ulasan Realtime Aktif</span>
+            <span>Komentar &amp; Ulasan Aktif &bull; {formatIndonesianDateTime(new Date())}</span>
           </div>
         </div>
 
         {/* Hero Section */}
         <div className="testi-header-hero">
           <h1>
-            Testimoni & Kritik <span>Pelanggan</span>
+            Testimoni &amp; Komentar <span>Pelanggan</span>
           </h1>
           <p>
-            Semua ulasan, kritik, dan saran kepuasan yang dikirimkan secara langsung dan transparan oleh pelanggan ChaizStore.
+            Semua ulasan, komentar diskusi, kritik, dan saran yang ditulis langsung dan aktif sesuai tanggal &amp; waktu pengiriman.
           </p>
 
           <div className="testi-stats-grid">
@@ -764,186 +948,179 @@ export default function TestimonialsPage({
                 <i className="fa-solid fa-comments"></i>
               </div>
               <div className="stat-meta">
-                <div className="val">{reviews.length} Ulasan</div>
+                <div className="val">{reviews.length} Ulasan &bull; {totalReplies} Balasan</div>
                 <div className="lbl">Total Komentar Masuk</div>
               </div>
             </div>
 
             <div className="testi-stat-card">
               <div className="stat-icon-wrap" style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#34d399' }}>
-                <i className="fa-solid fa-shield-check"></i>
+                <i className="fa-solid fa-circle-check"></i>
               </div>
               <div className="stat-meta">
-                <div className="val">100%</div>
-                <div className="lbl">Ulasan Nyata Terverifikasi</div>
+                <div className="val">Aktif 24 Jam</div>
+                <div className="lbl">Tersimpan Tanggal &amp; Jam WIB</div>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Form Tambah Testimoni / Kritik */}
+        {/* Form Tambah Komentar / Testimoni (Terbuka & Aktif untuk Pembeli & Pengunjung) */}
         <div className="testi-form-card">
           <div className="testi-form-header">
             <div className="testi-form-title">
               <i className="fa-solid fa-pen-to-square text-warning"></i>
-              <span>Tulis Testimoni atau Kritik Kamu</span>
+              <span>Tulis Komentar atau Testimoni Kamu</span>
             </div>
             <span style={{ fontSize: '12px', color: '#94a3b8' }}>
-              Wajib Akun Google &bull; Realtime Langsung Terbit
+              Aktif Realtime &bull; Tercatat Tanggal &amp; Waktu WIB
             </span>
           </div>
 
-          {/* JIKA BELUM LOGIN GOOGLE -> TAMPILKAN GATE LOGIN */}
-          {!authUser ? (
-            <div className="testi-login-gate-box">
-              <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: 'rgba(66, 133, 244, 0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <i className="fa-solid fa-lock" style={{ fontSize: '1.4rem', color: '#60a5fa' }}></i>
-              </div>
-              <div style={{ maxWidth: '420px' }}>
-                <h4 style={{ margin: '0 0 6px 0', fontSize: '16px', color: '#ffffff' }}>
-                  Masuk Akun Google untuk Menulis Ulasan
-                </h4>
-                <p style={{ margin: 0, fontSize: '13px', color: '#94a3b8', lineHeight: '1.45' }}>
-                  Untuk menjamin seluruh testimoni dan kritik 100% nyata dari pelanggan asli (bebas spam), kamu wajib masuk menggunakan akun Google terlebih dahulu.
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn-google-review-login"
-                onClick={onOpenLogin}
-              >
-                <svg viewBox="0 0 24 24" width="20" height="20">
-                  <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.8-2.4 3.65v3h3.88c2.27-2.09 3.665-5.17 3.665-9.09z"/>
-                  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.1C3.28 21.43 7.37 24 12 24z"/>
-                  <path fill="#FBBC05" d="M5.28 14.32a7.18 7.18 0 0 1 0-4.64V6.58H1.25a11.97 11.97 0 0 0 0 10.84l4.03-3.1z"/>
-                  <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.37 0 3.28 2.57 1.25 6.58l4.03 3.1c.95-2.83 3.6-4.93 6.72-4.93z"/>
-                </svg>
-                <span>Masuk dengan Akun Google</span>
-              </button>
-            </div>
-          ) : (
-            /* JIKA SUDAH LOGIN GOOGLE -> TAMPILKAN FORMULIR ULASAN LENGKAP */
-            <form onSubmit={handleSubmitReview}>
-              {/* Profil Pengulas */}
+          <form onSubmit={handleSubmitReview}>
+            {/* Identitas Pengirim Komentar */}
+            {authUser ? (
               <div className="testi-user-strip">
                 <div className="testi-user-avatar">
                   {authUser.picture ? (
                     <img src={authUser.picture} alt={authUser.name} />
                   ) : (
-                    <span>{(authUser.name || 'G').charAt(0).toUpperCase()}</span>
+                    <span>{(authUser.name || authUser.username || 'P').charAt(0).toUpperCase()}</span>
                   )}
                 </div>
                 <div className="testi-user-info">
                   <div className="testi-user-name">
-                    <span>{authUser.name || 'Pengguna Chaiz'}</span>
+                    <span>{authUser.name || (authUser.username ? `@${authUser.username}` : 'Pengguna Chaiz')}</span>
                     <span className="badge-google-verified">
-                      <i className="fa-brands fa-google"></i> Terverifikasi
+                      <i className="fa-solid fa-circle-check"></i> Akun Terverifikasi
                     </span>
                   </div>
                   <div className="testi-user-email">
-                    {authUser.email || 'Akun Google Terhubung'}
+                    {authUser.username ? `@${authUser.username}` : (authUser.email || 'Akun Terhubung')}
                   </div>
                 </div>
               </div>
-
-              {/* 1. Rating Bintang */}
-              <div className="testi-star-selector-wrap">
-                <label style={{ fontSize: '13px', fontWeight: 600, color: '#e2e8f0' }}>
-                  Beri Rating Bintang:
-                </label>
-                <div className="testi-star-row">
-                  {[1, 2, 3, 4, 5].map((starNum) => (
-                    <i
-                      key={starNum}
-                      className={`fa-solid fa-star testi-clickable-star ${
-                        starNum <= (hoverStars || stars) ? 'active' : ''
-                      }`}
-                      onMouseEnter={() => setHoverStars(starNum)}
-                      onMouseLeave={() => setHoverStars(0)}
-                      onClick={() => setStars(starNum)}
-                      title={`Beri rating ${starNum} bintang`}
-                    ></i>
-                  ))}
-                  <span className="testi-rating-meaning">
-                    {getRatingLabel(hoverStars || stars)}
-                  </span>
-                </div>
-              </div>
-
-              {/* 2. Pilihan Kategori / Produk */}
-              <div className="testi-category-row">
-                <label style={{ fontSize: '13px', fontWeight: 600, color: '#e2e8f0' }}>
-                  Produk / Topik Ulasan:
-                </label>
-                <div className="testi-category-chips">
-                  {[
-                    'Netflix Premium',
-                    'Canva Pro',
-                    'YouTube Premium',
-                    'Spotify Family',
-                    'Gemini AI',
-                    'Robux Game',
-                    'Steam Key',
-                    'Kecepatan Admin & CS',
-                    'Kritik & Saran Toko'
-                  ].map((catItem) => (
-                    <button
-                      key={catItem}
-                      type="button"
-                      className={`testi-cat-chip ${category === catItem ? 'active' : ''}`}
-                      onClick={() => setCategory(catItem)}
-                    >
-                      {catItem}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* 3. Catatan Deskripsi / Komentar */}
-              <div className="testi-textarea-wrap">
-                <label style={{ fontSize: '13px', fontWeight: 600, color: '#e2e8f0', display: 'block', marginBottom: '6px' }}>
-                  Catatan Deskripsi & Komentar:
-                </label>
-                <textarea
-                  className="testi-textarea"
-                  placeholder="Ceritakan pengalaman belanja kamu, respon admin, kelancaran akun, atau kritik dan saran membangun untuk toko..."
-                  value={commentText}
-                  onChange={(e) => setCommentText(e.target.value)}
-                  maxLength={600}
+            ) : (
+              <div className="page-guest-bar">
+                <input
+                  type="text"
+                  className="page-guest-input"
+                  placeholder="Masukkan nama kamu untuk berkomentar..."
+                  value={guestName}
+                  onChange={(e) => setGuestName(e.target.value)}
+                  maxLength={50}
                   required
                 />
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#64748b', marginTop: '4px' }}>
-                  <span>Tanggal & waktu posting akan muncul otomatis di ulasan kamu</span>
-                  <span>{commentText.length}/600 karakter</span>
-                </div>
+                <button
+                  type="button"
+                  className="btn-google-review-login"
+                  style={{ margin: 0, padding: '9px 16px', fontSize: '12.5px' }}
+                  onClick={onOpenLogin}
+                >
+                  <i className="fa-solid fa-right-to-bracket"></i>
+                  <span>Atau Masuk Akun</span>
+                </button>
               </div>
+            )}
 
-              {/* Tombol Kirim */}
-              <button
-                type="submit"
-                className="btn-submit-review"
-                disabled={isSubmitting || !commentText.trim()}
-              >
-                {isSubmitting ? (
-                  <>
-                    <i className="fa-solid fa-circle-notch fa-spin"></i>
-                    <span>Mempublikasikan...</span>
-                  </>
-                ) : (
-                  <>
-                    <i className="fa-solid fa-paper-plane"></i>
-                    <span>Kirim Testimoni & Ulasan Sekarang</span>
-                  </>
-                )}
-              </button>
-            </form>
-          )}
+            {/* 1. Rating Bintang */}
+            <div className="testi-star-selector-wrap">
+              <label style={{ fontSize: '13px', fontWeight: 600, color: '#e2e8f0' }}>
+                Beri Rating Bintang:
+              </label>
+              <div className="testi-star-row">
+                {[1, 2, 3, 4, 5].map((starNum) => (
+                  <i
+                    key={starNum}
+                    className={`fa-solid fa-star testi-clickable-star ${
+                      starNum <= (hoverStars || stars) ? 'active' : ''
+                    }`}
+                    onMouseEnter={() => setHoverStars(starNum)}
+                    onMouseLeave={() => setHoverStars(0)}
+                    onClick={() => setStars(starNum)}
+                    title={`Beri rating ${starNum} bintang`}
+                  ></i>
+                ))}
+                <span className="testi-rating-meaning">
+                  {getRatingLabel(hoverStars || stars)}
+                </span>
+              </div>
+            </div>
+
+            {/* 2. Pilihan Kategori / Produk */}
+            <div className="testi-category-row">
+              <label style={{ fontSize: '13px', fontWeight: 600, color: '#e2e8f0' }}>
+                Produk / Topik Komentar:
+              </label>
+              <div className="testi-category-chips">
+                {[
+                  'Komentar & Testimoni',
+                  'Netflix Premium',
+                  'Canva Pro',
+                  'YouTube Premium',
+                  'Spotify Family',
+                  'Gemini AI',
+                  'Robux Game',
+                  'Steam Key',
+                  'Kecepatan Admin & CS',
+                  'Kritik & Saran Toko'
+                ].map((catItem) => (
+                  <button
+                    key={catItem}
+                    type="button"
+                    className={`testi-cat-chip ${category === catItem ? 'active' : ''}`}
+                    onClick={() => setCategory(catItem)}
+                  >
+                    {catItem}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 3. Catatan Deskripsi / Komentar */}
+            <div className="testi-textarea-wrap">
+              <label style={{ fontSize: '13px', fontWeight: 600, color: '#e2e8f0', display: 'block', marginBottom: '6px' }}>
+                Tulis Komentar &amp; Ulasan:
+              </label>
+              <textarea
+                className="testi-textarea"
+                placeholder="Ceritakan pengalaman belanja kamu, beri komentar produk, respon admin, atau kritik dan saran untuk toko..."
+                value={commentText}
+                onChange={(e) => setCommentText(e.target.value)}
+                maxLength={600}
+                required
+              />
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#64748b', marginTop: '4px' }}>
+                <span>Tanggal &amp; jam WIB otomatis aktif saat komentar diterbitkan</span>
+                <span>{commentText.length}/600 karakter</span>
+              </div>
+            </div>
+
+            {/* Tombol Kirim */}
+            <button
+              type="submit"
+              className="btn-submit-review"
+              disabled={isSubmitting || !commentText.trim()}
+            >
+              {isSubmitting ? (
+                <>
+                  <i className="fa-solid fa-circle-notch fa-spin"></i>
+                  <span>Mempublikasikan...</span>
+                </>
+              ) : (
+                <>
+                  <i className="fa-solid fa-paper-plane"></i>
+                  <span>Kirim Komentar &amp; Testimoni Sekarang</span>
+                </>
+              )}
+            </button>
+          </form>
         </div>
 
         {/* Filter Strip */}
         <div className="testi-filter-strip">
           <div style={{ fontSize: '15px', fontWeight: 700, color: '#ffffff' }}>
-            Daftar Ulasan Pelanggan ({filteredReviews.length})
+            Semua Komentar &amp; Ulasan ({filteredReviews.length})
           </div>
 
           <div className="testi-filter-tabs">
@@ -970,21 +1147,31 @@ export default function TestimonialsPage({
             </button>
             <button
               type="button"
+              className={`btn-filter-tab ${filterRating === 'replies' ? 'active' : ''}`}
+              onClick={() => setFilterRating('replies')}
+            >
+              💬 Diskusi ({totalReplies})
+            </button>
+            <button
+              type="button"
               className={`btn-filter-tab ${filterRating === 'kritik' ? 'active' : ''}`}
               onClick={() => setFilterRating('kritik')}
             >
-              💬 Kritik & Saran
+              📝 Kritik &amp; Saran
             </button>
           </div>
         </div>
 
-        {/* Grid Kartu Ulasan Realtime */}
+        {/* Grid Kartu Ulasan & Balasan Komentar Realtime */}
         <div className="testi-cards-grid">
           {filteredReviews.map((testi, i) => {
             const starsCount = testi.stars || 5;
             const authorName = testi.name || 'Pelanggan Chaiz';
             const authorRole = testi.category || testi.role || 'Pelanggan Setia';
             const displayDate = testi.dateTime || testi.date || 'Baru saja';
+            const relLabel = formatRelativeTimeId(testi.timestamp || testi.createdAt);
+            const replies = Array.isArray(testi.comments) ? testi.comments : [];
+            const isReplyOpen = openReplyCardId === testi.id;
 
             return (
               <div key={testi.id || i} className="testi-card-item">
@@ -1018,18 +1205,84 @@ export default function TestimonialsPage({
                   <div className="card-body-text">
                     "{testi.text}"
                   </div>
+
+                  {/* Balasan Komentar Terbaca */}
+                  <div className="page-comments-section">
+                    {(isReplyOpen ? replies : replies.slice(-2)).map((rep) => (
+                      <div key={rep.id} className="page-reply-item">
+                        <div className="page-reply-meta">
+                          <strong>
+                            <i className="fa-solid fa-reply fa-flip-horizontal" style={{ marginRight: '5px', color: '#a855f7' }}></i>
+                            {rep.name}
+                          </strong>
+                          <span>{rep.dateTime || formatRelativeTimeId(rep.timestamp)}</span>
+                        </div>
+                        <p className="page-reply-text">{rep.text}</p>
+                      </div>
+                    ))}
+
+                    <button
+                      type="button"
+                      className="page-reply-toggle"
+                      onClick={() => setOpenReplyCardId(isReplyOpen ? null : testi.id)}
+                    >
+                      <i className="fa-regular fa-comment-dots"></i>
+                      <span>
+                        {isReplyOpen
+                          ? 'Tutup Form Balasan'
+                          : replies.length > 0
+                            ? `Baca Semua & Balas (${replies.length})`
+                            : 'Balas Komentar'}
+                      </span>
+                    </button>
+
+                    {isReplyOpen && (
+                      <form className="page-reply-form" onSubmit={(e) => handleSubmitCardReply(e, testi.id)}>
+                        {!authUser && (
+                          <input
+                            type="text"
+                            className="page-guest-input"
+                            style={{ padding: '8px 10px', fontSize: '12.5px' }}
+                            placeholder="Nama kamu..."
+                            value={replyGuestName}
+                            onChange={(e) => setReplyGuestName(e.target.value)}
+                            maxLength={40}
+                            required
+                          />
+                        )}
+                        <div className="page-reply-row">
+                          <input
+                            type="text"
+                            className="page-guest-input"
+                            style={{ padding: '8px 10px', fontSize: '12.5px' }}
+                            placeholder="Tulis balasan komentar..."
+                            value={replyTextMap[testi.id] || ''}
+                            onChange={(e) =>
+                              setReplyTextMap((prev) => ({ ...prev, [testi.id]: e.target.value }))
+                            }
+                            maxLength={300}
+                            required
+                          />
+                          <button type="submit" className="page-reply-btn">
+                            Kirim
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
                 </div>
 
                 {/* Tanggal dan Waktu Realtime */}
-                <div className="card-footer-timestamp">
-                  <span className="card-datetime" title="Waktu pengiriman ulasan">
+                <div className="card-footer-timestamp" style={{ marginTop: '12px' }}>
+                  <span className="card-datetime" title="Waktu pengiriman komentar">
                     <i className="fa-regular fa-clock"></i>
                     <span>{displayDate}</span>
+                    {relLabel && <span className="page-rel-pill">{relLabel}</span>}
                   </span>
 
                   <span className="card-verified-tag">
-                    <i className="fa-solid fa-shield-check"></i>
-                    <span>Terverifikasi</span>
+                    <i className="fa-solid fa-circle-check"></i>
+                    <span>{testi.isVerifiedUser !== false ? 'Terverifikasi' : 'Pembeli'}</span>
                   </span>
                 </div>
               </div>

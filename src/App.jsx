@@ -1422,7 +1422,12 @@ export default function App() {
             />
 
             <HowToOrder />
-            <Testimonials onOpenAllReviews={() => handleSwitchTab('testimoni')} />
+            <Testimonials
+              onOpenAllReviews={() => handleSwitchTab('testimoni')}
+              authUser={authUser}
+              onOpenLogin={() => setIsLoginOpen(true)}
+              onShowToast={showToast}
+            />
             <FAQ />
             <CtaBanner />
           </>
