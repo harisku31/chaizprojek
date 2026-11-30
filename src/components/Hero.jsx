@@ -86,12 +86,16 @@ export default function Hero({ onSwitchTab }) {
     {
       id: 6,
       isChaizDevSlide: true,
+      bgImage: '/banner-chaizstore.jpg',
+      fallbackImage: '/banner.jpg',
       logoImage: '/chaizz.png',
       badge: 'OFFICIAL CHAIZSTORE',
       badgeColor: 'purple',
-      tagPill: 'Tim Pengembang: Haris',
-      title: 'ChaizStore — Platform Digital & Top Up Resmi',
-      developer: 'Haris — XII A PPLG SMKS AL-ITTIHAD',
+      tagPill: 'SMKS AL-ITTIHAD CIANJUR',
+      title: 'ChaizStore Official Marketplace',
+      desc: 'Platform jual beli akun premium & top up game tercepat, aman, legal, dan bergaransi penuh 24 jam.',
+      developerName: 'Haris',
+      developerClass: 'XII A PPLG SMKS AL-ITTIHAD',
       school: 'PONPES SMKS AL-ITTIHAD CIANJUR',
       team: 'Haris',
       btnText: 'Jelajahi Katalog',
@@ -104,7 +108,7 @@ export default function Hero({ onSwitchTab }) {
   ];
 
   const SLIDES_COUNT = slides.length;
-  const SLIDE_INTERVAL = 4000;
+  const SLIDE_INTERVAL = 4500;
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -145,48 +149,112 @@ export default function Hero({ onSwitchTab }) {
   return (
     <section className="hero-landscape-section itemku-hero-section">
       <style>{`
+        @keyframes chaizEmblemFloat {
+          0%, 100% {
+            transform: translateY(0px) scale(1);
+          }
+          50% {
+            transform: translateY(-6px) scale(1.02);
+          }
+        }
+
         .chaiz-dev-slide {
-          background:
-            radial-gradient(circle at 82% 28%, rgba(236, 72, 153, 0.28), transparent 46%),
-            radial-gradient(circle at 20% 80%, rgba(56, 189, 248, 0.22), transparent 50%),
-            linear-gradient(125deg, #090d1a 0%, #17153b 52%, #0c1427 100%);
+          background: #070a14;
+        }
+
+        .chaiz-dev-slide .itemku-slide-bg {
+          filter: brightness(0.95) saturate(1.1);
+          object-position: center right;
         }
 
         .chaiz-dev-overlay {
-          background: linear-gradient(90deg, rgba(9, 13, 26, 0.92) 0%, rgba(15, 23, 42, 0.65) 65%, rgba(15, 23, 42, 0.35) 100%);
+          background: linear-gradient(
+            95deg,
+            rgba(7, 10, 22, 0.94) 0%,
+            rgba(10, 14, 30, 0.82) 52%,
+            rgba(10, 14, 30, 0.28) 84%,
+            rgba(7, 10, 22, 0.15) 100%
+          ) !important;
+          padding: 0 64px !important;
           justify-content: space-between;
           gap: 24px;
         }
 
+        .chaiz-dev-overlay .itemku-slide-content {
+          max-width: 620px;
+        }
+
         .slide-badge-pill.badge-purple {
-          background: linear-gradient(135deg, #ec4899, #6366f1);
+          background: linear-gradient(135deg, #ec4899 0%, #6366f1 100%);
           color: #ffffff;
+          box-shadow: 0 4px 14px rgba(236, 72, 153, 0.35);
         }
 
-        .chaiz-dev-info-grid {
+        .chaiz-dev-title-accent {
+          background: linear-gradient(135deg, #ffffff 0%, #f472b6 50%, #38bdf8 100%);
+          -webkit-background-clip: text;
+          -webkit-text-fill-color: transparent;
+        }
+
+        .chaiz-credit-panel {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          margin: 10px 0 16px;
+          background: rgba(12, 17, 34, 0.72);
+          backdrop-filter: blur(16px);
+          -webkit-backdrop-filter: blur(16px);
+          border: 1px solid rgba(255, 255, 255, 0.16);
+          border-radius: 14px;
+          box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+          overflow: hidden;
+        }
+
+        .chaiz-credit-col {
+          padding: 10px 14px;
           display: flex;
-          flex-wrap: wrap;
-          gap: 8px;
-          margin: 8px 0 14px;
+          flex-direction: column;
+          gap: 3px;
+          position: relative;
         }
 
-        .chaiz-dev-chip {
+        .chaiz-credit-col + .chaiz-credit-col::before {
+          content: '';
+          position: absolute;
+          left: 0;
+          top: 16%;
+          bottom: 16%;
+          width: 1px;
+          background: rgba(255, 255, 255, 0.12);
+        }
+
+        .chaiz-credit-kicker {
           display: inline-flex;
           align-items: center;
-          gap: 7px;
-          padding: 6px 11px;
-          border-radius: 9px;
-          background: rgba(255, 255, 255, 0.1);
-          border: 1px solid rgba(255, 255, 255, 0.18);
-          backdrop-filter: blur(8px);
-          color: #f8fafc;
-          font-size: 12px;
-          font-weight: 600;
+          gap: 5px;
+          font-size: 9.5px;
+          font-weight: 800;
+          letter-spacing: 0.7px;
+          text-transform: uppercase;
+          color: #38bdf8;
+        }
+
+        .chaiz-credit-col strong {
+          font-size: 12.5px;
+          font-weight: 800;
+          color: #ffffff;
           line-height: 1.25;
         }
 
-        .chaiz-dev-chip i {
-          color: #38bdf8;
+        .chaiz-credit-col small {
+          font-size: 10.5px;
+          font-weight: 500;
+          color: rgba(226, 232, 240, 0.85);
+          line-height: 1.25;
+        }
+
+        .chaiz-dev-cta-btn {
+          background: linear-gradient(135deg, #ec4899 0%, #6366f1 100%) !important;
+          box-shadow: 0 8px 24px rgba(236, 72, 153, 0.38) !important;
         }
 
         .chaiz-dev-logo-showcase {
@@ -197,81 +265,140 @@ export default function Hero({ onSwitchTab }) {
           align-items: center;
           justify-content: center;
           gap: 8px;
-          padding-right: 18px;
+          padding-right: 26px;
         }
 
-        .chaiz-dev-logo-ring {
-          width: 175px;
-          height: 175px;
+        .chaiz-hero-emblem {
+          width: 210px;
+          height: 210px;
           border-radius: 50%;
-          padding: 8px;
-          background: linear-gradient(135deg, rgba(236, 72, 153, 0.5), rgba(56, 189, 248, 0.55));
-          box-shadow: 0 0 38px rgba(236, 72, 153, 0.35), 0 0 28px rgba(56, 189, 248, 0.25);
+          padding: 6px;
+          background: linear-gradient(135deg, rgba(236, 72, 153, 0.65), rgba(56, 189, 248, 0.7));
+          box-shadow:
+            0 0 42px rgba(236, 72, 153, 0.42),
+            0 0 36px rgba(56, 189, 248, 0.32),
+            inset 0 0 18px rgba(255, 255, 255, 0.25);
+          animation: chaizEmblemFloat 4.8s ease-in-out infinite;
           display: flex;
           align-items: center;
           justify-content: center;
         }
 
-        .chaiz-dev-logo-ring img {
+        .chaiz-hero-emblem img {
           width: 100%;
           height: 100%;
           object-fit: contain;
           border-radius: 50%;
           background: #090d1a;
+          filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.55));
         }
 
-        @media (max-width: 900px) {
-          .chaiz-dev-logo-ring {
-            width: 130px;
-            height: 130px;
+        .chaiz-emblem-caption {
+          padding: 4px 12px;
+          border-radius: 999px;
+          background: rgba(9, 13, 26, 0.82);
+          border: 1px solid rgba(56, 189, 248, 0.45);
+          color: #e0f2fe;
+          font-size: 10.5px;
+          font-weight: 700;
+          letter-spacing: 0.4px;
+          backdrop-filter: blur(8px);
+          white-space: nowrap;
+        }
+
+        @media (max-width: 960px) {
+          .chaiz-hero-emblem {
+            width: 150px;
+            height: 150px;
+          }
+
+          .chaiz-credit-col {
+            padding: 8px 10px;
           }
         }
 
         @media (max-width: 768px) {
           .chaiz-dev-slide {
-            min-height: 224px;
-            max-height: none !important;
+            aspect-ratio: 16 / 9 !important;
+            min-height: 235px;
+            max-height: 265px !important;
           }
 
           .chaiz-dev-overlay {
-            padding: 12px 14px !important;
+            padding: 10px 44px 26px !important;
             gap: 10px;
+            align-items: center;
           }
 
           .chaiz-dev-slide .itemku-slide-top-badges {
-            margin-bottom: 5px !important;
+            margin-bottom: 6px !important;
             flex-wrap: wrap;
+            gap: 5px;
           }
 
           .chaiz-dev-slide .itemku-slide-title {
-            font-size: 14.5px !important;
-            margin-bottom: 5px !important;
+            font-size: 15.5px !important;
+            margin-bottom: 6px !important;
           }
 
-          .chaiz-dev-info-grid {
-            gap: 4px;
-            margin: 4px 0 8px;
+          .chaiz-credit-panel {
+            grid-template-columns: 1fr;
+            margin: 6px 0 10px;
+            border-radius: 10px;
           }
 
-          .chaiz-dev-chip {
-            padding: 3px 7px;
-            font-size: 9.5px;
-            border-radius: 6px;
+          .chaiz-credit-col {
+            padding: 6px 10px;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+          }
+
+          .chaiz-credit-col + .chaiz-credit-col::before {
+            left: 10px;
+            right: 10px;
+            top: 0;
+            bottom: auto;
+            width: auto;
+            height: 1px;
+          }
+
+          .chaiz-credit-kicker {
+            font-size: 8.5px;
+            flex-shrink: 0;
+          }
+
+          .chaiz-credit-text-wrap {
+            text-align: right;
+          }
+
+          .chaiz-credit-col strong {
+            font-size: 10.5px;
+          }
+
+          .chaiz-credit-col small {
+            display: block;
+            font-size: 9px;
           }
 
           .chaiz-dev-slide .btn-itemku-hero-cta {
-            padding: 6px 11px !important;
-            font-size: 11px !important;
+            padding: 7px 12px !important;
+            font-size: 11.5px !important;
           }
 
           .chaiz-dev-logo-showcase {
             padding-right: 0;
           }
 
-          .chaiz-dev-logo-ring {
-            width: 78px;
-            height: 78px;
+          .chaiz-hero-emblem {
+            width: 86px;
+            height: 86px;
             padding: 4px;
+          }
+
+          .chaiz-emblem-caption {
+            display: none;
           }
         }
       `}</style>
@@ -293,18 +420,16 @@ export default function Hero({ onSwitchTab }) {
                 key={slide.id}
                 className={`itemku-slide ${slide.isChaizDevSlide ? 'chaiz-dev-slide' : ''} ${currentSlide === idx ? 'active' : ''}`}
               >
-                {!slide.isChaizDevSlide && (
-                  <img
-                    src={slide.bgImage}
-                    alt={slide.title}
-                    className="itemku-slide-bg"
-                    onError={(e) => {
-                      if (slide.fallbackImage && e.currentTarget.src !== slide.fallbackImage) {
-                        e.currentTarget.src = slide.fallbackImage;
-                      }
-                    }}
-                  />
-                )}
+                <img
+                  src={slide.bgImage}
+                  alt={slide.title}
+                  className="itemku-slide-bg"
+                  onError={(e) => {
+                    if (slide.fallbackImage && e.currentTarget.src !== slide.fallbackImage) {
+                      e.currentTarget.src = slide.fallbackImage;
+                    }
+                  }}
+                />
 
                 <div className={`itemku-slide-overlay ${slide.isChaizDevSlide ? 'chaiz-dev-overlay' : ''}`}>
                   <div className="itemku-slide-content">
@@ -319,31 +444,56 @@ export default function Hero({ onSwitchTab }) {
                       )}
                     </div>
 
-                    <h2 className="itemku-slide-title">{slide.title}</h2>
-
                     {slide.isChaizDevSlide ? (
-                      <div className="chaiz-dev-info-grid">
-                        <span className="chaiz-dev-chip">
-                          <i className="fa-solid fa-code"></i>
-                          <span>Developer: {slide.developer}</span>
-                        </span>
-                        <span className="chaiz-dev-chip">
-                          <i className="fa-solid fa-school"></i>
-                          <span>Sekolah: {slide.school}</span>
-                        </span>
-                        <span className="chaiz-dev-chip">
-                          <i className="fa-solid fa-users-gear"></i>
-                          <span>Tim Pengembang: {slide.team}</span>
-                        </span>
-                      </div>
+                      <>
+                        <h2 className="itemku-slide-title">
+                          <span className="chaiz-dev-title-accent">ChaizStore</span> Official Marketplace
+                        </h2>
+                        <p className="itemku-slide-desc">{slide.desc}</p>
+
+                        <div className="chaiz-credit-panel">
+                          <div className="chaiz-credit-col">
+                            <span className="chaiz-credit-kicker">
+                              <i className="fa-solid fa-code"></i> Developer
+                            </span>
+                            <div className="chaiz-credit-text-wrap">
+                              <strong>{slide.developerName}</strong>
+                              <small>{slide.developerClass}</small>
+                            </div>
+                          </div>
+
+                          <div className="chaiz-credit-col">
+                            <span className="chaiz-credit-kicker">
+                              <i className="fa-solid fa-school"></i> Sekolah
+                            </span>
+                            <div className="chaiz-credit-text-wrap">
+                              <strong>PONPES SMKS AL-ITTIHAD</strong>
+                              <small>CIANJUR</small>
+                            </div>
+                          </div>
+
+                          <div className="chaiz-credit-col">
+                            <span className="chaiz-credit-kicker">
+                              <i className="fa-solid fa-users-gear"></i> Tim Pengembang
+                            </span>
+                            <div className="chaiz-credit-text-wrap">
+                              <strong>{slide.team}</strong>
+                              <small>XII A PPLG</small>
+                            </div>
+                          </div>
+                        </div>
+                      </>
                     ) : (
-                      <p className="itemku-slide-desc">{slide.desc}</p>
+                      <>
+                        <h2 className="itemku-slide-title">{slide.title}</h2>
+                        <p className="itemku-slide-desc">{slide.desc}</p>
+                      </>
                     )}
 
                     <div className="itemku-slide-action-row">
                       <button
                         type="button"
-                        className="btn-itemku-hero-cta"
+                        className={`btn-itemku-hero-cta ${slide.isChaizDevSlide ? 'chaiz-dev-cta-btn' : ''}`}
                         onClick={slide.action}
                       >
                         <i className={`fa-solid ${slide.btnIcon}`}></i>
@@ -351,20 +501,21 @@ export default function Hero({ onSwitchTab }) {
                         <i className="fa-solid fa-arrow-right"></i>
                       </button>
 
-                      {!slide.isChaizDevSlide && (
-                        <div className="itemku-slide-features-inline">
-                          <span><i className="fa-solid fa-shield-halved text-success"></i> 100% Legal</span>
-                          <span><i className="fa-solid fa-bolt text-warning"></i> Proses Kilat</span>
-                        </div>
-                      )}
+                      <div className="itemku-slide-features-inline">
+                        <span><i className="fa-solid fa-shield-halved text-success"></i> 100% Legal</span>
+                        <span><i className="fa-solid fa-bolt text-warning"></i> Proses Kilat</span>
+                      </div>
                     </div>
                   </div>
 
                   {slide.isChaizDevSlide && (
                     <div className="chaiz-dev-logo-showcase">
-                      <div className="chaiz-dev-logo-ring">
+                      <div className="chaiz-hero-emblem">
                         <img src={slide.logoImage || '/chaizz.png'} alt="Logo ChaizStore" />
                       </div>
+                      <span className="chaiz-emblem-caption">
+                        <i className="fa-solid fa-circle-check text-cyan"></i> Verified Platform 2026
+                      </span>
                     </div>
                   )}
                 </div>
