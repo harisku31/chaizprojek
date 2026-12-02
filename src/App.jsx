@@ -35,6 +35,7 @@ import UnbannedNoticeModal from './components/UnbannedNoticeModal';
 import OrderNotificationModal from './components/OrderNotificationModal';
 import UserNoticeModal from './components/UserNoticeModal';
 import StopBullyingNoticeModal from './components/StopBullyingNoticeModal';
+import StoreClosedNotice from './components/StoreClosedNotice';
 import {
   recordUserLogin,
   recordUserLogout,
@@ -81,7 +82,10 @@ import {
   unlockAudio
 } from './utils/audioNotification';
 
-export default function App() {
+// Set ke false saat website dibuka kembali (17 Desember 2026)
+const WEBSITE_TEMPORARILY_CLOSED = true;
+
+function StorefrontApp() {
   // Product Database & Realtime Stock State
   const [products, setProducts] = useState(() => getDatabaseProducts());
 
@@ -1579,4 +1583,11 @@ export default function App() {
       />
     </>
   );
+}
+
+export default function App() {
+  if (WEBSITE_TEMPORARILY_CLOSED) {
+    return <StoreClosedNotice />;
+  }
+  return <StorefrontApp />;
 }
