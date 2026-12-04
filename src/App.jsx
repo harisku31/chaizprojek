@@ -82,8 +82,8 @@ import {
   unlockAudio
 } from './utils/audioNotification';
 
-// Set ke false saat website dibuka kembali (17 Desember 2026)
-const WEBSITE_TEMPORARILY_CLOSED = true;
+// Website dibuka kembali normal (ubah ke true jika suatu saat ingin ditutup sementara)
+const WEBSITE_TEMPORARILY_CLOSED = false;
 
 function StorefrontApp() {
   // Product Database & Realtime Stock State
@@ -183,10 +183,12 @@ function StorefrontApp() {
     return 'store';
   });
 
-  // Intro Splash Screen State (Dinonaktifkan agar toko langsung terbuka instan seperti itemku.com)
-  const [showIntro, setShowIntro] = useState(false);
+  // Intro Splash Screen State (Tampil dengan animasi logo ChaizStore saat memasuki website)
+  const [showIntro, setShowIntro] = useState(
+    () => !window.location.hash.startsWith('#pembayaran')
+  );
 
-  // Jendela Notifikasi Stop Bullying & Belasungkawa Silva (Kota Malang) saat memasuki halaman
+  // Jendela Notifikasi Stop Bullying & Anti-Perundungan (muncul setelah intro selesai)
   const [isStopBullyingOpen, setIsStopBullyingOpen] = useState(
     () => !window.location.hash.startsWith('#pembayaran')
   );
@@ -1566,9 +1568,9 @@ function StorefrontApp() {
         onContinue={handleContinueNotice}
       />
 
-      {/* Jendela Notifikasi Stop Bullying & Turut Berduka Cita Silva (Kota Malang) */}
+      {/* Jendela Notifikasi Stop Bullying & Anti-Perundungan (muncul setelah intro logo selesai) */}
       <StopBullyingNoticeModal
-        isOpen={isStopBullyingOpen && !isBannedModalOpen && !activeUserNotice && activeTab !== 'pembayaran'}
+        isOpen={!showIntro && isStopBullyingOpen && !isBannedModalOpen && !activeUserNotice && activeTab !== 'pembayaran'}
         onClose={() => setIsStopBullyingOpen(false)}
       />
 
