@@ -9,9 +9,18 @@ export default function CsChatWidget({
   onShowToast,
   isBanned = false,
   onOpenLogin,
-  onOpenBannedModal
+  onOpenBannedModal,
+  isStoreClosed = false,
+  openTrigger = 0,
+  elevateAboveClosed = false
 }) {
   const [isOpen, setIsOpen] = useState(false);
+
+  useEffect(() => {
+    if (openTrigger > 0) {
+      setIsOpen(true);
+    }
+  }, [openTrigger]);
   const [guestReplyCount, setGuestReplyCount] = useState(() => {
     try {
       const saved = sessionStorage.getItem('chaiz_cs_guest_replies');
@@ -21,12 +30,16 @@ export default function CsChatWidget({
     }
   });
 
-  const isGuestLimitReached = !authUser && guestReplyCount >= 2;
+  const isGuestLimitReached = !isStoreClosed && !authUser && guestReplyCount >= 2;
 
   const [messages, setMessages] = useState([
     {
       sender: 'bot',
-      text: `Halo${authUser?.name ? ` Kak **${authUser.name}**` : ' kak'}! 👋 Selamat datang di **ChaizStore**.
+      text: isStoreClosed
+        ? `Halo! 👋 Saat ini website **ChaizStore sedang ditutup sementara** oleh developer dikarenakan sedang sibuk mengikuti ujian (dijadwalkan buka kembali **17 Desember 2026**).
+
+Selama penutupan sementara ini, semua fitur dan tombol di website dinonaktifkan — **kecuali CS Chaiz AI** yang tetap aktif 24 jam! Kamu tetap bebas ngobrol, tanya estimasi harga produk, info garansi, atau kirim masukan untuk admin di sini ya ✨`
+        : `Halo${authUser?.name ? ` Kak **${authUser.name}**` : ' kak'}! 👋 Selamat datang di **ChaizStore**.
 
 Aku ChaizBot, asisten AI resmi yang siap nemenin dan bantu kamu 24/7. Mau tanya rekomendasi akun premium, cek harga, cek keranjang belanja, kirim kritik & saran, atau tanya seputar garansi? Langsung ketik di sini ya!`
     }
@@ -169,7 +182,17 @@ ${cartContext}
      [SUBMIT_FEEDBACK: <Kategori>]
      (Contoh: [SUBMIT_FEEDBACK: Saran Produk], [SUBMIT_FEEDBACK: Kritik Pelayanan], [SUBMIT_FEEDBACK: Masukan Website], atau [SUBMIT_FEEDBACK: Komentar Pelanggan]).
 
-[KATALOG PRODUK & HARGA SAAT INI]
+${
+  isStoreClosed
+    ? `[STATUS PENUTUPAN WEBSITE SAAT INI — SANGAT PENTING!]
+- Website ChaizStore saat ini SEDANG DITUTUP SEMENTARA oleh developer (Haris) karena sedang sibuk mengikuti ujian, dan dijadwalkan dibuka kembali pada tanggal 17 Desember 2026.
+- Selama masa penutupan sementara ini, SELURUH tombol, menu, login, keranjang, checkout, top up, dan transaksi di website DINONAKTIFKAN / tidak merespon, KECUALI layanan percakapan CS Chaiz AI yang aktif 24 jam penuh.
+- DILARANG menyuruh user mengklik tombol Login, tombol Keranjang, tombol Produk, atau melakukan Checkout saat ini karena semua tombol website sedang nonaktif sementara.
+- Kamu tetap aktif penuh 24 jam untuk diajak mengobrol santai, menjawab pertanyaan seputar jadwal buka kembali (17 Desember 2026), menjelaskan estimasi harga produk & aturan garansi untuk persiapan saat buka nanti, atau menampung kritik/saran/pertanyaan untuk Admin (dengan tag [SUBMIT_FEEDBACK: ...] di akhir jawaban bila perlu).
+
+`
+    : ''
+}[KATALOG PRODUK & HARGA SAAT INI]
 ${catalog}
 
 [FORMAT RESPONS]
@@ -180,6 +203,16 @@ ${catalog}
   // Smart local catalog responder: provides 100% reliable instant response if Google API is under rate limit or busy
   const generateSmartLocalResponse = (query) => {
     const q = query.toLowerCase();
+
+    // 0. Info Website Tutup Sementara & Status CS AI 24 Jam
+    if (
+      isStoreClosed &&
+      /(kapan buka|tutup|ujian|maintenance|kenapa.*tutup|kok.*tutup|gabisa.*pencet|tidak.*respon|tombol.*mati|non.?aktif|buka lagi|desember|cs ai|24 jam)/i.test(q)
+    ) {
+      return {
+        text: 'Saat ini website **ChaizStore memang sedang ditutup sementara** oleh developer dikarenakan sedang sibuk mengikuti ujian dan dijadwalkan **dibuka kembali pada 17 Desember 2026**. 📅\n\nSelama masa penutupan, semua fitur dan tombol website (login, katalog, keranjang, transaksi) dinonaktifkan sementara agar tidak ada aktivitas yang terganggu. **Hanya aku (CS Chaiz AI)** yang aktif **24 jam penuh** untuk menemani kamu ngobrol, tanya estimasi harga produk, info garansi, atau titip pesan ke Admin ya! ✨'
+      };
+    }
 
     // 1. Kritik / Saran / Masukan
     const isFeedbackQ = /(kritik|saran|masukan|komplain|keluhan|ulasan|review|komentar|feedback)/i.test(q);
@@ -197,6 +230,11 @@ ${catalog}
 
     // 2. Keranjang Belanja
     if (q.includes('keranjang') || q.includes('cart') || q.includes('pesen apa') || q.includes('pesanan saya')) {
+      if (isStoreClosed) {
+        return {
+          text: 'Fitur keranjang & checkout saat ini sedang **nonaktif sementara** karena website ChaizStore tutup hingga **17 Desember 2026**. 🔒\n\nTapi kamu tetap bisa tanya-tanya estimasi harga atau rekomendasi paket akun di sini kapan saja bareng **CS Chaiz AI** ya!'
+        };
+      }
       if (!cartItems || cartItems.length === 0) {
         return {
           text: 'Keranjang belanja kamu saat ini masih kosong nih kak 😊. Mau aku bantu cari rekomendasi akun premium seru seperti Netflix, Spotify, Canva, atau YouTube Premium?'
@@ -220,6 +258,11 @@ ${catalog}
 
     // 4. Cara Order & Pembayaran
     if (q.includes('cara order') || q.includes('cara beli') || q.includes('bayar') || q.includes('qris') || q.includes('metode')) {
+      if (isStoreClosed) {
+        return {
+          text: 'Untuk sementara transaksi & pemesanan akun sedang **ditutup sementara** karena developer sedang ujian dan akan dibuka kembali pada **17 Desember 2026**. 📅\n\nNanti saat sudah buka kembali, kamu bisa langsung pilih akun di katalog lalu bayar via **QRIS Instant All Bank & E-Wallet** dengan pengiriman kilat 1 - 5 menit!'
+        };
+      }
       return {
         text: 'Cara order akun premium di ChaizStore sangat mudah dan cepat kak: 🛒⚡\n\n1. **Pilih Akun:** Pilih produk yang kamu inginkan di katalog (misal Netflix, Spotify, Canva, dll).\n2. **Tentukan Paket:** Klik varian/durasi yang diinginkan, lalu klik **Beli Sekarang**.\n3. **Bayar QRIS Instan:** Scan kode QRIS yang muncul menggunakan aplikasi Bank (BCA, Mandiri, BRI, BNI) atau E-Wallet (DANA, GoPay, OVO, ShopeePay).\n4. **Pengiriman Kilat:** Akun akan langsung dikirimkan ke WhatsApp kamu dalam waktu 1 - 5 menit setelah konfirmasi!'
       };
@@ -237,7 +280,9 @@ ${catalog}
         .map((d) => `• **${d.name}:** ${formatRupiah(d.price)} *(Garansi: ${d.warranty || matchedProduct.warranty})*`)
         .join('\n');
       return {
-        text: `Berikut info lengkap untuk **${matchedProduct.name}** di ChaizStore: ✨\n\n${durList}\n\n• **Status Stok:** ${matchedProduct.stock > 0 ? `Tersedia (${matchedProduct.stock} akun siap kirim)` : 'Silakan konfirmasi ke Admin'}\n• **Garansi:** 100% Full Garansi\n• **Pengiriman:** Kilat 1 - 5 menit via WhatsApp\n\nMau pesan paket yang mana nih kak? Silakan klik produknya di katalog untuk langsung checkout!`
+        text: isStoreClosed
+          ? `Berikut estimasi info & harga untuk **${matchedProduct.name}** di ChaizStore: ✨\n\n${durList}\n\n• **Garansi:** 100% Full Garansi\n\nCatatan: Saat ini tombol beli & pemesanan sedang nonaktif sementara hingga website dibuka kembali pada **17 Desember 2026** ya kak!`
+          : `Berikut info lengkap untuk **${matchedProduct.name}** di ChaizStore: ✨\n\n${durList}\n\n• **Status Stok:** ${matchedProduct.stock > 0 ? `Tersedia (${matchedProduct.stock} akun siap kirim)` : 'Silakan konfirmasi ke Admin'}\n• **Garansi:** 100% Full Garansi\n• **Pengiriman:** Kilat 1 - 5 menit via WhatsApp\n\nMau pesan paket yang mana nih kak? Silakan klik produknya di katalog untuk langsung checkout!`
       };
     }
 
@@ -248,13 +293,17 @@ ${catalog}
         .map((p) => `• **${p.name}:** Mulai ${formatRupiah(p.currentPrice || 0)}`)
         .join('\n');
       return {
-        text: `Berikut beberapa daftar akun premium terlaris di ChaizStore saat ini:\n\n${topProducts}\n\nSemua akun 100% legal, aman, dan bergaransi penuh. Mau info detail produk yang mana kak?`
+        text: isStoreClosed
+          ? `Berikut daftar estimasi harga akun premium terlaris di ChaizStore:\n\n${topProducts}\n\nSemua akun 100% legal & bergaransi penuh. Pemesanan akan dibuka kembali pada **17 Desember 2026** ya kak!`
+          : `Berikut beberapa daftar akun premium terlaris di ChaizStore saat ini:\n\n${topProducts}\n\nSemua akun 100% legal, aman, dan bergaransi penuh. Mau info detail produk yang mana kak?`
       };
     }
 
     // 7. General Friendly Fallback (Never show an error!)
     return {
-      text: `Halo${authUser?.name ? ` Kak **${authUser.name}**` : ' kak'}! 👋 Senang bisa nemenin kamu.\n\nAda yang bisa aku bantu seputar akun premium di ChaizStore? Kamu bisa tanyakan **daftar harga akun**, **info klaim garansi**, **cek keranjang belanja**, atau kirim **kritik & saran** toko ya!`
+      text: isStoreClosed
+        ? `Halo${authUser?.name ? ` Kak **${authUser.name}**` : ' kak'}! 👋 Meskipun website sedang **tutup sementara hingga 17 Desember 2026** dan semua tombol lain dinonaktifkan, aku (**CS Chaiz AI**) tetap standby **24 jam** di sini!\n\nKamu boleh tanya kapan website buka lagi, tanya estimasi harga produk, info garansi, kirim saran untuk admin, atau sekadar ngobrol santai ya! 😊`
+        : `Halo${authUser?.name ? ` Kak **${authUser.name}**` : ' kak'}! 👋 Senang bisa nemenin kamu.\n\nAda yang bisa aku bantu seputar akun premium di ChaizStore? Kamu bisa tanyakan **daftar harga akun**, **info klaim garansi**, **cek keranjang belanja**, atau kirim **kritik & saran** toko ya!`
     };
   };
 
@@ -262,15 +311,15 @@ ${catalog}
     const text = textToSend.trim();
     if (!text || isGenerating) return;
 
-    // 1. Cek jika pengguna sedang di-banned: Akses AI Ditolak total!
-    if (isBanned) {
+    // 1. Cek jika pengguna sedang di-banned (diabaikan saat mode CS-only penutupan): Akses AI Ditolak total!
+    if (!isStoreClosed && isBanned) {
       if (onOpenBannedModal) onOpenBannedModal();
       if (onShowToast) onShowToast('Akses AI Ditolak: Akun Anda sedang di-banned!', 'fa-ban text-danger');
       return;
     }
 
-    // 2. Cek jika belum login dan batas 2 balasan tamu sudah tercapai: Disuruh login!
-    if (!authUser && guestReplyCount >= 2) {
+    // 2. Cek jika belum login dan batas 2 balasan tamu sudah tercapai (nonaktif saat mode tutup agar CS AI bebas 24 jam!)
+    if (!isStoreClosed && !authUser && guestReplyCount >= 2) {
       if (onOpenLogin) onOpenLogin();
       if (onShowToast) onShowToast('Batas 2 chat tamu tercapai. Silakan masuk akun untuk lanjut!', 'fa-lock text-warning');
       return;
@@ -379,9 +428,9 @@ ${catalog}
 
     setIsGenerating(false);
 
-    // Update guest reply count if not logged in
-    const currentGuestCount = !authUser ? guestReplyCount + 1 : 0;
-    if (!authUser) {
+    // Update guest reply count if not logged in (skip limit saat mode CS-only penutupan)
+    const currentGuestCount = !isStoreClosed && !authUser ? guestReplyCount + 1 : 0;
+    if (!isStoreClosed && !authUser) {
       setGuestReplyCount(currentGuestCount);
       try {
         sessionStorage.setItem('chaiz_cs_guest_replies', String(currentGuestCount));
@@ -422,7 +471,7 @@ ${catalog}
           ...prev,
           { sender: 'bot', text: cleanReply, isFeedbackSent: isFeedback }
         ];
-        if (!authUser && currentGuestCount >= 2) {
+        if (!isStoreClosed && !authUser && currentGuestCount >= 2) {
           nextMsgs.push({
             sender: 'bot',
             text: '🔒 **Pemberitahuan Batas Chat Tamu:**\nKamu telah menerima **2 balasan AI** (batas maksimal untuk pengguna yang belum login). Silakan **Masuk ke Akun Anda** untuk melanjutkan konsultasi sepuasnya tanpa batas bersama kami!',
@@ -443,7 +492,7 @@ ${catalog}
             isFeedbackSent: smartFallback.isFeedbackSent
           }
         ];
-        if (!authUser && currentGuestCount >= 2) {
+        if (!isStoreClosed && !authUser && currentGuestCount >= 2) {
           nextMsgs.push({
             sender: 'bot',
             text: '🔒 **Pemberitahuan Batas Chat Tamu:**\nKamu telah menerima **2 balasan AI** (batas maksimal untuk pengguna yang belum login). Silakan **Masuk ke Akun Anda** untuk melanjutkan konsultasi sepuasnya tanpa batas bersama kami!',
@@ -464,13 +513,26 @@ ${catalog}
 
   return (
     <>
+      {elevateAboveClosed && (
+        <style>{`
+          .floating-cs.cs-above-closed,
+          .cs-chat-widget.cs-above-closed {
+            z-index: 1000010 !important;
+            pointer-events: auto !important;
+          }
+          .floating-cs.cs-above-closed {
+            box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.35), 0 14px 32px rgba(14, 165, 233, 0.4) !important;
+          }
+        `}</style>
+      )}
+
       {/* Floating Action Button */}
       <button
         type="button"
-        className={`floating-cs ${isOpen ? 'active' : ''}`}
+        className={`floating-cs ${isOpen ? 'active' : ''} ${elevateAboveClosed ? 'cs-above-closed' : ''}`}
         id="floatingCsBtn"
         onClick={() => setIsOpen(!isOpen)}
-        title="Customer Service AI (Komplain & Tanya Jawab)"
+        title="Customer Service AI 24 Jam (Komplain & Tanya Jawab)"
         aria-label="Buka Chat Customer Service AI"
       >
         <div className="floating-pill-icon cs-pill-icon">
@@ -485,7 +547,10 @@ ${catalog}
       </button>
 
       {/* Chat Widget Window */}
-      <div className={`cs-chat-widget ${!isOpen ? 'hidden' : ''}`} aria-hidden={!isOpen}>
+      <div
+        className={`cs-chat-widget ${!isOpen ? 'hidden' : ''} ${elevateAboveClosed ? 'cs-above-closed' : ''}`}
+        aria-hidden={!isOpen}
+      >
         <div className="cs-chat-header">
           <div className="cs-chat-header-info">
             <div className="cs-chat-avatar">
@@ -500,20 +565,25 @@ ${catalog}
                 </span>
               </div>
               <p className="cs-chat-status">
-                <span className="cs-pulse-dot"></span> Online 24/7 &bull; Siap Bantu Garansi & Komplain
+                <span className="cs-pulse-dot"></span>{' '}
+                {isStoreClosed
+                  ? 'Online 24 Jam • Hanya CS AI yang Aktif'
+                  : 'Online 24/7 • Siap Bantu Garansi & Komplain'}
               </p>
             </div>
           </div>
           <div className="cs-chat-header-actions">
-            <a
-              href="https://wa.me/6287795172347?text=Halo%20Admin%20ChaizStore,%20saya%20mau%20minta%20bantuan%20CS%20langsung"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="cs-wa-shortcut-btn"
-              title="Hubungi WhatsApp Admin"
-            >
-              <i className="fa-brands fa-whatsapp"></i> <span>Admin WA</span>
-            </a>
+            {!isStoreClosed && (
+              <a
+                href="https://wa.me/6287795172347?text=Halo%20Admin%20ChaizStore,%20saya%20mau%20minta%20bantuan%20CS%20langsung"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="cs-wa-shortcut-btn"
+                title="Hubungi WhatsApp Admin"
+              >
+                <i className="fa-brands fa-whatsapp"></i> <span>Admin WA</span>
+              </a>
+            )}
             <button
               type="button"
               className="cs-close-btn"
@@ -583,85 +653,137 @@ ${catalog}
             {/* Quick chips if early in conversation */}
             {messages.length <= 2 && (
               <div className="cs-quick-chips">
-                <button
-                  type="button"
-                  className="cs-chip"
-                  onClick={() =>
-                    sendMessage('Halo ChaizBot, aku mau kasih kritik dan saran untuk toko ChaizStore...')
-                  }
-                >
-                  💌 Kirim Kritik & Saran
-                </button>
-                {cartItems.length > 0 ? (
-                  <button
-                    type="button"
-                    className="cs-chip"
-                    onClick={() =>
-                      sendMessage('Boleh cek apa aja yang lagi ada di keranjang belanjaku dan berapa totalnya?')
-                    }
-                  >
-                    🛒 Cek Keranjang ({cartItems.length} item)
-                  </button>
+                {isStoreClosed ? (
+                  <>
+                    <button
+                      type="button"
+                      className="cs-chip"
+                      onClick={() =>
+                        sendMessage('Kapan website ChaizStore dibuka kembali?')
+                      }
+                    >
+                      📅 Kapan Website Buka Lagi?
+                    </button>
+                    <button
+                      type="button"
+                      className="cs-chip"
+                      onClick={() =>
+                        sendMessage('Kenapa website ditutup dan fitur apa saja yang aktif sekarang?')
+                      }
+                    >
+                      ℹ️ Status Fitur & CS AI 24 Jam
+                    </button>
+                    <button
+                      type="button"
+                      className="cs-chip"
+                      onClick={() =>
+                        sendMessage('Akun premium apa saja yang tersedia dan berapa daftar harganya nanti?')
+                      }
+                    >
+                      📋 Estimasi Daftar Produk & Harga
+                    </button>
+                    <button
+                      type="button"
+                      className="cs-chip"
+                      onClick={() =>
+                        sendMessage('Bagaimana sistem garansi akun di ChaizStore?')
+                      }
+                    >
+                      🛡️ Info Garansi Akun
+                    </button>
+                    <button
+                      type="button"
+                      className="cs-chip"
+                      onClick={() =>
+                        sendMessage('Halo ChaizBot, aku mau kasih kritik dan saran untuk toko ChaizStore...')
+                      }
+                    >
+                      💌 Kirim Kritik & Saran Admin
+                    </button>
+                  </>
                 ) : (
-                  <button
-                    type="button"
-                    className="cs-chip"
-                    onClick={() =>
-                      sendMessage('Boleh tolong cek keranjang belanjaku?')
-                    }
-                  >
-                    🛒 Cek Keranjang Belanja
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="cs-chip"
+                      onClick={() =>
+                        sendMessage('Halo ChaizBot, aku mau kasih kritik dan saran untuk toko ChaizStore...')
+                      }
+                    >
+                      💌 Kirim Kritik & Saran
+                    </button>
+                    {cartItems.length > 0 ? (
+                      <button
+                        type="button"
+                        className="cs-chip"
+                        onClick={() =>
+                          sendMessage('Boleh cek apa aja yang lagi ada di keranjang belanjaku dan berapa totalnya?')
+                        }
+                      >
+                        🛒 Cek Keranjang ({cartItems.length} item)
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="cs-chip"
+                        onClick={() =>
+                          sendMessage('Boleh tolong cek keranjang belanjaku?')
+                        }
+                      >
+                        🛒 Cek Keranjang Belanja
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="cs-chip"
+                      onClick={() =>
+                        sendMessage('Boleh rekomendasiin akun premium terbaik buat nonton film atau kerjaan desain?')
+                      }
+                    >
+                      🍿 Rekomendasi Akun & Film
+                    </button>
+                    <button
+                      type="button"
+                      className="cs-chip"
+                      onClick={() =>
+                        sendMessage('Bagaimana cara klaim garansi jika akun saya bermasalah?')
+                      }
+                    >
+                      🛡️ Klaim Garansi Akun
+                    </button>
+                    <button
+                      type="button"
+                      className="cs-chip"
+                      onClick={() =>
+                        sendMessage(
+                          'Akun saya tiba-tiba revert atau kena hold, bagaimana solusinya?'
+                        )
+                      }
+                    >
+                      ⚠️ Akun Revert / Hold
+                    </button>
+                    <button
+                      type="button"
+                      className="cs-chip"
+                      onClick={() =>
+                        sendMessage('Bagaimana cara order akun premium dan bayar lewat QRIS?')
+                      }
+                    >
+                      💳 Cara Order & Bayar
+                    </button>
+                    <button
+                      type="button"
+                      className="cs-chip"
+                      onClick={() =>
+                        sendMessage(
+                          'Akun premium apa saja yang tersedia dan berapa daftar harganya?'
+                        )
+                      }
+                    >
+                      📋 Daftar Produk & Harga
+                    </button>
+                  </>
                 )}
-                <button
-                  type="button"
-                  className="cs-chip"
-                  onClick={() =>
-                    sendMessage('Boleh rekomendasiin akun premium terbaik buat nonton film atau kerjaan desain?')
-                  }
-                >
-                  🍿 Rekomendasi Akun & Film
-                </button>
-                <button
-                  type="button"
-                  className="cs-chip"
-                  onClick={() =>
-                    sendMessage('Bagaimana cara klaim garansi jika akun saya bermasalah?')
-                  }
-                >
-                  🛡️ Klaim Garansi Akun
-                </button>
-                <button
-                  type="button"
-                  className="cs-chip"
-                  onClick={() =>
-                    sendMessage(
-                      'Akun saya tiba-tiba revert atau kena hold, bagaimana solusinya?'
-                    )
-                  }
-                >
-                  ⚠️ Akun Revert / Hold
-                </button>
-                <button
-                  type="button"
-                  className="cs-chip"
-                  onClick={() =>
-                    sendMessage('Bagaimana cara order akun premium dan bayar lewat QRIS?')
-                  }
-                >
-                  💳 Cara Order & Bayar
-                </button>
-                <button
-                  type="button"
-                  className="cs-chip"
-                  onClick={() =>
-                    sendMessage(
-                      'Akun premium apa saja yang tersedia dan berapa daftar harganya?'
-                    )
-                  }
-                >
-                  📋 Daftar Produk & Harga
-                </button>
               </div>
             )}
 

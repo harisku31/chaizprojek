@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import AnnouncementBar from './components/AnnouncementBar';
 import IntroSplashScreen from './components/IntroSplashScreen';
 import Navbar from './components/Navbar';
@@ -82,8 +82,10 @@ import {
   unlockAudio
 } from './utils/audioNotification';
 
-// Website dibuka kembali normal (ubah ke true jika suatu saat ingin ditutup sementara)
+// Website dibuka kembali normal (ubah ke true jika suatu saat ingin ditutup penuh tanpa fitur apa pun)
 const WEBSITE_TEMPORARILY_CLOSED = false;
+// Mode penutupan sementara: Intro Logo -> Popup Stop Bullying -> Popup Website Tutup -> Semua tombol nonaktif KECUALI CS Chaiz AI aktif 24 jam
+const STORE_CLOSED_CS_ONLY_MODE = true;
 
 function StorefrontApp() {
   // Product Database & Realtime Stock State
@@ -172,6 +174,7 @@ function StorefrontApp() {
 
   // Active View Tab: 'store' (Akun Premium) | 'topup' (Top Up Center) | 'steam' (Menu Khusus Steam Key) | 'roblox' (Menu Robux) | 'mlbb' (Menu Mobile Legends) | 'transaksi' | 'testimoni' | 'profile' | 'pembayaran'
   const [activeTab, setActiveTab] = useState(() => {
+    if (STORE_CLOSED_CS_ONLY_MODE) return 'store';
     if (window.location.hash.startsWith('#pembayaran')) return 'pembayaran';
     if (window.location.hash === '#steam') return 'steam';
     if (window.location.hash === '#roblox') return 'roblox';
@@ -185,16 +188,34 @@ function StorefrontApp() {
 
   // Intro Splash Screen State (Tampil dengan animasi logo ChaizStore saat memasuki website)
   const [showIntro, setShowIntro] = useState(
-    () => !window.location.hash.startsWith('#pembayaran')
+    () => STORE_CLOSED_CS_ONLY_MODE || !window.location.hash.startsWith('#pembayaran')
   );
 
   // Jendela Notifikasi Stop Bullying & Anti-Perundungan (muncul setelah intro selesai)
   const [isStopBullyingOpen, setIsStopBullyingOpen] = useState(
-    () => !window.location.hash.startsWith('#pembayaran')
+    () => STORE_CLOSED_CS_ONLY_MODE || !window.location.hash.startsWith('#pembayaran')
   );
+
+  // Jendela pemberitahuan tutup sementara (muncul otomatis setelah jendela Stop Bullying ditutup)
+  const [isClosedNoticeOpen, setIsClosedNoticeOpen] = useState(false);
+  const [csOpenTrigger, setCsOpenTrigger] = useState(0);
+  const lockedStoreRef = useRef(null);
+
+  // Aktifkan atribut inert native agar seluruh tombol/tautan/input website tidak bisa difokus atau diklik kecuali CS Chaiz AI
+  useEffect(() => {
+    if (!lockedStoreRef.current) return;
+    lockedStoreRef.current.inert = STORE_CLOSED_CS_ONLY_MODE;
+  }, []);
+
+  const blockLockedInteraction = (e) => {
+    if (!STORE_CLOSED_CS_ONLY_MODE) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
 
   // Listen to hash change (back/forward button, links)
   useEffect(() => {
+    if (STORE_CLOSED_CS_ONLY_MODE) return undefined;
     const handleHashChange = () => {
       if (window.location.hash.startsWith('#pembayaran')) {
         setActiveTab('pembayaran');
@@ -221,6 +242,7 @@ function StorefrontApp() {
   }, []);
 
   const handleSwitchTab = (tab, extraParams = null) => {
+    if (STORE_CLOSED_CS_ONLY_MODE) return;
     setActiveTab(tab);
     if (tab === 'pembayaran') {
       const hashStr = extraParams ? `pembayaran?${extraParams}` : 'pembayaran';
@@ -1238,6 +1260,17 @@ function StorefrontApp() {
 
   return (
     <>
+      {STORE_CLOSED_CS_ONLY_MODE && (
+        <style>{`
+          .storefront-cs-only-locked,
+          .storefront-cs-only-locked * {
+            pointer-events: none !important;
+            user-select: none !important;
+            -webkit-user-select: none !important;
+          }
+        `}</style>
+      )}
+
       {showIntro && (
         <IntroSplashScreen
           onFinish={() => setShowIntro(false)}
@@ -1245,7 +1278,18 @@ function StorefrontApp() {
         />
       )}
 
-      <AnnouncementBar
+      <div
+        ref={lockedStoreRef}
+        className={STORE_CLOSED_CS_ONLY_MODE ? 'storefront-cs-only-locked' : undefined}
+        aria-disabled={STORE_CLOSED_CS_ONLY_MODE ? 'true' : undefined}
+        onClickCapture={blockLockedInteraction}
+        onMouseDownCapture={blockLockedInteraction}
+        onPointerDownCapture={blockLockedInteraction}
+        onTouchStartCapture={blockLockedInteraction}
+        onSubmitCapture={blockLockedInteraction}
+        onKeyDownCapture={blockLockedInteraction}
+      >
+        <AnnouncementBar
         onOpenInstall={() => setIsInstallModalOpen(true)}
         onOpenTesti={() => handleSwitchTab('testimoni')}
         onOpenFaq={() => {
@@ -1447,89 +1491,103 @@ function StorefrontApp() {
         onShowToast={showToast}
       />
 
-      {/* Product Selection Modal */}
-      <ProductModal
-        product={modalProduct ? (products.find((p) => p.id === modalProduct.id) || modalProduct) : null}
-        isOpen={!!modalProduct}
-        onClose={() => setModalProduct(null)}
-        onAddToCart={handleAddToCart}
-        onProceedCheckout={handleProceedCheckoutFromModal}
-        onShowToast={showToast}
-      />
+        {/* Product Selection Modal */}
+        <ProductModal
+          product={modalProduct ? (products.find((p) => p.id === modalProduct.id) || modalProduct) : null}
+          isOpen={!STORE_CLOSED_CS_ONLY_MODE && !!modalProduct}
+          onClose={() => setModalProduct(null)}
+          onAddToCart={handleAddToCart}
+          onProceedCheckout={handleProceedCheckoutFromModal}
+          onShowToast={showToast}
+        />
 
-      {/* Checkout & Payment Modal */}
-      <CheckoutModal
-        isOpen={checkoutData.isOpen}
-        source={checkoutData.source}
-        items={checkoutData.items}
-        initialVoucher={checkoutData.initialVoucher}
-        authUser={authUser}
-        onClose={() => setCheckoutData({ isOpen: false, source: 'single', items: [], initialVoucher: null })}
-        onProceedToPayment={handleProceedToPayment}
-        onOrderSuccess={handleOrderSuccess}
-        onUpdateUser={handleUpdateUser}
-        onGoToDompet={() => {
-          setCheckoutData({ isOpen: false, source: 'single', items: [], initialVoucher: null });
-          handleSwitchTab('profile');
-        }}
-        onShowToast={showToast}
-      />
+        {/* Checkout & Payment Modal */}
+        <CheckoutModal
+          isOpen={!STORE_CLOSED_CS_ONLY_MODE && checkoutData.isOpen}
+          source={checkoutData.source}
+          items={checkoutData.items}
+          initialVoucher={checkoutData.initialVoucher}
+          authUser={authUser}
+          onClose={() => setCheckoutData({ isOpen: false, source: 'single', items: [], initialVoucher: null })}
+          onProceedToPayment={handleProceedToPayment}
+          onOrderSuccess={handleOrderSuccess}
+          onUpdateUser={handleUpdateUser}
+          onGoToDompet={() => {
+            setCheckoutData({ isOpen: false, source: 'single', items: [], initialVoucher: null });
+            handleSwitchTab('profile');
+          }}
+          onShowToast={showToast}
+        />
 
-      {/* Cart Drawer */}
-      <CartDrawer
-        isOpen={isCartOpen}
-        onClose={() => setIsCartOpen(false)}
-        items={cartItems}
-        onRemoveItem={handleRemoveCartItem}
-        onCheckout={handleProceedCheckoutFromCart}
-      />
+        {/* Cart Drawer */}
+        <CartDrawer
+          isOpen={!STORE_CLOSED_CS_ONLY_MODE && isCartOpen}
+          onClose={() => setIsCartOpen(false)}
+          items={cartItems}
+          onRemoveItem={handleRemoveCartItem}
+          onCheckout={handleProceedCheckoutFromCart}
+        />
 
-      {/* Login Gate Modal */}
-      <LoginGateModal
-        isOpen={isLoginOpen}
-        onClose={() => setIsLoginOpen(false)}
-        onLoginSuccess={handleLoginSuccess}
-        onShowToast={showToast}
-      />
+        {/* Login Gate Modal */}
+        <LoginGateModal
+          isOpen={!STORE_CLOSED_CS_ONLY_MODE && isLoginOpen}
+          onClose={() => setIsLoginOpen(false)}
+          onLoginSuccess={handleLoginSuccess}
+          onShowToast={showToast}
+        />
 
-      {/* Pasang Aplikasi Modal (PWA & APK Android) */}
-      <InstallAppModal
-        isOpen={isInstallModalOpen}
-        onClose={() => setIsInstallModalOpen(false)}
-        onShowToast={showToast}
-      />
+        {/* Pasang Aplikasi Modal (PWA & APK Android) */}
+        <InstallAppModal
+          isOpen={!STORE_CLOSED_CS_ONLY_MODE && isInstallModalOpen}
+          onClose={() => setIsInstallModalOpen(false)}
+          onShowToast={showToast}
+        />
 
-      {/* Menu Tombol Mengambang Setting di Atas CS: Cara Order, FAQ & Testimoni Pelanggan */}
-      <QuickSettingMenu
-        activeTab={activeTab}
-        onSwitchTab={handleSwitchTab}
-        onOpenTopUp={() => handleSwitchTab('topup')}
-        onOpenInstall={() => setIsInstallModalOpen(true)}
-        authUser={authUser}
-      />
+        {/* Menu Tombol Mengambang Setting di Atas CS: Cara Order, FAQ & Testimoni Pelanggan */}
+        <QuickSettingMenu
+          activeTab={activeTab}
+          onSwitchTab={handleSwitchTab}
+          onOpenTopUp={() => handleSwitchTab('topup')}
+          onOpenInstall={() => setIsInstallModalOpen(true)}
+          authUser={authUser}
+        />
 
-      {/* Top Up Game & E-Wallet Modal */}
-      <TopUpModal
-        isOpen={isTopUpOpen}
-        onClose={() => setIsTopUpOpen(false)}
-        onShowToast={showToast}
-        authUser={authUser}
-        isBanned={isCurrentBanned}
-        onOpenLogin={() => setIsLoginOpen(true)}
-        onOpenBannedModal={() => setIsBannedModalOpen(true)}
-        onAddToCart={handleAddToCart}
-        onProceedCheckout={handleProceedCheckoutFromModal}
-      />
+        {/* Top Up Game & E-Wallet Modal */}
+        <TopUpModal
+          isOpen={!STORE_CLOSED_CS_ONLY_MODE && isTopUpOpen}
+          onClose={() => setIsTopUpOpen(false)}
+          onShowToast={showToast}
+          authUser={authUser}
+          isBanned={isCurrentBanned}
+          onOpenLogin={() => setIsLoginOpen(true)}
+          onOpenBannedModal={() => setIsBannedModalOpen(true)}
+          onAddToCart={handleAddToCart}
+          onProceedCheckout={handleProceedCheckoutFromModal}
+        />
 
-      {/* Gemini AI Customer Service Chat Widget */}
+        {/* Itemku Mobile Bottom Navigation Bar (Khusus Tampilan HP / Mobile) */}
+        <MobileBottomNav
+          activeTab={activeTab}
+          onSwitchTab={handleSwitchTab}
+          cartCount={cartItems.length}
+          onOpenCart={handleOpenCart}
+          authUser={authUser}
+          onOpenLogin={() => setIsLoginOpen(true)}
+        />
+      </div>
+
+      {/* Gemini AI Customer Service Chat Widget (Tetap aktif 24 jam saat website ditutup sementara) */}
       <CsChatWidget
         products={products}
         authUser={authUser}
         cartItems={cartItems}
         onShowToast={showToast}
-        isBanned={isCurrentBanned}
-        onOpenLogin={() => setIsLoginOpen(true)}
-        onOpenBannedModal={() => setIsBannedModalOpen(true)}
+        isBanned={STORE_CLOSED_CS_ONLY_MODE ? false : isCurrentBanned}
+        onOpenLogin={STORE_CLOSED_CS_ONLY_MODE ? undefined : () => setIsLoginOpen(true)}
+        onOpenBannedModal={STORE_CLOSED_CS_ONLY_MODE ? undefined : () => setIsBannedModalOpen(true)}
+        isStoreClosed={STORE_CLOSED_CS_ONLY_MODE}
+        openTrigger={csOpenTrigger}
+        elevateAboveClosed={STORE_CLOSED_CS_ONLY_MODE && !showIntro && !isStopBullyingOpen}
       />
 
       {/* Toast Notifications */}
@@ -1537,21 +1595,21 @@ function StorefrontApp() {
 
       {/* Banned Sanksi Notice Modal */}
       <BannedNoticeModal
-        banInfo={isBannedModalOpen ? bannedInfo : null}
+        banInfo={!STORE_CLOSED_CS_ONLY_MODE && isBannedModalOpen ? bannedInfo : null}
         onClose={() => setIsBannedModalOpen(false)}
         onLogout={handleLogout}
       />
 
       {/* Unbanned Notice Modal: Akun Anda Tidak Di-banned Lagi */}
       <UnbannedNoticeModal
-        isOpen={Boolean(unbannedNoticeData)}
+        isOpen={!STORE_CLOSED_CS_ONLY_MODE && Boolean(unbannedNoticeData)}
         userName={unbannedNoticeData?.name || authUser?.name}
         onClose={() => setUnbannedNoticeData(null)}
       />
 
       {/* Popup Dialog Kiriman Notifikasi Admin (Sukses / Ditolak) */}
       <OrderNotificationModal
-        isOpen={Boolean(activeOrderAlert)}
+        isOpen={!STORE_CLOSED_CS_ONLY_MODE && Boolean(activeOrderAlert)}
         order={activeOrderAlert}
         onClose={() => setActiveOrderAlert(null)}
         onOpenOrderDetail={(order) => {
@@ -1563,26 +1621,37 @@ function StorefrontApp() {
 
       {/* Modal Catatan & Pengumuman Khusus dari Admin dengan Tombol Continue */}
       <UserNoticeModal
-        isOpen={Boolean(activeUserNotice)}
+        isOpen={!STORE_CLOSED_CS_ONLY_MODE && Boolean(activeUserNotice)}
         notice={activeUserNotice}
         onContinue={handleContinueNotice}
       />
 
       {/* Jendela Notifikasi Stop Bullying & Anti-Perundungan (muncul setelah intro logo selesai) */}
       <StopBullyingNoticeModal
-        isOpen={!showIntro && isStopBullyingOpen && !isBannedModalOpen && !activeUserNotice && activeTab !== 'pembayaran'}
-        onClose={() => setIsStopBullyingOpen(false)}
+        isOpen={
+          !showIntro &&
+          isStopBullyingOpen &&
+          (STORE_CLOSED_CS_ONLY_MODE || (!isBannedModalOpen && !activeUserNotice && activeTab !== 'pembayaran'))
+        }
+        onClose={() => {
+          setIsStopBullyingOpen(false);
+          if (STORE_CLOSED_CS_ONLY_MODE) {
+            setIsClosedNoticeOpen(true);
+          }
+        }}
       />
 
-      {/* Itemku Mobile Bottom Navigation Bar (Khusus Tampilan HP / Mobile) */}
-      <MobileBottomNav
-        activeTab={activeTab}
-        onSwitchTab={handleSwitchTab}
-        cartCount={cartItems.length}
-        onOpenCart={handleOpenCart}
-        authUser={authUser}
-        onOpenLogin={() => setIsLoginOpen(true)}
-      />
+      {/* Jendela Kedua: Website Ditutup Sementara — Semua Fitur Nonaktif Kecuali CS AI 24 Jam */}
+      {STORE_CLOSED_CS_ONLY_MODE && (
+        <StoreClosedNotice
+          isOpen={!showIntro && !isStopBullyingOpen && isClosedNoticeOpen}
+          onClose={() => setIsClosedNoticeOpen(false)}
+          onOpenCsChat={() => {
+            setIsClosedNoticeOpen(false);
+            setCsOpenTrigger((n) => n + 1);
+          }}
+        />
+      )}
     </>
   );
 }
