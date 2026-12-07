@@ -3,6 +3,7 @@ import AnnouncementBar from './components/AnnouncementBar';
 import IntroSplashScreen from './components/IntroSplashScreen';
 import Navbar from './components/Navbar';
 import Hero from './components/Hero';
+import TrustBarSection from './components/TrustBarSection';
 import ItemkuCategoryGrid from './components/ItemkuCategoryGrid';
 import FlashDeals from './components/FlashDeals';
 import ProductCatalog from './components/ProductCatalog';
@@ -85,7 +86,8 @@ import {
 // Website dibuka kembali normal (ubah ke true jika suatu saat ingin ditutup penuh tanpa fitur apa pun)
 const WEBSITE_TEMPORARILY_CLOSED = false;
 // Mode penutupan sementara: Intro Logo -> Popup Stop Bullying -> Popup Website Tutup -> Semua tombol nonaktif KECUALI CS Chaiz AI aktif 24 jam
-const STORE_CLOSED_CS_ONLY_MODE = true;
+// Saat ini dinonaktifkan (false) agar website di localhost terbuka penuh untuk pembaruan
+const STORE_CLOSED_CS_ONLY_MODE = false;
 
 function StorefrontApp() {
   // Product Database & Realtime Stock State
@@ -1424,7 +1426,19 @@ function StorefrontApp() {
           />
         ) : (
           <>
-            <Hero onSwitchTab={handleSwitchTab} />
+            <Hero
+              products={products}
+              onOpenProductModal={(prod) => setModalProduct(prod)}
+              onSwitchTab={handleSwitchTab}
+            />
+
+            {/* Promo Flash Deals / Rekomendasi Sale Hari Ini (posisi atas tepat di bawah Banner) */}
+            <FlashDeals
+              products={products}
+              onOpenProductModal={(prod) => setModalProduct(prod)}
+              onSwitchTab={handleSwitchTab}
+              onShowToast={showToast}
+            />
 
             {/* Menu Kategori Ikon Populer Ala Itemku */}
             <ItemkuCategoryGrid
@@ -1440,13 +1454,8 @@ function StorefrontApp() {
               onSwitchTab={handleSwitchTab}
             />
 
-            {/* Promo Flash Deals Hari Ini Ala Itemku */}
-            <FlashDeals
-              products={products}
-              onOpenProductModal={(prod) => setModalProduct(prod)}
-              onSwitchTab={handleSwitchTab}
-              onShowToast={showToast}
-            />
+            {/* Baris 4 Kartu Keunggulan Utama (posisi di bawah menggantikan FlashDeals) */}
+            <TrustBarSection />
 
             <ProductCatalog
               products={products}
@@ -1493,7 +1502,16 @@ function StorefrontApp() {
 
         {/* Product Selection Modal */}
         <ProductModal
-          product={modalProduct ? (products.find((p) => p.id === modalProduct.id) || modalProduct) : null}
+          product={
+            modalProduct
+              ? modalProduct.isCustomPromo
+                ? {
+                    ...modalProduct,
+                    stock: products.find((p) => p.id === modalProduct.id)?.stock ?? modalProduct.stock
+                  }
+                : products.find((p) => p.id === modalProduct.id) || modalProduct
+              : null
+          }
           isOpen={!STORE_CLOSED_CS_ONLY_MODE && !!modalProduct}
           onClose={() => setModalProduct(null)}
           onAddToCart={handleAddToCart}

@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { formatRupiah } from '../utils/format';
 
 export default function FlashDeals({
@@ -8,27 +8,96 @@ export default function FlashDeals({
   onShowToast
 }) {
   const gridRef = useRef(null);
+  const trackRef = useRef(null);
+  const [scrollMeta, setScrollMeta] = useState({
+    canScroll: true,
+    thumbWidthPct: 82,
+    thumbLeftPct: 0,
+    atStart: true,
+    atEnd: false
+  });
+
+  const syncScrollMeta = useCallback(() => {
+    const el = gridRef.current;
+    if (!el) return;
+    const { scrollLeft, scrollWidth, clientWidth } = el;
+    const maxScroll = Math.max(0, scrollWidth - clientWidth);
+    if (maxScroll <= 4) {
+      setScrollMeta({
+        canScroll: false,
+        thumbWidthPct: 100,
+        thumbLeftPct: 0,
+        atStart: true,
+        atEnd: true
+      });
+      return;
+    }
+
+    const ratioVisible = Math.max(0.2, Math.min(0.92, clientWidth / scrollWidth));
+    const widthPct = Math.round(ratioVisible * 1000) / 10;
+    const progress = Math.max(0, Math.min(1, scrollLeft / maxScroll));
+    const leftPct = progress * (100 - widthPct);
+
+    setScrollMeta({
+      canScroll: true,
+      thumbWidthPct: widthPct,
+      thumbLeftPct: leftPct,
+      atStart: scrollLeft <= 6,
+      atEnd: scrollLeft >= maxScroll - 6
+    });
+  }, []);
+
+  useEffect(() => {
+    syncScrollMeta();
+    const timer = setTimeout(syncScrollMeta, 120);
+    window.addEventListener('resize', syncScrollMeta);
+    let ro = null;
+    if (typeof ResizeObserver !== 'undefined' && gridRef.current) {
+      ro = new ResizeObserver(syncScrollMeta);
+      ro.observe(gridRef.current);
+    }
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('resize', syncScrollMeta);
+      if (ro) ro.disconnect();
+    };
+  }, [syncScrollMeta, products.length]);
 
   const handleScroll = (direction) => {
-    if (!gridRef.current) return;
-    const { scrollLeft, scrollWidth, clientWidth } = gridRef.current;
+    const el = gridRef.current;
+    if (!el) return;
+    const { scrollLeft, scrollWidth, clientWidth } = el;
+    const maxScroll = Math.max(0, scrollWidth - clientWidth);
+    const step = Math.max(240, Math.round(clientWidth * 0.55));
+
     if (direction === 'left') {
-      if (scrollLeft <= 20) {
-        gridRef.current.scrollTo({ left: scrollWidth, behavior: 'smooth' });
+      if (scrollLeft <= 12) {
+        el.scrollTo({ left: maxScroll, behavior: 'smooth' });
       } else {
-        gridRef.current.scrollBy({ left: -260, behavior: 'smooth' });
+        el.scrollBy({ left: -step, behavior: 'smooth' });
       }
     } else {
-      if (scrollLeft + clientWidth >= scrollWidth - 20) {
-        gridRef.current.scrollTo({ left: 0, behavior: 'smooth' });
+      if (scrollLeft >= maxScroll - 12) {
+        el.scrollTo({ left: 0, behavior: 'smooth' });
       } else {
-        gridRef.current.scrollBy({ left: 260, behavior: 'smooth' });
+        el.scrollBy({ left: step, behavior: 'smooth' });
       }
     }
   };
 
-  // 6 Item Rekomendasi Sale Pilihan Sesuai Permintaan:
-  // 1. Canva, 2. Gemini, 3. Alight Motion, 4. Viu, 5. Top Up Robux, 6. Top Up Steam
+  const scrollToTrackClientX = (clientX) => {
+    const el = gridRef.current;
+    const track = trackRef.current;
+    if (!el || !track) return;
+    const rect = track.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    el.scrollTo({ left: ratio * maxScroll, behavior: 'smooth' });
+  };
+
+  // 7 Item Rekomendasi Sale Pilihan dalam 1 baris sejajar (bisa digeser kanan-kiri termasuk Steam):
+  // 1. Canva, 2. Gemini, 3. Alight Motion, 4. Viu, 5. Top Up MLBB, 6. Top Up Robux, 7. Top Up Steam
   const canvaProd = products.find((p) => p.id === 'canva-pro');
   const geminiProd = products.find((p) => p.id === 'gemini-advanced');
   const alightProd = products.find((p) => p.id === 'alight-motion');
@@ -131,6 +200,9 @@ export default function FlashDeals({
           </div>
 
           <div className="itemku-flash-nav-controls">
+            <span className="itemku-flash-swipe-hint">
+              <i className="fa-solid fa-left-right"></i> Geser
+            </span>
             <button
               type="button"
               className="btn-flash-nav prev"
@@ -163,7 +235,11 @@ export default function FlashDeals({
             <i className="fa-solid fa-chevron-left"></i>
           </button>
 
-          <div className="itemku-flash-grid" ref={gridRef}>
+          <div
+            className="itemku-flash-grid"
+            ref={gridRef}
+            onScroll={syncScrollMeta}
+          >
             {flashProducts.map((prod) => {
               const discountPct = prod.oldPrice && prod.currentPrice
                 ? Math.round(((prod.oldPrice - prod.currentPrice) / prod.oldPrice) * 100)
@@ -261,6 +337,29 @@ export default function FlashDeals({
           >
             <i className="fa-solid fa-chevron-right"></i>
           </button>
+
+          {/* Garis Indikator Geser Horizontal (muncul jelas di laptop & mobile) */}
+          <div className="itemku-flash-scroll-bar-wrap">
+            <div
+              ref={trackRef}
+              className="itemku-flash-scroll-track"
+              role="scrollbar"
+              aria-label="Garis geser Rekomendasi Sale"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(scrollMeta.thumbLeftPct)}
+              onClick={(e) => scrollToTrackClientX(e.clientX)}
+              title="Klik garis untuk menggeser daftar promo"
+            >
+              <div
+                className="itemku-flash-scroll-thumb"
+                style={{
+                  width: `${scrollMeta.thumbWidthPct}%`,
+                  left: `${scrollMeta.thumbLeftPct}%`
+                }}
+              ></div>
+            </div>
+          </div>
         </div>
       </div>
     </section>

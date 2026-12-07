@@ -1642,7 +1642,7 @@ export default function UserProfilePage({
                     <span className="sec-label">
                       <i className="fa-solid fa-user-shield text-cyan"></i> Login Username &amp; Password:
                     </span>
-                    <strong className="sec-val" style={{ color: authUser.usernameVerified ? '#34d399' : '#fbbf24' }}>
+                    <strong className={`sec-val ${authUser.usernameVerified ? 'sec-val-verified' : 'sec-val-unverified'}`}>
                       {authUser.usernameVerified ? `Aktif (@${displayUsername})` : 'Belum Diverifikasi'}
                     </strong>
                   </div>
@@ -2642,28 +2642,19 @@ export default function UserProfilePage({
                   </div>
 
                   {/* Rincian Pembayaran Top Up dengan Pajak 100 */}
-                  <div className="topup-fee-summary-card" style={{
-                    background: 'rgba(15, 23, 42, 0.65)',
-                    border: '1px solid rgba(56, 189, 248, 0.25)',
-                    borderRadius: '12px',
-                    padding: '14px 16px',
-                    margin: '16px 0',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '8px'
-                  }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', color: '#94a3b8' }}>
+                  <div className="topup-fee-summary-card">
+                    <div className="topup-fee-row">
                       <span>Nominal Saldo Masuk:</span>
-                      <strong style={{ color: '#fff' }}>Rp {activeNominal.toLocaleString('id-ID')}</strong>
+                      <strong className="topup-fee-val">Rp {activeNominal.toLocaleString('id-ID')}</strong>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', color: '#94a3b8' }}>
+                    <div className="topup-fee-row">
                       <span>Pajak / Biaya Sistem:</span>
-                      <strong style={{ color: '#38bdf8' }}>+ Rp {PAJAK_TOPUP.toLocaleString('id-ID')}</strong>
+                      <strong className="topup-fee-tax">+ Rp {PAJAK_TOPUP.toLocaleString('id-ID')}</strong>
                     </div>
-                    <div style={{ height: '1px', background: 'rgba(255, 255, 255, 0.1)', margin: '4px 0' }}></div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: '0.9rem', color: '#fff', fontWeight: 700 }}>Total Pembayaran:</span>
-                      <strong style={{ fontSize: '1.25rem', color: '#34d399', fontFamily: 'Outfit, sans-serif' }}>
+                    <div className="topup-fee-divider"></div>
+                    <div className="topup-fee-total-row">
+                      <span className="topup-fee-total-label">Total Pembayaran:</span>
+                      <strong className="topup-fee-grand">
                         Rp {totalPayableWithTax.toLocaleString('id-ID')}
                       </strong>
                     </div>
@@ -2704,7 +2695,7 @@ export default function UserProfilePage({
                           <i className="fa-solid fa-circle-check qris-verified-icon" title="Verified Merchant"></i>
                         </div>
                       </div>
-                      <span style={{ fontSize: '0.7rem', color: '#94a3b8', letterSpacing: '0.04em' }}>
+                      <span className="qris-nmid-tag">
                         NMID: ID1026479345864 (JansPayment)
                       </span>
                     </div>
@@ -2712,41 +2703,20 @@ export default function UserProfilePage({
                     {/* QR Code Canvas */}
                     <div className="qris-canvas-wrapper" style={{ minHeight: '260px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
                       {isGeneratingTopUpQris ? (
-                        <div style={{ padding: '60px 20px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px' }}>
-                          <i className="fa-solid fa-spinner fa-spin" style={{ fontSize: '2.5rem', color: '#38bdf8' }}></i>
-                          <strong style={{ color: '#fff', fontSize: '0.95rem' }}>Menghubungkan ke Server JansPayment...</strong>
-                          <span style={{ color: '#94a3b8', fontSize: '0.78rem' }}>Membuat barcode QRIS resmi realtime dengan deteksi otomatis</span>
+                        <div className="qris-loading-state">
+                          <i className="fa-solid fa-spinner fa-spin qris-loading-spinner"></i>
+                          <strong className="qris-loading-title">Menghubungkan ke Server JansPayment...</strong>
+                          <span className="qris-loading-sub">Membuat barcode QRIS resmi realtime dengan deteksi otomatis</span>
                         </div>
                       ) : isTopUpExpired ? (
-                        <div className="qris-expired-box" style={{
-                          padding: '32px 20px',
-                          textAlign: 'center',
-                          background: 'rgba(239, 68, 68, 0.08)',
-                          borderRadius: '16px',
-                          border: '2px dashed rgba(239, 68, 68, 0.45)',
-                          margin: '0 auto',
-                          width: '100%',
-                          maxWidth: '320px'
-                        }}>
-                          <div style={{
-                            width: '64px',
-                            height: '64px',
-                            borderRadius: '50%',
-                            background: 'rgba(239, 68, 68, 0.18)',
-                            color: '#f87171',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontSize: '1.9rem',
-                            margin: '0 auto 12px',
-                            boxShadow: '0 0 20px rgba(239, 68, 68, 0.3)'
-                          }}>
+                        <div className="qris-expired-box">
+                          <div className="qris-expired-icon">
                             <i className="fa-solid fa-hourglass-end"></i>
                           </div>
-                          <h4 style={{ color: '#f87171', fontWeight: 800, fontSize: '1.15rem', marginBottom: '6px' }}>
+                          <h4 className="qris-expired-title">
                             QRIS HANGUS (6 MENIT HABIS)
                           </h4>
-                          <p style={{ color: '#cbd5e1', fontSize: '0.82rem', lineHeight: 1.5, marginBottom: '16px' }}>
+                          <p className="qris-expired-desc">
                             Batas waktu pembayaran <strong>6 menit</strong> telah habis. Barcode QRIS ini dinonaktifkan demi keamanan. Silakan buat sesi QRIS baru.
                           </p>
                           <button
@@ -2830,11 +2800,11 @@ export default function UserProfilePage({
                     {/* Total Tagihan Transfer dengan Tombol Salin */}
                     <div className="qris-amount-card">
                       <div className="qris-amount-info">
-                        <span style={{ fontSize: '0.76rem', color: '#94a3b8' }}>Total Nominal Scan QRIS (Persis):</span>
-                        <strong style={{ fontSize: '1.25rem', color: isTopUpExpired ? '#94a3b8' : '#34d399' }}>
+                        <span className="qris-amount-caption">Total Nominal Scan QRIS (Persis):</span>
+                        <strong className={`qris-amount-total ${isTopUpExpired ? 'is-expired' : ''}`}>
                           Rp {Number(topUpJansData?.amount || activeNominal).toLocaleString('id-ID')}
                         </strong>
-                        <div style={{ fontSize: '0.74rem', color: '#38bdf8', marginTop: '3px', fontWeight: 600 }}>
+                        <div className="qris-amount-credit">
                           <i className="fa-solid fa-coins"></i> Saldo Dompet Masuk: Rp {Number(topUpJansData?.creditAmount || activeNominal).toLocaleString('id-ID')} PAS
                         </div>
                       </div>
@@ -2996,51 +2966,41 @@ export default function UserProfilePage({
                   }}>
                     <i className="fa-solid fa-circle-check"></i>
                   </div>
-                  <h3 style={{ fontSize: '1.35rem', fontWeight: 800, color: '#fff', marginBottom: '6px' }}>
+                  <h3 className="dep-success-title">
                     Top Up Dompet Berhasil!
                   </h3>
-                  <p style={{ fontSize: '0.88rem', color: '#94a3b8', lineHeight: 1.5, marginBottom: '20px' }}>
-                    Pembayaran Anda telah sukses terverifikasi secara realtime oleh gateway JansPayment. Saldo sebesar <strong style={{ color: '#34d399' }}>{formatRupiah(activeNominal)}</strong> telah otomatis ditambahkan ke dompet akun Anda.
+                  <p className="dep-success-desc">
+                    Pembayaran Anda telah sukses terverifikasi secara realtime oleh gateway JansPayment. Saldo sebesar <strong className="dep-success-highlight">{formatRupiah(activeNominal)}</strong> telah otomatis ditambahkan ke dompet akun Anda.
                   </p>
 
-                  <div className="dep-info-box" style={{
-                    background: 'rgba(15, 23, 42, 0.65)',
-                    border: '1px solid rgba(16, 185, 129, 0.3)',
-                    borderRadius: '12px',
-                    padding: '16px',
-                    textAlign: 'left',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '10px',
-                    marginBottom: '22px'
-                  }}>
-                    <div className="dep-info-row" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
-                      <span style={{ color: '#94a3b8' }}>Nominal Saldo Masuk:</span>
-                      <strong style={{ color: '#34d399', fontWeight: 800 }}>+ {formatRupiah(activeNominal)}</strong>
+                  <div className="dep-info-box">
+                    <div className="dep-info-row">
+                      <span>Nominal Saldo Masuk:</span>
+                      <strong className="dep-info-credit">+ {formatRupiah(activeNominal)}</strong>
                     </div>
-                    <div className="dep-info-row" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
-                      <span style={{ color: '#94a3b8' }}>Pajak Sistem:</span>
-                      <strong style={{ color: '#38bdf8' }}>Rp {PAJAK_TOPUP.toLocaleString('id-ID')}</strong>
+                    <div className="dep-info-row">
+                      <span>Pajak Sistem:</span>
+                      <strong className="dep-info-tax">Rp {PAJAK_TOPUP.toLocaleString('id-ID')}</strong>
                     </div>
-                    <div className="dep-info-row" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
-                      <span style={{ color: '#94a3b8' }}>Total yang Dibayar:</span>
-                      <strong style={{ color: '#fff' }}>Rp {Number(topUpJansData?.amount || totalPayableWithTax).toLocaleString('id-ID')}</strong>
+                    <div className="dep-info-row">
+                      <span>Total yang Dibayar:</span>
+                      <strong className="dep-info-paid">Rp {Number(topUpJansData?.amount || totalPayableWithTax).toLocaleString('id-ID')}</strong>
                     </div>
-                    <div style={{ height: '1px', background: 'rgba(255, 255, 255, 0.1)', margin: '4px 0' }}></div>
-                    <div className="dep-info-row" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ color: '#cbd5e1', fontWeight: 700 }}>Total Saldo Dompet Baru:</span>
-                      <strong style={{ color: '#22d3ee', fontSize: '1.25rem', fontFamily: 'Outfit, sans-serif' }}>
+                    <div className="dep-info-divider"></div>
+                    <div className="dep-info-row dep-info-total-row">
+                      <span className="dep-info-total-label">Total Saldo Dompet Baru:</span>
+                      <strong className="dep-info-total-val">
                         Rp {Number(newCalculatedBalance !== null ? newCalculatedBalance : ((authUser.chaizMoney || 0) + activeNominal)).toLocaleString('id-ID')}
                       </strong>
                     </div>
-                    <div className="dep-info-row" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', marginTop: '4px' }}>
-                      <span style={{ color: '#94a3b8' }}>Metode Pembayaran:</span>
-                      <span style={{ color: '#38bdf8', fontWeight: 600 }}>QRIS JansPayment (Otomatis)</span>
+                    <div className="dep-info-row dep-info-meta-row">
+                      <span>Metode Pembayaran:</span>
+                      <span className="dep-info-method">QRIS JansPayment (Otomatis)</span>
                     </div>
-                    <div className="dep-info-row" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem' }}>
-                      <span style={{ color: '#94a3b8' }}>Status Transaksi:</span>
-                      <span style={{ color: '#10b981', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                        <i className="fa-solid fa-circle-check"></i> Lunas & Berhasil
+                    <div className="dep-info-row dep-info-meta-row">
+                      <span>Status Transaksi:</span>
+                      <span className="dep-info-status">
+                        <i className="fa-solid fa-circle-check"></i> Lunas &amp; Berhasil
                       </span>
                     </div>
                   </div>
@@ -3483,18 +3443,10 @@ export default function UserProfilePage({
                 </div>
 
                 {/* Box Data Kredensial Pengiriman Otomatis */}
-                <div style={{
-                  background: '#f8fafc',
-                  border: '1px dashed #cbd5e1',
-                  borderRadius: '12px',
-                  padding: '14px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '10px'
-                }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div className="seller-cred-form-box">
+                  <div className="seller-cred-form-header">
                     <i className="fa-solid fa-key text-orange"></i>
-                    <strong style={{ fontSize: '0.88rem', color: '#0f172a' }}>
+                    <strong>
                       Data Kredensial Akun (Otomatis Dikirim saat Dibeli)
                     </strong>
                   </div>

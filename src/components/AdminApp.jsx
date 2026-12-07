@@ -6324,7 +6324,7 @@ export default function AdminApp() {
                             {/* Nominal & Gateway */}
                             <td>
                               <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                                <strong style={{ fontSize: '1.08rem', color: '#22d3ee', fontWeight: 800 }}>
+                                <strong style={{ fontSize: '1.08rem', color: 'var(--admin-cyan-light, #22d3ee)', fontWeight: 800 }}>
                                   + Rp {Number(dep.amount || 0).toLocaleString('id-ID')}
                                 </strong>
                                 {dep.gateway === 'janspayment' ? (
@@ -6337,7 +6337,7 @@ export default function AdminApp() {
                                   </span>
                                 )}
                                 {isApproved && dep.creditedAmount && dep.creditedAmount !== dep.amount && (
-                                  <span style={{ fontSize: '0.74rem', color: '#34d399', fontWeight: 600 }}>
+                                  <span style={{ fontSize: '0.74rem', color: 'var(--dash-emerald, #34d399)', fontWeight: 600 }}>
                                     <i className="fa-solid fa-check"></i> Masuk: Rp {Number(dep.creditedAmount).toLocaleString('id-ID')}
                                   </span>
                                 )}
@@ -6361,15 +6361,15 @@ export default function AdminApp() {
                                 </button>
                               ) : dep.gateway === 'janspayment' ? (
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                                  <span style={{ fontSize: '0.74rem', color: '#34d399', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                  <span style={{ fontSize: '0.74rem', color: 'var(--dash-emerald, #34d399)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                                     <i className="fa-solid fa-shield-check"></i> Gateway Otomatis
                                   </span>
-                                  <span style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
+                                  <span style={{ fontSize: '0.68rem', color: 'var(--dash-text-muted, #94a3b8)' }}>
                                     NMID JansPay
                                   </span>
                                 </div>
                               ) : (
-                                <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Tidak ada foto</span>
+                                <span style={{ fontSize: '0.75rem', color: 'var(--dash-text-muted, #94a3b8)' }}>Tidak ada foto</span>
                               )}
                             </td>
 
@@ -6382,12 +6382,12 @@ export default function AdminApp() {
                                 {isPending ? 'Menunggu' : isApproved ? 'Lunas / Berhasil' : 'Ditolak'}
                               </span>
                               {isApproved && dep.approvedBy && (
-                                <div style={{ fontSize: '0.7rem', color: '#94a3b8', marginTop: '2px' }}>
+                                <div style={{ fontSize: '0.7rem', color: 'var(--dash-text-muted, #94a3b8)', marginTop: '2px' }}>
                                   oleh: {dep.approvedBy}
                                 </div>
                               )}
                               {isRejected && dep.rejectReason && (
-                                <div style={{ fontSize: '0.7rem', color: '#f87171', marginTop: '2px' }}>
+                                <div style={{ fontSize: '0.7rem', color: 'var(--dash-rose, #f87171)', marginTop: '2px' }}>
                                   Alasan: {dep.rejectReason}
                                 </div>
                               )}
@@ -6417,7 +6417,7 @@ export default function AdminApp() {
                                   </button>
                                 </div>
                               ) : (
-                                <span style={{ fontSize: '0.78rem', color: '#64748b', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                <span style={{ fontSize: '0.78rem', color: 'var(--dash-text-muted, #64748b)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                                   <i className="fa-solid fa-circle-check text-success"></i> Selesai Diproses
                                 </span>
                               )}
@@ -9568,11 +9568,11 @@ export default function AdminApp() {
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '6px' }}>
-                    <label className="account-field-label" style={{ margin: 0, color: '#ffffff', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <label className="account-field-label" style={{ margin: 0, color: 'var(--dash-text, #ffffff)', display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <i className="fa-solid fa-camera-retro text-cyan" style={{ fontSize: '15px' }}></i>
                       <span>Unggah Foto Bukti / Screenshot Pengiriman (Opsional):</span>
                     </label>
-                    <span style={{ fontSize: '11px', color: '#38bdf8', background: 'rgba(56, 189, 248, 0.15)', border: '1px solid rgba(56, 189, 248, 0.3)', padding: '2px 8px', borderRadius: '6px', fontWeight: 600 }}>
+                    <span style={{ fontSize: '11px', color: 'var(--dash-sky, #38bdf8)', background: 'rgba(56, 189, 248, 0.15)', border: '1px solid rgba(56, 189, 248, 0.3)', padding: '2px 8px', borderRadius: '6px', fontWeight: 600 }}>
                       Otomatis Terkirim ke Pelanggan
                     </span>
                   </div>
@@ -9583,7 +9583,7 @@ export default function AdminApp() {
                         display: 'flex',
                         alignItems: 'center',
                         gap: '14px',
-                        background: 'rgba(15, 23, 42, 0.85)',
+                        background: 'var(--dash-surface-subtle, rgba(15, 23, 42, 0.85))',
                         border: '1px solid rgba(16, 185, 129, 0.45)',
                         borderRadius: '10px',
                         padding: '12px 14px'
@@ -9603,14 +9603,14 @@ export default function AdminApp() {
                         }}
                       />
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <strong style={{ color: '#ffffff', fontSize: '13px', display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <strong style={{ color: 'var(--dash-text, #ffffff)', fontSize: '13px', display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {fulfillProofPhoto.name}
                         </strong>
-                        <div style={{ fontSize: '11.5px', color: '#34d399', marginTop: '3px', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                        <div style={{ fontSize: '11.5px', color: 'var(--dash-emerald, #34d399)', marginTop: '3px', display: 'flex', alignItems: 'center', gap: '5px' }}>
                           <i className="fa-solid fa-circle-check"></i>
                           <span>Foto berhasil diunggah ({fulfillProofPhoto.size})</span>
                         </div>
-                        <small style={{ color: '#94a3b8', fontSize: '11px' }}>
+                        <small style={{ color: 'var(--dash-text-muted, #94a3b8)', fontSize: '11px' }}>
                           Foto ini akan tampil di menu rincian transaksi pembeli.
                         </small>
                       </div>

@@ -11,54 +11,76 @@ export default function ProductCard({
   const isUnreleased = !!product.isUnreleased;
   const isOutOfStock = !isUnreleased && product.stock === 0;
   const hasMultiplePrices = product.durations && product.durations.length > 1;
+  const sellerName = product.sellerStoreName || 'ChaizStore Official';
 
   const cleanSubnote = product.priceNote
-    ? String(product.priceNote).replace(/^Mulai\s+Rp\s*[\d.]+\s*/i, '').trim()
+    ? String(product.priceNote)
+        .replace(/^Mulai\s+Rp\s*[\d.]+\s*/i, '')
+        .replace(/^\(|\)$/g, '')
+        .trim()
     : '';
+
+  const showDiscount = !isUnreleased && !isOutOfStock && product.oldPrice && product.currentPrice && product.oldPrice > product.currentPrice;
+  const discountPercent = showDiscount
+    ? Math.round(((product.oldPrice - product.currentPrice) / product.oldPrice) * 100)
+    : null;
+
+  const variantNote =
+    !isUnreleased && !isOutOfStock
+      ? cleanSubnote || (hasMultiplePrices ? `${product.durations.length} Paket` : '')
+      : '';
 
   let priceHtml = null;
   if (isUnreleased) {
     priceHtml = (
-      <span className="itemku-status-price itemku-status-sealed">
-        <i className="fa-solid fa-lock"></i> Segel Belum Rilis
-      </span>
+      <>
+        <div className="itemku-price-top-row">
+          <span className="price-label-sub">Status Rilis</span>
+        </div>
+        <span className="itemku-status-price itemku-status-sealed">
+          <i className="fa-solid fa-lock"></i> Segel Belum Rilis
+        </span>
+      </>
     );
   } else if (isOutOfStock) {
     priceHtml = (
-      <span className="itemku-status-price itemku-status-empty">
-        Habis Terjual
-      </span>
+      <>
+        <div className="itemku-price-top-row">
+          <span className="price-label-sub">Ketersediaan</span>
+        </div>
+        <span className="itemku-status-price itemku-status-empty">
+          Habis Terjual
+        </span>
+      </>
     );
   } else if (product.priceNote && !product.currentPrice) {
     priceHtml = (
-      <span className="itemku-curr-price">
-        {product.priceNote}
-      </span>
+      <>
+        <div className="itemku-price-top-row">
+          <span className="price-label-sub">Harga</span>
+        </div>
+        <span className="itemku-curr-price">{product.priceNote}</span>
+      </>
     );
   } else {
     priceHtml = (
-      <div className="itemku-price-stack">
-        {product.oldPrice && (
-          <span className="itemku-old-price">
-            {formatRupiah(product.oldPrice)}
+      <>
+        <div className="itemku-price-top-row">
+          <span className="price-label-sub">
+            {hasMultiplePrices ? 'Mulai dari' : 'Harga'}
           </span>
-        )}
+          {product.oldPrice && (
+            <span className="itemku-old-price">
+              {formatRupiah(product.oldPrice)}
+            </span>
+          )}
+        </div>
         <span className="itemku-curr-price">
           {formatRupiah(product.currentPrice)}
         </span>
-        {cleanSubnote && (
-          <span className="itemku-price-subnote" title={cleanSubnote}>
-            {cleanSubnote}
-          </span>
-        )}
-      </div>
+      </>
     );
   }
-
-  const discountPercent =
-    product.oldPrice && product.currentPrice
-      ? Math.round(((product.oldPrice - product.currentPrice) / product.oldPrice) * 100)
-      : null;
 
   const handleCardClick = () => {
     if (isUnreleased) {
@@ -75,8 +97,8 @@ export default function ProductCard({
     <div
       id={`product-card-${product.id}`}
       className={`product-card itemku-product-card ${isUnreleased ? 'card-unreleased' : ''} ${
-        isHighlighted ? 'highlight-pulse' : ''
-      }`}
+        isOutOfStock ? 'card-out-of-stock' : ''
+      } ${isHighlighted ? 'highlight-pulse' : ''}`}
       onClick={handleCardClick}
     >
       {/* Search Pointer Pin if highlighted */}
@@ -86,7 +108,7 @@ export default function ProductCard({
         </div>
       )}
 
-      {/* Top Media / Thumbnail Ala Itemku */}
+      {/* Top Media / Thumbnail */}
       <div className="itemku-card-thumb-wrap">
         {product.image ? (
           <img
@@ -97,7 +119,7 @@ export default function ProductCard({
           />
         ) : (
           <div
-            className="itemku-card-thumb-fallback"
+            className={`itemku-card-thumb-fallback ${isUnreleased ? 'is-sealed-thumb' : ''}`}
             style={{ color: product.iconColor || '#0066FF' }}
           >
             <i className={product.icon || 'fa-solid fa-box'}></i>
@@ -106,13 +128,11 @@ export default function ProductCard({
 
         {/* Badges on Thumbnail */}
         <div className="itemku-card-top-badges">
-          <span className="itemku-badge-instant">
-            <i className="fa-solid fa-bolt"></i> Instan
+          <span className={`itemku-badge-instant ${isOutOfStock ? 'is-muted' : ''}`}>
+            <i className="fa-solid fa-bolt"></i> {isUnreleased ? 'Segel' : isOutOfStock ? 'Kosong' : 'Instan'}
           </span>
           {discountPercent && (
-            <span className="itemku-badge-discount">
-              -{discountPercent}%
-            </span>
+            <span className="itemku-badge-discount">-{discountPercent}%</span>
           )}
         </div>
 
@@ -124,26 +144,24 @@ export default function ProductCard({
 
       {/* Body Info */}
       <div className="itemku-card-body">
-        {/* Title */}
+        {/* Title (selalu terkunci rapi maks 2 baris) */}
         <h3 className="itemku-card-title" title={product.name}>
           {product.name}
         </h3>
 
-        {/* Store & Rating */}
+        {/* Store & Rating 1 baris ringkas */}
         <div className="itemku-card-seller">
           <div className="seller-name-row">
-            <span className="seller-name">ChaizStore Official</span>
+            <span className="seller-name" title={sellerName}>{sellerName}</span>
             <i className="fa-solid fa-circle-check text-blue" title="Verified Store"></i>
           </div>
-          <div className="seller-rating-row">
-            <span className="rating-star"><i className="fa-solid fa-star text-warning"></i> 4.9</span>
-            <span className="bullet-dot">•</span>
-            <span className="sold-count">1.2rb+ Terjual</span>
-          </div>
+          <span className="seller-rating-compact">
+            <i className="fa-solid fa-star text-warning"></i> 4.9
+          </span>
         </div>
 
-        {/* Stock status tag */}
-        <div className="itemku-card-stock">
+        {/* Stock & Variant Info Row (1 baris sejajar tinggi tetap) */}
+        <div className="itemku-card-stock-row">
           {isUnreleased ? (
             <span className="stock-tag tag-sealed">
               <i className="fa-solid fa-shield-halved"></i> Segel Resmi
@@ -157,16 +175,17 @@ export default function ProductCard({
               <i className="fa-solid fa-bolt-lightning text-success"></i> Sisa {product.stock} {product.isSteamSpecial ? 'Key' : 'Akun'}
             </span>
           )}
+
+          {variantNote && (
+            <span className="itemku-variant-chip" title={variantNote}>
+              {variantNote}
+            </span>
+          )}
         </div>
 
-        {/* Price & Action */}
+        {/* Price & Full-width Action Button (rapi & sejajar di setiap kartu) */}
         <div className="itemku-card-footer">
-          <div className="itemku-card-price-area">
-            <span className="price-label-sub">
-              {hasMultiplePrices ? 'Mulai dari' : 'Harga'}
-            </span>
-            {priceHtml}
-          </div>
+          <div className="itemku-card-price-area">{priceHtml}</div>
 
           <div className="itemku-card-btn-area" onClick={(e) => e.stopPropagation()}>
             {isUnreleased ? (
@@ -189,6 +208,16 @@ export default function ProductCard({
                 <i className="fa-brands fa-steam"></i>
                 <span>Buka</span>
               </button>
+            ) : isOutOfStock ? (
+              <button
+                type="button"
+                className="btn-itemku-detail"
+                onClick={() => onOpenModal(product)}
+                title="Lihat Detail Produk"
+              >
+                <i className="fa-regular fa-eye"></i>
+                <span>Detail</span>
+              </button>
             ) : (
               <button
                 type="button"
@@ -197,7 +226,7 @@ export default function ProductCard({
                 title="Beli Sekarang"
               >
                 <i className="fa-solid fa-cart-shopping"></i>
-                <span>{isOutOfStock ? 'Detail' : 'Beli'}</span>
+                <span>Beli</span>
               </button>
             )}
           </div>

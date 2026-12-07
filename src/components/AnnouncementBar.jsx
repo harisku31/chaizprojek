@@ -1,21 +1,74 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
+
+const TEXT_ADS = [
+  {
+    badge: 'IKLAN PROMO',
+    text: 'Canva Pro & VIU Premium cuma Rp 3.000/bln • Full Garansi Resmi!'
+  },
+  {
+    badge: 'TERLARIS',
+    text: 'Netflix 4K UHD Rp 30.000 (1 User 1 Profil) • Proses Kilat 1–5 Menit!'
+  },
+  {
+    badge: 'AI & GAME',
+    text: 'Gemini Pro AI mulai Rp 7.000 & Steam Key Original mulai Rp 1.500!'
+  },
+  {
+    badge: 'TOP UP 24 JAM',
+    text: 'Top Up MLBB mulai Rp 5.000 & Robux Roblox Rate Termurah Anti-Banned!'
+  },
+  {
+    badge: 'BEST DEAL',
+    text: 'Alight Motion Pro Rp 3.000 & Duolingo Super mulai Rp 10.000 • Cek Sekarang!'
+  }
+];
 
 export default function AnnouncementBar({
   onOpenInstall,
   onOpenTesti,
   onOpenFaq
 }) {
+  const [adIndex, setAdIndex] = useState(0);
+  const [isPaused, setIsPaused] = useState(false);
+
+  useEffect(() => {
+    const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    if (prefersReducedMotion || isPaused) return;
+
+    const timer = setInterval(() => {
+      setAdIndex((prev) => (prev + 1) % TEXT_ADS.length);
+    }, 5000);
+
+    return () => clearInterval(timer);
+  }, [isPaused]);
+
+  const currentAd = TEXT_ADS[adIndex];
+
+  const handleAdClick = () => {
+    const katalogEl = document.getElementById('katalog');
+    if (katalogEl) {
+      katalogEl.scrollIntoView({ behavior: 'smooth' });
+    }
+  };
+
   return (
     <div className="announcement-bar itemku-top-bar">
       <div className="container announcement-content">
-        <div className="announcement-left">
-          <span className="announcement-badge">
-            <i className="fa-solid fa-shield-halved"></i> Garansi Resmi
+        <button
+          type="button"
+          className="announcement-left announcement-ad-trigger"
+          onClick={handleAdClick}
+          onMouseEnter={() => setIsPaused(true)}
+          onMouseLeave={() => setIsPaused(false)}
+          title="Klik untuk lihat promo di katalog"
+        >
+          <span key={`badge-${adIndex}`} className="announcement-badge announcement-ad-fade">
+            <i className="fa-solid fa-bullhorn"></i> {currentAd.badge}
           </span>
-          <span className="announcement-text">
-            Jual Beli Akun Digital & Game Terpercaya #1 di Indonesia • Proses 1-5 Menit!
+          <span key={`text-${adIndex}`} className="announcement-text announcement-ad-fade">
+            {currentAd.text}
           </span>
-        </div>
+        </button>
 
         <div className="announcement-right">
           {onOpenInstall && (

@@ -62,19 +62,6 @@ export default function IntroSplashScreen({ onFinish, minDurationMs = 2000 }) {
     };
   }, [minDurationMs, onFinish]);
 
-  const handleSkip = () => {
-    if (finishedRef.current) return;
-    finishedRef.current = true;
-    setProgress(100);
-    setStatusText('Selamat Datang di ChaizStore! ✨');
-    setIsExiting(true);
-    setTimeout(() => {
-      setIsVisible(false);
-      document.body.style.overflow = '';
-      if (typeof onFinish === 'function') onFinish();
-    }, 400);
-  };
-
   if (!isVisible) return null;
 
   return (
@@ -122,35 +109,6 @@ export default function IntroSplashScreen({ onFinish, minDurationMs = 2000 }) {
           background: radial-gradient(circle, rgba(147, 51, 234, 0.28) 0%, rgba(15, 23, 42, 0) 70%);
           filter: blur(40px);
           pointer-events: none;
-        }
-
-        /* Skip Button (Solid & Jelas) */
-        .intro-skip-btn {
-          position: absolute;
-          top: 20px;
-          right: 20px;
-          background: #1e293b;
-          border: 1px solid #475569;
-          color: #cbd5e1;
-          font-size: 13px;
-          font-weight: 600;
-          padding: 8px 18px;
-          border-radius: 999px;
-          cursor: pointer;
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          transition: all 0.2s ease;
-          z-index: 10;
-          box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
-        }
-
-        .intro-skip-btn:hover {
-          background: #2e1065;
-          border-color: #a855f7;
-          color: #ffffff;
-          transform: translateY(-1px);
-          box-shadow: 0 6px 18px rgba(168, 85, 247, 0.35);
         }
 
         /* Center Content */
@@ -405,17 +363,6 @@ export default function IntroSplashScreen({ onFinish, minDurationMs = 2000 }) {
 
       {/* Ambient background light */}
       <div className="intro-ambient-1" />
-
-      {/* Tombol Lewati di pojok kanan atas */}
-      <button
-        type="button"
-        className="intro-skip-btn"
-        onClick={handleSkip}
-        title="Langsung masuk ke toko tanpa menunggu"
-      >
-        <i className="fa-solid fa-forward-fast" />
-        <span>Lewati</span>
-      </button>
 
       {/* Konten Tengah: Logo ChaizStore, Nama, Subtitle, & Loading Bar */}
       <div className="intro-center-box">
