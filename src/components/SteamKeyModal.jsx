@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { formatRupiah } from '../utils/format';
+import { STORE_CLOSURE_CONFIG, notifyPurchaseClosed } from '../data/config';
 
 export const STEAM_KEY_PACKAGES = [
   {
@@ -54,7 +55,8 @@ export default function SteamKeyModal({
   onShowToast,
   onAddToCart,
   onProceedCheckout,
-  initialKeyId = 'original'
+  initialKeyId = 'original',
+  isPurchaseClosed = false
 }) {
   const [selectedKeyId, setSelectedKeyId] = useState(initialKeyId);
   const [quantity, setQuantity] = useState(1);
@@ -81,6 +83,10 @@ export default function SteamKeyModal({
   const cleanUser = buyerUsername.trim();
 
   const validateAccess = () => {
+    if (isPurchaseClosed) {
+      notifyPurchaseClosed(onShowToast);
+      return false;
+    }
     if (isBanned) {
       onOpenBannedModal?.();
       onShowToast?.('Akses Ditolak: Akun Anda sedang di-banned!', 'fa-ban text-danger');
@@ -263,22 +269,33 @@ export default function SteamKeyModal({
             </ul>
           </div>
 
+          {isPurchaseClosed && (
+            <div className="purchase-closed-modal-banner">
+              <i className="fa-solid fa-lock"></i>
+              <span>
+                Grup ditutup s/d <strong>{STORE_CLOSURE_CONFIG.reopenDate}</strong> — Anda bisa melihat varian paket, pembelian ditutup sementara.
+              </span>
+            </div>
+          )}
+
           {/* Dual Actions Persis Akun Premium: Masukkan Keranjang & Bayar Sekarang */}
           <div className="modal-dual-actions">
             {typeof onAddToCart === 'function' && (
               <button
                 type="button"
-                className="btn btn-cart-action"
+                className={`btn btn-cart-action${isPurchaseClosed ? ' btn-purchase-locked' : ''}`}
                 onClick={handleAddCurrentToCart}
               >
-                <i className="fa-solid fa-cart-plus"></i> Masukkan Keranjang
+                <i className={`fa-solid ${isPurchaseClosed ? 'fa-lock' : 'fa-cart-plus'}`}></i>{' '}
+                {isPurchaseClosed ? `Ditutup s/d ${STORE_CLOSURE_CONFIG.shortDate}` : 'Masukkan Keranjang'}
               </button>
             )}
             <button
               type="submit"
-              className="btn btn-primary btn-buy-action"
+              className={`btn btn-primary btn-buy-action${isPurchaseClosed ? ' btn-purchase-locked' : ''}`}
             >
-              <i className="fa-solid fa-bolt"></i> Bayar Sekarang ({formatRupiah(totalPrice)})
+              <i className={`fa-solid ${isPurchaseClosed ? 'fa-lock' : 'fa-bolt'}`}></i>{' '}
+              {isPurchaseClosed ? 'Pembelian Ditutup (Jelajah Saja)' : `Bayar Sekarang (${formatRupiah(totalPrice)})`}
             </button>
           </div>
           <p className="order-note" style={{ marginTop: '10px', textAlign: 'center' }}>

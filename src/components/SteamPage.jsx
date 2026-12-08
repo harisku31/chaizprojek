@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { formatRupiah } from '../utils/format';
 import SteamKeyModal, { STEAM_KEY_PACKAGES } from './SteamKeyModal';
+import { STORE_CLOSURE_CONFIG, notifyPurchaseClosed } from '../data/config';
 
 export default function SteamPage({
   onBackToTopUp,
@@ -11,7 +12,8 @@ export default function SteamPage({
   onOpenLogin,
   onOpenBannedModal,
   onAddToCart,
-  onProceedCheckout
+  onProceedCheckout,
+  isPurchaseClosed = false
 }) {
   const [activeCategory, setActiveCategory] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -49,13 +51,13 @@ export default function SteamPage({
   });
 
   const handleOpenKeyModal = (keyId = 'original') => {
-    if (isBanned) {
+    if (!isPurchaseClosed && isBanned) {
       onOpenBannedModal?.();
       onShowToast?.('Akses Ditolak: Akun Anda sedang di-banned!', 'fa-ban text-danger');
       return;
     }
 
-    if (!authUser) {
+    if (!isPurchaseClosed && !authUser) {
       setPendingKeyId(keyId);
       onOpenLogin?.();
       onShowToast?.('Silakan login terlebih dahulu untuk membeli Steam Key!', 'fa-right-to-bracket text-warning');
@@ -268,8 +270,12 @@ export default function SteamPage({
                   {typeof onAddToCart === 'function' && (
                     <button
                       type="button"
-                      className="btn btn-outline mlbb-cart-btn"
+                      className={`btn btn-outline mlbb-cart-btn${isPurchaseClosed ? ' btn-purchase-locked' : ''}`}
                       onClick={() => {
+                        if (isPurchaseClosed) {
+                          notifyPurchaseClosed(onShowToast);
+                          return;
+                        }
                         onAddToCart({
                           id: Date.now() + Math.floor(Math.random() * 1000),
                           productId: `steam-${pkg.id}`,
@@ -284,17 +290,18 @@ export default function SteamPage({
                         });
                       }}
                     >
-                      <i className="fa-solid fa-cart-plus"></i>
-                      <span>Keranjang</span>
+                      <i className={`fa-solid ${isPurchaseClosed ? 'fa-lock' : 'fa-cart-plus'}`}></i>
+                      <span>{isPurchaseClosed ? 'Tutup' : 'Keranjang'}</span>
                     </button>
                   )}
                   <button
                     type="button"
-                    className="btn btn-primary mlbb-buy-now-btn"
+                    className={`btn btn-primary mlbb-buy-now-btn${isPurchaseClosed ? ' btn-purchase-locked' : ''}`}
                     style={{ justifyContent: 'center', background: 'linear-gradient(135deg, #1075bb 0%, #06b6d4 100%)', borderColor: '#38bdf8' }}
                     onClick={() => handleOpenKeyModal(pkg.id)}
                   >
-                    <i className="fa-solid fa-bolt"></i> Bayar ({formatRupiah(pkg.price)})
+                    <i className={`fa-solid ${isPurchaseClosed ? 'fa-eye' : 'fa-bolt'}`}></i>{' '}
+                    {isPurchaseClosed ? `Lihat (${formatRupiah(pkg.price)})` : `Bayar (${formatRupiah(pkg.price)})`}
                   </button>
                 </div>
               </div>
@@ -389,6 +396,7 @@ export default function SteamPage({
         onShowToast={onShowToast}
         onAddToCart={onAddToCart}
         onProceedCheckout={onProceedCheckout}
+        isPurchaseClosed={isPurchaseClosed}
       />
     </div>
   );

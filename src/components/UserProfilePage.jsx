@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { formatRupiah, compressImageFile } from '../utils/format';
+import { STORE_CLOSURE_CONFIG, notifyPurchaseClosed } from '../data/config';
 import {
   getUserTransactions,
   isOrderOwnedByUser
@@ -52,7 +53,8 @@ export default function UserProfilePage({
   onGoToTransactions,
   onOpenLogin,
   onLogout,
-  onShowToast
+  onShowToast,
+  isPurchaseClosed = false
 }) {
   // Edit Profile Modal / Form State
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
@@ -786,6 +788,13 @@ export default function UserProfilePage({
   };
 
   const handleOpenTopUpModal = () => {
+    if (isPurchaseClosed) {
+      notifyPurchaseClosed(
+        onShowToast,
+        `Isi saldo & pembelian ditutup sementara sampai ${STORE_CLOSURE_CONFIG.reopenDate}. Anda tetap bisa menjelajahi web kami.`
+      );
+      return;
+    }
     setTopUpStep(1);
     setDepositPhone(authUser?.whatsapp || authUser?.phone || '');
     setIsTopUpPaid(false);
@@ -798,6 +807,13 @@ export default function UserProfilePage({
   };
 
   const handleProceedToQrisStep = async () => {
+    if (isPurchaseClosed) {
+      notifyPurchaseClosed(
+        onShowToast,
+        `Isi saldo & pembelian ditutup sementara sampai ${STORE_CLOSURE_CONFIG.reopenDate}.`
+      );
+      return;
+    }
     if (!activeNominal || activeNominal < 1000) {
       onShowToast?.('Minimal nominal top up adalah Rp 1.000', 'fa-triangle-exclamation text-warning');
       return;
@@ -1147,11 +1163,11 @@ export default function UserProfilePage({
                     </div>
                     <button
                       type="button"
-                      className="btn-topup-chaizmoney"
+                      className={`btn-topup-chaizmoney${isPurchaseClosed ? ' btn-purchase-locked' : ''}`}
                       onClick={handleOpenTopUpModal}
                     >
-                      <i className="fa-solid fa-plus-circle"></i>
-                      <span>Isi Saldo</span>
+                      <i className={`fa-solid ${isPurchaseClosed ? 'fa-lock' : 'fa-plus-circle'}`}></i>
+                      <span>{isPurchaseClosed ? `Tutup s/d ${STORE_CLOSURE_CONFIG.shortDate}` : 'Isi Saldo'}</span>
                     </button>
                   </div>
 

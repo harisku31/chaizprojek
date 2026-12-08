@@ -10,7 +10,8 @@ export default function StoreClosedNotice({
   isOpen = true,
   onClose,
   onOpenCsChat,
-  reopeningDate = '17 Desember 2026'
+  reopeningDate = '17 Desember 2026',
+  browseOnlyMode = true
 }) {
   const isDismissible = typeof onClose === 'function';
 
@@ -354,28 +355,51 @@ export default function StoreClosedNotice({
 
         <div className="store-closed-status-pill">
           <span className="store-closed-dot"></span>
-          <span>Website Ditutup Sementara</span>
+          <span>
+            {browseOnlyMode
+              ? 'Grup & Pembelian Ditutup Sementara'
+              : 'Website Ditutup Sementara'}
+          </span>
         </div>
 
         <h1 id="store-closed-title" className="store-closed-title">
-          Website ChaizStore Ditutup Sementara
+          {browseOnlyMode
+            ? `Grup Ini Ditutup Sampai ${reopeningDate}`
+            : 'Website ChaizStore Ditutup Sementara'}
         </h1>
 
         <div className="store-closed-message-box">
-          <p>
-            Mohon maaf, website ChaizStore saat ini sedang <strong>ditutup sementara</strong> oleh developer dikarenakan sedang sibuk mengikuti ujian.
-          </p>
+          {browseOnlyMode ? (
+            <p>
+              Grup ini <strong>ditutup sementara sampai tanggal {reopeningDate}</strong>, namun{' '}
+              <strong>Anda tetap bisa menjelajahi web kami</strong> dengan bebas.
+            </p>
+          ) : (
+            <p>
+              Mohon maaf, website ChaizStore saat ini sedang <strong>ditutup sementara</strong> oleh developer dikarenakan sedang sibuk mengikuti ujian.
+            </p>
+          )}
         </div>
 
         <div className="store-closed-cs-only-box">
           <div className="store-closed-cs-only-head">
             <span className="store-closed-cs-pulse" aria-hidden="true"></span>
-            <i className="fa-solid fa-headset"></i>
-            <span>Semua Fitur Nonaktif &bull; CS AI Aktif 24 Jam</span>
+            <i className={browseOnlyMode ? 'fa-solid fa-compass' : 'fa-solid fa-headset'}></i>
+            <span>
+              {browseOnlyMode
+                ? 'Web Bisa Dijelajahi • Pembelian Sementara Ditutup'
+                : 'Semua Fitur Nonaktif \u2022 CS AI Aktif 24 Jam'}
+            </span>
           </div>
-          <p>
-            Seluruh tombol, login, katalog produk, dan transaksi dinonaktifkan sehingga <strong>tidak akan merespon</strong>. Hanya percakapan <strong>CS Chaiz AI</strong> yang tetap aktif 24 jam.
-          </p>
+          {browseOnlyMode ? (
+            <p>
+              Anda tetap dapat <strong>menjelajahi katalog produk, cek estimasi harga, baca FAQ &amp; testimoni</strong>, serta chat <strong>CS Chaiz AI</strong>. Namun tombol <strong>beli, keranjang checkout, &amp; isi saldo ditutup</strong> sementara karena grup sedang ditutup.
+            </p>
+          ) : (
+            <p>
+              Seluruh tombol, login, katalog produk, dan transaksi dinonaktifkan sehingga <strong>tidak akan merespon</strong>. Hanya percakapan <strong>CS Chaiz AI</strong> yang tetap aktif 24 jam.
+            </p>
+          )}
         </div>
 
         <div className="store-closed-reopen-box">
@@ -388,30 +412,63 @@ export default function StoreClosedNotice({
 
         {(onOpenCsChat || isDismissible) && (
           <div className="store-closed-actions">
-            {onOpenCsChat && (
-              <button
-                type="button"
-                className="store-closed-cs-btn"
-                onClick={onOpenCsChat}
-              >
-                <i className="fa-solid fa-comments"></i>
-                <span>Tanya / Chat CS Chaiz AI (24 Jam)</span>
-              </button>
-            )}
-            {isDismissible && (
-              <button
-                type="button"
-                className="store-closed-dismiss-btn"
-                onClick={onClose}
-              >
-                Saya Mengerti &amp; Tutup Jendela
-              </button>
+            {browseOnlyMode && isDismissible ? (
+              <>
+                <button
+                  type="button"
+                  className="store-closed-cs-btn"
+                  onClick={onClose}
+                >
+                  <i className="fa-solid fa-compass"></i>
+                  <span>Jelajahi Web Kami Sekarang</span>
+                </button>
+                {onOpenCsChat && (
+                  <button
+                    type="button"
+                    className="store-closed-dismiss-btn"
+                    onClick={onOpenCsChat}
+                  >
+                    <i className="fa-solid fa-comments" style={{ marginRight: '7px' }}></i>
+                    Tanya CS Chaiz AI (24 Jam)
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                {onOpenCsChat && (
+                  <button
+                    type="button"
+                    className="store-closed-cs-btn"
+                    onClick={onOpenCsChat}
+                  >
+                    <i className="fa-solid fa-comments"></i>
+                    <span>Tanya / Chat CS Chaiz AI (24 Jam)</span>
+                  </button>
+                )}
+                {isDismissible && (
+                  <button
+                    type="button"
+                    className="store-closed-dismiss-btn"
+                    onClick={onClose}
+                  >
+                    Saya Mengerti &amp; Tutup Jendela
+                  </button>
+                )}
+              </>
             )}
           </div>
         )}
 
         <div className="store-closed-footer-note">
-          Hanya <strong>CS Chaiz AI</strong> yang aktif 24 jam selama penutupan &bull; <strong>ChaizStore</strong>
+          {browseOnlyMode ? (
+            <>
+              Web bebas dijelajahi &bull; Pembelian dibuka lagi <strong>{reopeningDate}</strong> &bull; <strong>ChaizStore</strong>
+            </>
+          ) : (
+            <>
+              Hanya <strong>CS Chaiz AI</strong> yang aktif 24 jam selama penutupan &bull; <strong>ChaizStore</strong>
+            </>
+          )}
         </div>
       </div>
     </div>

@@ -11,6 +11,7 @@ export default function CsChatWidget({
   onOpenLogin,
   onOpenBannedModal,
   isStoreClosed = false,
+  isPurchaseClosed = false,
   openTrigger = 0,
   elevateAboveClosed = false
 }) {
@@ -39,6 +40,10 @@ export default function CsChatWidget({
         ? `Halo! 👋 Saat ini website **ChaizStore sedang ditutup sementara** oleh developer dikarenakan sedang sibuk mengikuti ujian (dijadwalkan buka kembali **17 Desember 2026**).
 
 Selama penutupan sementara ini, semua fitur dan tombol di website dinonaktifkan — **kecuali CS Chaiz AI** yang tetap aktif 24 jam! Kamu tetap bebas ngobrol, tanya estimasi harga produk, info garansi, atau kirim masukan untuk admin di sini ya ✨`
+        : isPurchaseClosed
+        ? `Halo${authUser?.name ? ` Kak **${authUser.name}**` : ' kak'}! 👋 Saat ini **grup & pemesanan ChaizStore ditutup sampai tanggal 17 Desember 2026**.
+
+Namun tenang saja, **Anda tetap bebas menjelajahi web kami** (melihat seluruh katalog produk, harga paket, Steam/Roblox/MLBB, FAQ, dan testimoni). Hanya transaksi pembelian, keranjang checkout & isi saldo yang sementara ditutup sampai **17 Desember 2026** ya! ✨`
         : `Halo${authUser?.name ? ` Kak **${authUser.name}**` : ' kak'}! 👋 Selamat datang di **ChaizStore**.
 
 Aku ChaizBot, asisten AI resmi yang siap nemenin dan bantu kamu 24/7. Mau tanya rekomendasi akun premium, cek harga, cek keranjang belanja, kirim kritik & saran, atau tanya seputar garansi? Langsung ketik di sini ya!`
@@ -191,6 +196,14 @@ ${
 - Kamu tetap aktif penuh 24 jam untuk diajak mengobrol santai, menjawab pertanyaan seputar jadwal buka kembali (17 Desember 2026), menjelaskan estimasi harga produk & aturan garansi untuk persiapan saat buka nanti, atau menampung kritik/saran/pertanyaan untuk Admin (dengan tag [SUBMIT_FEEDBACK: ...] di akhir jawaban bila perlu).
 
 `
+    : isPurchaseClosed
+    ? `[STATUS PENUTUPAN PEMBELIAN SAAT INI — PENTING!]
+- Grup & pemesanan ChaizStore saat ini DITUTUP SEMENTARA hingga tanggal 17 Desember 2026.
+- Pengunjung TETAP BISA menjelajahi seluruh website secara penuh (membuka katalog produk, Steam, Roblox, Mobile Legends, Top Up, melihat estimasi harga paket, FAQ, & testimoni) serta mengobrol dengan CS Chaiz AI.
+- Namun fitur pembelian (Beli Sekarang, Masukkan Keranjang, Checkout, Isi Saldo Dompet, dan QRIS Payment) DINONAKTIFKAN sementara hingga 17 Desember 2026.
+- Jangan mengarahkan user untuk melakukan pembayaran sekarang; beri tahu bahwa web bisa dijelajahi bebas dan pemesanan baru bisa dilakukan kembali setelah dibuka pada 17 Desember 2026.
+
+`
     : ''
 }[KATALOG PRODUK & HARGA SAAT INI]
 ${catalog}
@@ -204,13 +217,18 @@ ${catalog}
   const generateSmartLocalResponse = (query) => {
     const q = query.toLowerCase();
 
-    // 0. Info Website Tutup Sementara & Status CS AI 24 Jam
+    // 0. Info Website Tutup Sementara & Status Jelajah / CS AI
     if (
-      isStoreClosed &&
-      /(kapan buka|tutup|ujian|maintenance|kenapa.*tutup|kok.*tutup|gabisa.*pencet|tidak.*respon|tombol.*mati|non.?aktif|buka lagi|desember|cs ai|24 jam)/i.test(q)
+      (isStoreClosed || isPurchaseClosed) &&
+      /(kapan buka|tutup|ujian|maintenance|kenapa.*tutup|kok.*tutup|gabisa.*beli|tidak bisa beli|ga bisa beli|gabisa.*pencet|tidak.*respon|tombol.*mati|non.?aktif|buka lagi|desember|cs ai|24 jam|jelajah)/i.test(q)
     ) {
+      if (isStoreClosed) {
+        return {
+          text: 'Saat ini website **ChaizStore memang sedang ditutup sementara** oleh developer dikarenakan sedang sibuk mengikuti ujian dan dijadwalkan **dibuka kembali pada 17 Desember 2026**. 📅\n\nSelama masa penutupan, semua fitur dan tombol website (login, katalog, keranjang, transaksi) dinonaktifkan sementara agar tidak ada aktivitas yang terganggu. **Hanya aku (CS Chaiz AI)** yang aktif **24 jam penuh** untuk menemani kamu ngobrol, tanya estimasi harga produk, info garansi, atau titip pesan ke Admin ya! ✨'
+        };
+      }
       return {
-        text: 'Saat ini website **ChaizStore memang sedang ditutup sementara** oleh developer dikarenakan sedang sibuk mengikuti ujian dan dijadwalkan **dibuka kembali pada 17 Desember 2026**. 📅\n\nSelama masa penutupan, semua fitur dan tombol website (login, katalog, keranjang, transaksi) dinonaktifkan sementara agar tidak ada aktivitas yang terganggu. **Hanya aku (CS Chaiz AI)** yang aktif **24 jam penuh** untuk menemani kamu ngobrol, tanya estimasi harga produk, info garansi, atau titip pesan ke Admin ya! ✨'
+        text: 'Saat ini **grup & pemesanan ChaizStore ditutup sementara sampai tanggal 17 Desember 2026**. 📅\n\nTenang kak, **website tetap bisa kamu jelajahi dengan bebas** (cek katalog produk, detail varian & harga, Steam, Roblox, Mobile Legends, FAQ, testimoni, serta ngobrol dengan CS AI). Hanya tombol **beli, keranjang checkout, dan isi saldo** yang sementara dinonaktifkan karena toko & grup ditutup hingga **17 Desember 2026** ya!'
       };
     }
 
@@ -230,9 +248,9 @@ ${catalog}
 
     // 2. Keranjang Belanja
     if (q.includes('keranjang') || q.includes('cart') || q.includes('pesen apa') || q.includes('pesanan saya')) {
-      if (isStoreClosed) {
+      if (isStoreClosed || isPurchaseClosed) {
         return {
-          text: 'Fitur keranjang & checkout saat ini sedang **nonaktif sementara** karena website ChaizStore tutup hingga **17 Desember 2026**. 🔒\n\nTapi kamu tetap bisa tanya-tanya estimasi harga atau rekomendasi paket akun di sini kapan saja bareng **CS Chaiz AI** ya!'
+          text: 'Fitur keranjang & checkout saat ini sedang **nonaktif sementara** karena grup & pembelian ChaizStore tutup hingga **17 Desember 2026**. 🔒\n\nTapi kamu tetap bebas **menjelajahi katalog web kami**, cek harga paket, atau tanya rekomendasi di sini bareng **CS Chaiz AI** ya!'
         };
       }
       if (!cartItems || cartItems.length === 0) {
@@ -258,9 +276,9 @@ ${catalog}
 
     // 4. Cara Order & Pembayaran
     if (q.includes('cara order') || q.includes('cara beli') || q.includes('bayar') || q.includes('qris') || q.includes('metode')) {
-      if (isStoreClosed) {
+      if (isStoreClosed || isPurchaseClosed) {
         return {
-          text: 'Untuk sementara transaksi & pemesanan akun sedang **ditutup sementara** karena developer sedang ujian dan akan dibuka kembali pada **17 Desember 2026**. 📅\n\nNanti saat sudah buka kembali, kamu bisa langsung pilih akun di katalog lalu bayar via **QRIS Instant All Bank & E-Wallet** dengan pengiriman kilat 1 - 5 menit!'
+          text: 'Untuk sementara transaksi & pemesanan akun sedang **ditutup sampai 17 Desember 2026**. 📅\n\nKamu tetap bisa **menjelajahi web kami** untuk melihat-lihat produk dan harga terlebih dahulu. Nanti saat dibuka kembali pada **17 Desember 2026**, pemesanan via QRIS & Dompet langsung aktif kembali!'
         };
       }
       return {
@@ -280,8 +298,8 @@ ${catalog}
         .map((d) => `• **${d.name}:** ${formatRupiah(d.price)} *(Garansi: ${d.warranty || matchedProduct.warranty})*`)
         .join('\n');
       return {
-        text: isStoreClosed
-          ? `Berikut estimasi info & harga untuk **${matchedProduct.name}** di ChaizStore: ✨\n\n${durList}\n\n• **Garansi:** 100% Full Garansi\n\nCatatan: Saat ini tombol beli & pemesanan sedang nonaktif sementara hingga website dibuka kembali pada **17 Desember 2026** ya kak!`
+        text: isStoreClosed || isPurchaseClosed
+          ? `Berikut estimasi info & harga untuk **${matchedProduct.name}** di ChaizStore: ✨\n\n${durList}\n\n• **Garansi:** 100% Full Garansi\n\nCatatan: Kamu bisa jelajahi detail paketnya di katalog web kami, namun pembelian sedang ditutup sementara hingga **17 Desember 2026** ya kak!`
           : `Berikut info lengkap untuk **${matchedProduct.name}** di ChaizStore: ✨\n\n${durList}\n\n• **Status Stok:** ${matchedProduct.stock > 0 ? `Tersedia (${matchedProduct.stock} akun siap kirim)` : 'Silakan konfirmasi ke Admin'}\n• **Garansi:** 100% Full Garansi\n• **Pengiriman:** Kilat 1 - 5 menit via WhatsApp\n\nMau pesan paket yang mana nih kak? Silakan klik produknya di katalog untuk langsung checkout!`
       };
     }
@@ -293,8 +311,8 @@ ${catalog}
         .map((p) => `• **${p.name}:** Mulai ${formatRupiah(p.currentPrice || 0)}`)
         .join('\n');
       return {
-        text: isStoreClosed
-          ? `Berikut daftar estimasi harga akun premium terlaris di ChaizStore:\n\n${topProducts}\n\nSemua akun 100% legal & bergaransi penuh. Pemesanan akan dibuka kembali pada **17 Desember 2026** ya kak!`
+        text: isStoreClosed || isPurchaseClosed
+          ? `Berikut daftar estimasi harga akun premium terlaris di ChaizStore:\n\n${topProducts}\n\nSemua akun 100% legal & bergaransi penuh. Kamu bisa jelajahi katalog kami sekarang, dan pemesanan akan dibuka kembali pada **17 Desember 2026** ya kak!`
           : `Berikut beberapa daftar akun premium terlaris di ChaizStore saat ini:\n\n${topProducts}\n\nSemua akun 100% legal, aman, dan bergaransi penuh. Mau info detail produk yang mana kak?`
       };
     }
@@ -303,6 +321,8 @@ ${catalog}
     return {
       text: isStoreClosed
         ? `Halo${authUser?.name ? ` Kak **${authUser.name}**` : ' kak'}! 👋 Meskipun website sedang **tutup sementara hingga 17 Desember 2026** dan semua tombol lain dinonaktifkan, aku (**CS Chaiz AI**) tetap standby **24 jam** di sini!\n\nKamu boleh tanya kapan website buka lagi, tanya estimasi harga produk, info garansi, kirim saran untuk admin, atau sekadar ngobrol santai ya! 😊`
+        : isPurchaseClosed
+        ? `Halo${authUser?.name ? ` Kak **${authUser.name}**` : ' kak'}! 👋 Saat ini **grup & pemesanan ChaizStore ditutup hingga 17 Desember 2026**, tetapi kamu tetap bebas **menjelajahi web kami** dan ngobrol bareng aku (**CS Chaiz AI**) kapan saja ya! 😊`
         : `Halo${authUser?.name ? ` Kak **${authUser.name}**` : ' kak'}! 👋 Senang bisa nemenin kamu.\n\nAda yang bisa aku bantu seputar akun premium di ChaizStore? Kamu bisa tanyakan **daftar harga akun**, **info klaim garansi**, **cek keranjang belanja**, atau kirim **kritik & saran** toko ya!`
     };
   };
@@ -568,6 +588,8 @@ ${catalog}
                 <span className="cs-pulse-dot"></span>{' '}
                 {isStoreClosed
                   ? 'Online 24 Jam • Hanya CS AI yang Aktif'
+                  : isPurchaseClosed
+                  ? 'Mode Jelajah • Pembelian Tutup s/d 17 Des'
                   : 'Online 24/7 • Siap Bantu Garansi & Komplain'}
               </p>
             </div>
@@ -653,7 +675,7 @@ ${catalog}
             {/* Quick chips if early in conversation */}
             {messages.length <= 2 && (
               <div className="cs-quick-chips">
-                {isStoreClosed ? (
+                {isStoreClosed || isPurchaseClosed ? (
                   <>
                     <button
                       type="button"

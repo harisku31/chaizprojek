@@ -75,6 +75,7 @@ import { syncUserToSql } from './utils/sqlApi';
 import { subscribeUserSocket, subscribeVouchersSocket } from './utils/socketClient';
 import { syncVouchersFromCloud, listenToVouchers, saveStoredVouchers } from './data/vouchers';
 import { formatRupiah } from './utils/format';
+import { STORE_CLOSURE_CONFIG, notifyPurchaseClosed } from './data/config';
 import {
   playUserSuccessSound,
   playUserRejectSound,
@@ -85,9 +86,10 @@ import {
 
 // Website dibuka kembali normal (ubah ke true jika suatu saat ingin ditutup penuh tanpa fitur apa pun)
 const WEBSITE_TEMPORARILY_CLOSED = false;
-// Mode penutupan sementara: Intro Logo -> Popup Stop Bullying -> Popup Website Tutup -> Semua tombol nonaktif KECUALI CS Chaiz AI aktif 24 jam
-// Saat ini dinonaktifkan (false) agar website di localhost terbuka penuh untuk pembaruan
+// Mode CS-only mengunci seluruh interaksi halaman dengan inert (harus false agar web bisa dijelajahi)
 const STORE_CLOSED_CS_ONLY_MODE = false;
+// Mode penutupan grup & transaksi: seluruh web bebas dijelajahi, namun pembelian/checkout/isi saldo ditutup sampai 17 Desember 2026
+const STORE_PURCHASE_CLOSED_MODE = STORE_CLOSURE_CONFIG.browseOnlyClosed;
 
 function StorefrontApp() {
   // Product Database & Realtime Stock State
@@ -911,40 +913,45 @@ function StorefrontApp() {
       .catch(() => {});
     syncUserToSql(cleanUser).catch(() => {});
 
-    // Jika ada tindakan tertunda saat memilih produk sebelum login, lanjutkan otomatis!
+    // Jika ada tindakan tertunda saat memilih produk sebelum login, lanjutkan hanya jika pembelian tidak ditutup
     if (pendingAction) {
-      if (pendingAction.type === 'checkout_single') {
-        const item = pendingAction.item;
-        const voucher = pendingAction.voucher;
-        setCheckoutData({
-          isOpen: true,
-          source: 'single',
-          items: [item],
-          initialVoucher: voucher
-        });
-        showToast(`Melanjutkan pembelian ${item.productName || item.name || 'produk'}...`, 'fa-bag-shopping text-cyan');
-      } else if (pendingAction.type === 'add_to_cart') {
-        const item = pendingAction.item;
-        const updated = [...cartItems, item];
-        saveCart(updated);
-        showToast(`${item.productName} (${item.durationName}) dimasukkan ke keranjang!`, 'fa-cart-plus text-success');
-      } else if (pendingAction.type === 'checkout_cart') {
-        const formatted = cartItems.map((it) => ({
-          name: it.productName,
-          duration: it.durationName,
-          via: it.viaType,
-          price: it.price,
-          qty: 1,
-          total: it.price
-        }));
-        setIsCartOpen(false);
-        setCheckoutData({
-          isOpen: true,
-          source: 'cart',
-          items: formatted
-        });
+      if (STORE_PURCHASE_CLOSED_MODE) {
+        notifyPurchaseClosed(showToast);
+        setPendingAction(null);
+      } else {
+        if (pendingAction.type === 'checkout_single') {
+          const item = pendingAction.item;
+          const voucher = pendingAction.voucher;
+          setCheckoutData({
+            isOpen: true,
+            source: 'single',
+            items: [item],
+            initialVoucher: voucher
+          });
+          showToast(`Melanjutkan pembelian ${item.productName || item.name || 'produk'}...`, 'fa-bag-shopping text-cyan');
+        } else if (pendingAction.type === 'add_to_cart') {
+          const item = pendingAction.item;
+          const updated = [...cartItems, item];
+          saveCart(updated);
+          showToast(`${item.productName} (${item.durationName}) dimasukkan ke keranjang!`, 'fa-cart-plus text-success');
+        } else if (pendingAction.type === 'checkout_cart') {
+          const formatted = cartItems.map((it) => ({
+            name: it.productName,
+            duration: it.durationName,
+            via: it.viaType,
+            price: it.price,
+            qty: 1,
+            total: it.price
+          }));
+          setIsCartOpen(false);
+          setCheckoutData({
+            isOpen: true,
+            source: 'cart',
+            items: formatted
+          });
+        }
+        setPendingAction(null);
       }
-      setPendingAction(null);
     }
 
     // Cek jika akun ini baru saja di-unban, tampilkan jendela pemberitahuan!
@@ -1033,6 +1040,11 @@ function StorefrontApp() {
   };
 
   const handleAddToCart = (item) => {
+    if (STORE_PURCHASE_CLOSED_MODE) {
+      notifyPurchaseClosed(showToast);
+      return;
+    }
+
     // 1. Cek jika akun terkena Banned: Tidak bisa akses apa-apa
     if (isCurrentBanned) {
       setIsBannedModalOpen(true);
@@ -1121,6 +1133,11 @@ function StorefrontApp() {
 
   // Checkout handlers
   const handleProceedCheckoutFromModal = (singleItem, initialVoucher = null) => {
+    if (STORE_PURCHASE_CLOSED_MODE) {
+      notifyPurchaseClosed(showToast);
+      return;
+    }
+
     // 1. Cek jika akun terkena Banned
     if (isCurrentBanned) {
       setIsBannedModalOpen(true);
@@ -1150,6 +1167,11 @@ function StorefrontApp() {
   };
 
   const handleProceedCheckoutFromCart = () => {
+    if (STORE_PURCHASE_CLOSED_MODE) {
+      notifyPurchaseClosed(showToast);
+      return;
+    }
+
     // 1. Cek jika akun terkena Banned
     if (isCurrentBanned) {
       setIsBannedModalOpen(true);
@@ -1253,6 +1275,10 @@ function StorefrontApp() {
   };
 
   const handleProceedToPayment = (orderData) => {
+    if (STORE_PURCHASE_CLOSED_MODE) {
+      notifyPurchaseClosed(showToast);
+      return;
+    }
     saveActivePaymentOrder(orderData);
     setCheckoutData({ isOpen: false, source: 'single', items: [], initialVoucher: null });
     const methodParam = orderData.subMethod || (orderData.paymentMethod && orderData.paymentMethod.toLowerCase().includes('gopay') ? 'gopay' : 'qris');
@@ -1298,6 +1324,8 @@ function StorefrontApp() {
           const el = document.getElementById('faq');
           if (el) el.scrollIntoView({ behavior: 'smooth' });
         }}
+        isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
+        onOpenClosedNotice={() => setIsClosedNoticeOpen(true)}
       />
 
       <Navbar
@@ -1324,21 +1352,39 @@ function StorefrontApp() {
 
       <main>
         {activeTab === 'pembayaran' ? (
-          <QrisPaymentPage
-            order={activePaymentOrder}
-            authUser={authUser}
-            onCancel={() => {
-              saveActivePaymentOrder(null);
-              handleSwitchTab('store');
-              showToast('Pembayaran dibatalkan', 'fa-circle-xmark');
-            }}
-            onSuccess={(completedOrder) => {
-              saveActivePaymentOrder(null);
-              handleOrderSuccess('checkout');
-              handleSwitchTab('transaksi');
-            }}
-            onShowToast={showToast}
-          />
+          STORE_PURCHASE_CLOSED_MODE ? (
+            <section className="container" style={{ padding: '48px 16px 72px', textAlign: 'center' }}>
+              <div className="empty-state" style={{ maxWidth: '520px', margin: '0 auto' }}>
+                <i className="fa-solid fa-store-slash text-warning" style={{ fontSize: '42px', marginBottom: '12px' }}></i>
+                <h3>Grup &amp; Pembelian Ditutup s/d {STORE_CLOSURE_CONFIG.reopenDate}</h3>
+                <p>Anda tetap dapat menjelajahi seluruh katalog website kami, namun pembayaran sementara ditutup.</p>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => handleSwitchTab('store')}
+                  style={{ marginTop: '14px' }}
+                >
+                  <i className="fa-solid fa-compass"></i> Jelajahi Web Kami
+                </button>
+              </div>
+            </section>
+          ) : (
+            <QrisPaymentPage
+              order={activePaymentOrder}
+              authUser={authUser}
+              onCancel={() => {
+                saveActivePaymentOrder(null);
+                handleSwitchTab('store');
+                showToast('Pembayaran dibatalkan', 'fa-circle-xmark');
+              }}
+              onSuccess={(completedOrder) => {
+                saveActivePaymentOrder(null);
+                handleOrderSuccess('checkout');
+                handleSwitchTab('transaksi');
+              }}
+              onShowToast={showToast}
+            />
+          )
         ) : activeTab === 'steam' ? (
           <SteamPage
             onBackToTopUp={() => handleSwitchTab('topup')}
@@ -1350,6 +1396,7 @@ function StorefrontApp() {
             onOpenBannedModal={() => setIsBannedModalOpen(true)}
             onAddToCart={handleAddToCart}
             onProceedCheckout={handleProceedCheckoutFromModal}
+            isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
           />
         ) : activeTab === 'roblox' ? (
           <RobloxPage
@@ -1363,6 +1410,7 @@ function StorefrontApp() {
             onGoToTransactions={() => handleSwitchTab('transaksi')}
             onAddToCart={handleAddToCart}
             onProceedCheckout={handleProceedCheckoutFromModal}
+            isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
           />
         ) : activeTab === 'mlbb' ? (
           <MobileLegendsPage
@@ -1377,6 +1425,7 @@ function StorefrontApp() {
             onProceedToPayment={handleProceedToPayment}
             onAddToCart={handleAddToCart}
             onProceedCheckout={handleProceedCheckoutFromModal}
+            isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
           />
         ) : activeTab === 'topup' ? (
           <TopUpPage
@@ -1423,6 +1472,7 @@ function StorefrontApp() {
             onOpenLogin={() => setIsLoginOpen(true)}
             onLogout={handleLogout}
             onShowToast={showToast}
+            isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
           />
         ) : (
           <>
@@ -1517,11 +1567,12 @@ function StorefrontApp() {
           onAddToCart={handleAddToCart}
           onProceedCheckout={handleProceedCheckoutFromModal}
           onShowToast={showToast}
+          isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
         />
 
         {/* Checkout & Payment Modal */}
         <CheckoutModal
-          isOpen={!STORE_CLOSED_CS_ONLY_MODE && checkoutData.isOpen}
+          isOpen={!STORE_CLOSED_CS_ONLY_MODE && !STORE_PURCHASE_CLOSED_MODE && checkoutData.isOpen}
           source={checkoutData.source}
           items={checkoutData.items}
           initialVoucher={checkoutData.initialVoucher}
@@ -1535,6 +1586,7 @@ function StorefrontApp() {
             handleSwitchTab('profile');
           }}
           onShowToast={showToast}
+          isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
         />
 
         {/* Cart Drawer */}
@@ -1544,6 +1596,7 @@ function StorefrontApp() {
           items={cartItems}
           onRemoveItem={handleRemoveCartItem}
           onCheckout={handleProceedCheckoutFromCart}
+          isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
         />
 
         {/* Login Gate Modal */}
@@ -1581,6 +1634,7 @@ function StorefrontApp() {
           onOpenBannedModal={() => setIsBannedModalOpen(true)}
           onAddToCart={handleAddToCart}
           onProceedCheckout={handleProceedCheckoutFromModal}
+          isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
         />
 
         {/* Itemku Mobile Bottom Navigation Bar (Khusus Tampilan HP / Mobile) */}
@@ -1604,6 +1658,7 @@ function StorefrontApp() {
         onOpenLogin={STORE_CLOSED_CS_ONLY_MODE ? undefined : () => setIsLoginOpen(true)}
         onOpenBannedModal={STORE_CLOSED_CS_ONLY_MODE ? undefined : () => setIsBannedModalOpen(true)}
         isStoreClosed={STORE_CLOSED_CS_ONLY_MODE}
+        isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
         openTrigger={csOpenTrigger}
         elevateAboveClosed={STORE_CLOSED_CS_ONLY_MODE && !showIntro && !isStopBullyingOpen}
       />
@@ -1653,16 +1708,18 @@ function StorefrontApp() {
         }
         onClose={() => {
           setIsStopBullyingOpen(false);
-          if (STORE_CLOSED_CS_ONLY_MODE) {
+          if (STORE_CLOSED_CS_ONLY_MODE || STORE_PURCHASE_CLOSED_MODE) {
             setIsClosedNoticeOpen(true);
           }
         }}
       />
 
-      {/* Jendela Kedua: Website Ditutup Sementara — Semua Fitur Nonaktif Kecuali CS AI 24 Jam */}
-      {STORE_CLOSED_CS_ONLY_MODE && (
+      {/* Jendela Kedua: Pemberitahuan Tutup Sementara s/d 17 Desember 2026 */}
+      {(STORE_CLOSED_CS_ONLY_MODE || STORE_PURCHASE_CLOSED_MODE) && (
         <StoreClosedNotice
           isOpen={!showIntro && !isStopBullyingOpen && isClosedNoticeOpen}
+          browseOnlyMode={!STORE_CLOSED_CS_ONLY_MODE && STORE_PURCHASE_CLOSED_MODE}
+          reopeningDate={STORE_CLOSURE_CONFIG.reopenDate}
           onClose={() => setIsClosedNoticeOpen(false)}
           onOpenCsChat={() => {
             setIsClosedNoticeOpen(false);

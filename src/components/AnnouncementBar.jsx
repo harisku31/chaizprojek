@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { STORE_CLOSURE_CONFIG } from '../data/config';
 
 const TEXT_ADS = [
   {
@@ -26,25 +27,39 @@ const TEXT_ADS = [
 export default function AnnouncementBar({
   onOpenInstall,
   onOpenTesti,
-  onOpenFaq
+  onOpenFaq,
+  isPurchaseClosed = false,
+  onOpenClosedNotice
 }) {
   const [adIndex, setAdIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
 
+  const isPinnedClosure = isPurchaseClosed;
+  const adsSource = TEXT_ADS;
+
   useEffect(() => {
     const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-    if (prefersReducedMotion || isPaused) return;
+    if (prefersReducedMotion || isPaused || isPinnedClosure) return;
 
     const timer = setInterval(() => {
-      setAdIndex((prev) => (prev + 1) % TEXT_ADS.length);
+      setAdIndex((prev) => (prev + 1) % adsSource.length);
     }, 5000);
 
     return () => clearInterval(timer);
-  }, [isPaused]);
+  }, [isPaused, isPinnedClosure, adsSource.length]);
 
-  const currentAd = TEXT_ADS[adIndex];
+  const currentAd = isPinnedClosure
+    ? {
+        badge: STORE_CLOSURE_CONFIG.bannerBadge,
+        text: STORE_CLOSURE_CONFIG.bannerText
+      }
+    : adsSource[adIndex % adsSource.length];
 
   const handleAdClick = () => {
+    if (isPurchaseClosed && typeof onOpenClosedNotice === 'function') {
+      onOpenClosedNotice();
+      return;
+    }
     const katalogEl = document.getElementById('katalog');
     if (katalogEl) {
       katalogEl.scrollIntoView({ behavior: 'smooth' });

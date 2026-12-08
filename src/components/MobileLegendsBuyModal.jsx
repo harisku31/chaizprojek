@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { formatRupiah } from '../utils/format';
+import { STORE_CLOSURE_CONFIG, notifyPurchaseClosed } from '../data/config';
 
 export const MLBB_DIAMOND_IMAGE_URL =
   'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSW81YcqpIwI4cikkUsKf6j6jzJa8YL1ggGVbGhoIGryA&s=10';
@@ -104,7 +105,8 @@ export default function MobileLegendsBuyModal({
   initialPackageId = '10d',
   initialUserId = '',
   initialZoneId = '',
-  focusAccountInput = false
+  focusAccountInput = false,
+  isPurchaseClosed = false
 }) {
   const [selectedPkgId, setSelectedPkgId] = useState(initialPackageId);
   const [mlUserId, setMlUserId] = useState(initialUserId);
@@ -170,6 +172,10 @@ export default function MobileLegendsBuyModal({
   };
 
   const handleAddCurrentToCart = () => {
+    if (isPurchaseClosed) {
+      notifyPurchaseClosed(onShowToast);
+      return;
+    }
     if (isBanned) {
       onOpenBannedModal?.();
       onShowToast?.('Akses Ditolak: Akun Anda sedang di-banned!', 'fa-ban text-danger');
@@ -185,6 +191,10 @@ export default function MobileLegendsBuyModal({
 
   const handleBayarSekarang = (e) => {
     if (e) e.preventDefault();
+    if (isPurchaseClosed) {
+      notifyPurchaseClosed(onShowToast);
+      return;
+    }
     if (isBanned) {
       onOpenBannedModal?.();
       onShowToast?.('Akses Ditolak: Akun Anda sedang di-banned!', 'fa-ban text-danger');
@@ -357,22 +367,33 @@ export default function MobileLegendsBuyModal({
             </div>
           </div>
 
+          {isPurchaseClosed && (
+            <div className="purchase-closed-modal-banner">
+              <i className="fa-solid fa-lock"></i>
+              <span>
+                Grup ditutup s/d <strong>{STORE_CLOSURE_CONFIG.reopenDate}</strong> — Anda bebas melihat varian paket Diamonds, pembelian ditutup sementara.
+              </span>
+            </div>
+          )}
+
           {/* Dual Actions Persis Akun Premium: Masukkan Keranjang & Bayar Sekarang */}
           <div className="modal-dual-actions">
             {typeof onAddToCart === 'function' && (
               <button
                 type="button"
-                className="btn btn-cart-action"
+                className={`btn btn-cart-action${isPurchaseClosed ? ' btn-purchase-locked' : ''}`}
                 onClick={handleAddCurrentToCart}
               >
-                <i className="fa-solid fa-cart-plus"></i> Masukkan Keranjang
+                <i className={`fa-solid ${isPurchaseClosed ? 'fa-lock' : 'fa-cart-plus'}`}></i>{' '}
+                {isPurchaseClosed ? `Ditutup s/d ${STORE_CLOSURE_CONFIG.shortDate}` : 'Masukkan Keranjang'}
               </button>
             )}
             <button
               type="submit"
-              className="btn btn-primary btn-buy-action"
+              className={`btn btn-primary btn-buy-action${isPurchaseClosed ? ' btn-purchase-locked' : ''}`}
             >
-              <i className="fa-solid fa-bolt"></i> Bayar Sekarang ({formatRupiah(totalPrice)})
+              <i className={`fa-solid ${isPurchaseClosed ? 'fa-lock' : 'fa-bolt'}`}></i>{' '}
+              {isPurchaseClosed ? 'Pembelian Ditutup (Jelajah Saja)' : `Bayar Sekarang (${formatRupiah(totalPrice)})`}
             </button>
           </div>
           <p className="order-note" style={{ marginTop: '10px', textAlign: 'center' }}>

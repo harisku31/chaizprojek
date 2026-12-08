@@ -10,7 +10,8 @@ export default function TopUpModal({
   onOpenLogin,
   onOpenBannedModal,
   onAddToCart,
-  onProceedCheckout
+  onProceedCheckout,
+  isPurchaseClosed = false
 }) {
   return (
     <SteamKeyModal
@@ -24,6 +25,7 @@ export default function TopUpModal({
       onAddToCart={onAddToCart}
       onProceedCheckout={onProceedCheckout}
       initialKeyId="original"
+      isPurchaseClosed={isPurchaseClosed}
     />
   );
 }

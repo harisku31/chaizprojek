@@ -57,3 +57,21 @@ export const FORMSPREE_CONFIG = {
   feedbackEndpoint: "https://formspree.io/f/xqpawakz"
 };
 
+export const STORE_CLOSURE_CONFIG = {
+  browseOnlyClosed: true,
+  reopenDate: "17 Desember 2026",
+  shortDate: "17 Des",
+  bannerBadge: "TUTUP s/d 17 DES",
+  bannerText:
+    "Grup ini ditutup sampai tanggal 17 Desember 2026 • Anda tetap bisa jelajahi web kami (pembelian sementara ditutup).",
+  toastMessage:
+    "Grup ini ditutup sampai tanggal 17 Desember 2026. Anda bisa jelajahi web kami, namun pembelian sementara ditutup."
+};
+
+/** Notify visitor cleanly when an action attempts a purchase during browse-only closure. */
+export function notifyPurchaseClosed(onShowToast, customMessage) {
+  if (typeof onShowToast === "function") {
+    onShowToast(customMessage || STORE_CLOSURE_CONFIG.toastMessage, "fa-lock text-warning");
+  }
+}
+

@@ -6,6 +6,7 @@ import { playUserNoticeSound, unlockAudio } from '../utils/audioNotification';
 import { generateQrisDataUrl } from '../utils/qrisGateway';
 import { syncUserWalletBalance, deductWalletBalance, computeDompetDeduction } from '../utils/dompet';
 import { QrisLogo, GopayLogo } from './PaymentLogos';
+import { notifyPurchaseClosed } from '../data/config';
 
 export default function CheckoutModal({
   isOpen,
@@ -18,7 +19,8 @@ export default function CheckoutModal({
   onUpdateUser,
   onGoToDompet,
   onProceedToPayment,
-  onShowToast
+  onShowToast,
+  isPurchaseClosed = false
 }) {
   const [buyerUsername, setBuyerUsername] = useState('');
   const [buyerName, setBuyerName] = useState('');
@@ -297,6 +299,11 @@ export default function CheckoutModal({
   };
 
   const handleSubmitOrder = async () => {
+    if (isPurchaseClosed) {
+      notifyPurchaseClosed(onShowToast);
+      onClose?.();
+      return;
+    }
     unlockAudio();
     const username = buyerUsername.trim();
     const name = buyerName.trim();

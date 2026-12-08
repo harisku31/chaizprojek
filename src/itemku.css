@@ -11687,3 +11687,49 @@ body {
 [data-theme="dark"] .modal-title-wrap h3 {
   color: #ffffff !important;
 }
+
+/* =========================================================================
+   BROWSE-ONLY PURCHASE CLOSURE BANNER & LOCKED BUTTONS (Tutup s/d 17 Des)
+   ========================================================================= */
+.purchase-closed-modal-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 13px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  color: #fde68a;
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: left;
+}
+
+.purchase-closed-modal-banner i {
+  color: #fbbf24;
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.purchase-closed-modal-banner strong {
+  color: #ffffff;
+}
+
+[data-theme="light"] .purchase-closed-modal-banner {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #78350f;
+}
+
+[data-theme="light"] .purchase-closed-modal-banner i {
+  color: #b45309;
+}
+
+[data-theme="light"] .purchase-closed-modal-banner strong {
+  color: #451a03;
+}
+
+.btn-purchase-locked {
+  opacity: 0.78;
+}

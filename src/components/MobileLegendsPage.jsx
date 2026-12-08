@@ -1,5 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { formatRupiah } from '../utils/format';
+import { STORE_CLOSURE_CONFIG, notifyPurchaseClosed } from '../data/config';
 import MobileLegendsBuyModal, {
   MLBB_DIAMOND_IMAGE_URL,
   MLBB_PACKAGES,
@@ -21,7 +22,8 @@ export default function MobileLegendsPage({
   onGoToTransactions,
   onProceedToPayment,
   onAddToCart,
-  onProceedCheckout
+  onProceedCheckout,
+  isPurchaseClosed = false
 }) {
   const [activeCategory, setActiveCategory] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -100,6 +102,11 @@ export default function MobileLegendsPage({
   };
 
   const handleActionWithPackage = (pkg, mode) => {
+    if (isPurchaseClosed) {
+      notifyPurchaseClosed(onShowToast);
+      return;
+    }
+
     if (isBanned) {
       onOpenBannedModal?.();
       onShowToast?.('Akses Ditolak: Akun Anda sedang di-banned!', 'fa-ban text-danger');
@@ -306,17 +313,19 @@ export default function MobileLegendsPage({
             <div className="modal-dual-actions mlbb-page-dual-actions">
               <button
                 type="button"
-                className="btn btn-cart-action"
+                className={`btn btn-cart-action${isPurchaseClosed ? ' btn-purchase-locked' : ''}`}
                 onClick={() => handleActionWithPackage(selectedPkg, 'cart')}
               >
-                <i className="fa-solid fa-cart-plus"></i> Masukkan Keranjang
+                <i className={`fa-solid ${isPurchaseClosed ? 'fa-lock' : 'fa-cart-plus'}`}></i>{' '}
+                {isPurchaseClosed ? `Ditutup s/d ${STORE_CLOSURE_CONFIG.shortDate}` : 'Masukkan Keranjang'}
               </button>
               <button
                 type="button"
-                className="btn btn-primary btn-buy-action"
+                className={`btn btn-primary btn-buy-action${isPurchaseClosed ? ' btn-purchase-locked' : ''}`}
                 onClick={() => handleActionWithPackage(selectedPkg, 'buy')}
               >
-                <i className="fa-solid fa-bolt"></i> Bayar Sekarang ({formatRupiah(selectedPkg.price)})
+                <i className={`fa-solid ${isPurchaseClosed ? 'fa-lock' : 'fa-bolt'}`}></i>{' '}
+                {isPurchaseClosed ? 'Pembelian Ditutup (Jelajah Saja)' : `Bayar Sekarang (${formatRupiah(selectedPkg.price)})`}
               </button>
             </div>
           </div>
@@ -516,17 +525,19 @@ export default function MobileLegendsPage({
             </div>
             <button
               type="button"
-              className="btn btn-cart-action"
+              className={`btn btn-cart-action${isPurchaseClosed ? ' btn-purchase-locked' : ''}`}
               onClick={() => handleActionWithPackage(selectedPkg, 'cart')}
             >
-              <i className="fa-solid fa-cart-plus"></i> Masukkan Keranjang
+              <i className={`fa-solid ${isPurchaseClosed ? 'fa-lock' : 'fa-cart-plus'}`}></i>{' '}
+              {isPurchaseClosed ? `Ditutup s/d ${STORE_CLOSURE_CONFIG.shortDate}` : 'Masukkan Keranjang'}
             </button>
             <button
               type="button"
-              className="btn btn-primary btn-buy-action"
+              className={`btn btn-primary btn-buy-action${isPurchaseClosed ? ' btn-purchase-locked' : ''}`}
               onClick={() => handleActionWithPackage(selectedPkg, 'buy')}
             >
-              <i className="fa-solid fa-bolt"></i> Bayar Sekarang
+              <i className={`fa-solid ${isPurchaseClosed ? 'fa-lock' : 'fa-bolt'}`}></i>{' '}
+              {isPurchaseClosed ? 'Pembelian Ditutup' : 'Bayar Sekarang'}
             </button>
           </div>
         </div>
@@ -549,6 +560,7 @@ export default function MobileLegendsPage({
         initialUserId={quickUserId}
         initialZoneId={quickZoneId}
         focusAccountInput={modalFocusAccount}
+        isPurchaseClosed={isPurchaseClosed}
       />
     </div>
   );

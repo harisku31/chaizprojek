@@ -1,12 +1,14 @@
 import React from 'react';
 import { formatRupiah } from '../utils/format';
+import { STORE_CLOSURE_CONFIG } from '../data/config';
 
 export default function CartDrawer({
   isOpen,
   onClose,
   items,
   onRemoveItem,
-  onCheckout
+  onCheckout,
+  isPurchaseClosed = false
 }) {
   if (!isOpen) return null;
 
@@ -36,7 +38,7 @@ export default function CartDrawer({
               <i className="fa-solid fa-basket-shopping"></i>
               <p>Keranjang kamu masih kosong</p>
               <a href="#katalog" className="btn btn-sm btn-outline" onClick={onClose}>
-                Belanja Sekarang
+                {isPurchaseClosed ? 'Jelajahi Katalog Sekarang' : 'Belanja Sekarang'}
               </a>
             </div>
           ) : (
@@ -64,16 +66,23 @@ export default function CartDrawer({
 
         {items.length > 0 && (
           <div className="cart-drawer-footer">
+            {isPurchaseClosed && (
+              <div className="purchase-closed-modal-banner" style={{ marginBottom: '10px' }}>
+                <i className="fa-solid fa-lock"></i>
+                <span>Checkout sementara ditutup hingga <strong>{STORE_CLOSURE_CONFIG.reopenDate}</strong>.</span>
+              </div>
+            )}
             <div className="cart-total-row">
               <span>Subtotal:</span>
               <span className="cart-total-price">{formatRupiah(total)}</span>
             </div>
             <button
               type="button"
-              className="btn btn-primary btn-block"
+              className={`btn btn-primary btn-block${isPurchaseClosed ? ' btn-purchase-locked' : ''}`}
               onClick={onCheckout}
             >
-              <i className="fa-solid fa-credit-card"></i> Lanjut Checkout Pesanan
+              <i className={`fa-solid ${isPurchaseClosed ? 'fa-lock' : 'fa-credit-card'}`}></i>{' '}
+              {isPurchaseClosed ? `Checkout Ditutup s/d ${STORE_CLOSURE_CONFIG.shortDate}` : 'Lanjut Checkout Pesanan'}
             </button>
           </div>
         )}

@@ -12,7 +12,8 @@ export default function RobloxPage({
   onOpenBannedModal,
   onGoToTransactions,
   onAddToCart,
-  onProceedCheckout
+  onProceedCheckout,
+  isPurchaseClosed = false
 }) {
   const [activeCategory, setActiveCategory] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -44,13 +45,13 @@ export default function RobloxPage({
   });
 
   const handleOpenBuyModal = (pkgId = '100r') => {
-    if (isBanned) {
+    if (!isPurchaseClosed && isBanned) {
       onOpenBannedModal?.();
       onShowToast?.('Akses Ditolak: Akun Anda sedang di-banned!', 'fa-ban text-danger');
       return;
     }
 
-    if (!authUser) {
+    if (!isPurchaseClosed && !authUser) {
       setPendingPackageId(pkgId);
       onOpenLogin?.();
       onShowToast?.('Silakan login terlebih dahulu untuk membeli Robux!', 'fa-right-to-bracket text-warning');
@@ -266,19 +267,19 @@ export default function RobloxPage({
                 <div className="card-actions roblox-card-actions mlbb-card-actions-row" onClick={(e) => e.stopPropagation()}>
                   <button
                     type="button"
-                    className="btn btn-outline mlbb-cart-btn"
+                    className={`btn btn-outline mlbb-cart-btn${isPurchaseClosed ? ' btn-purchase-locked' : ''}`}
                     onClick={() => handleOpenBuyModal(pkg.id)}
                   >
-                    <i className="fa-solid fa-cart-plus"></i>
-                    <span>Keranjang</span>
+                    <i className={`fa-solid ${isPurchaseClosed ? 'fa-lock' : 'fa-cart-plus'}`}></i>
+                    <span>{isPurchaseClosed ? 'Tutup' : 'Keranjang'}</span>
                   </button>
                   <button
                     type="button"
-                    className="btn btn-primary roblox-buy-btn mlbb-buy-now-btn"
+                    className={`btn btn-primary roblox-buy-btn mlbb-buy-now-btn${isPurchaseClosed ? ' btn-purchase-locked' : ''}`}
                     onClick={() => handleOpenBuyModal(pkg.id)}
                   >
-                    <i className="fa-solid fa-bolt"></i>
-                    <span>Bayar ({formatRupiah(pkg.price)})</span>
+                    <i className={`fa-solid ${isPurchaseClosed ? 'fa-eye' : 'fa-bolt'}`}></i>
+                    <span>{isPurchaseClosed ? `Lihat (${formatRupiah(pkg.price)})` : `Bayar (${formatRupiah(pkg.price)})`}</span>
                   </button>
                 </div>
               </div>
@@ -300,6 +301,7 @@ export default function RobloxPage({
         onAddToCart={onAddToCart}
         onProceedCheckout={onProceedCheckout}
         initialPackageId={modalPackageId}
+        isPurchaseClosed={isPurchaseClosed}
       />
     </div>
   );

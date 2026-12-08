@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { formatRupiah } from '../utils/format';
+import { STORE_CLOSURE_CONFIG, notifyPurchaseClosed } from '../data/config';
 
 export default function ProductModal({
   product,
@@ -7,7 +8,8 @@ export default function ProductModal({
   onClose,
   onAddToCart,
   onProceedCheckout,
-  onShowToast
+  onShowToast,
+  isPurchaseClosed = false
 }) {
   const [selectedDurationId, setSelectedDurationId] = useState('');
 
@@ -28,6 +30,10 @@ export default function ProductModal({
   const currentPrice = currentDur.price || 0;
 
   const handleAddToCart = () => {
+    if (isPurchaseClosed) {
+      notifyPurchaseClosed(onShowToast);
+      return;
+    }
     if (isOutOfStock) return;
     const viaLabel = currentDur.tag || currentDur.warranty || 'Reguler';
     onAddToCart({
@@ -43,6 +49,10 @@ export default function ProductModal({
   };
 
   const handleCheckout = () => {
+    if (isPurchaseClosed) {
+      notifyPurchaseClosed(onShowToast);
+      return;
+    }
     if (isOutOfStock) return;
     const viaLabel = currentDur.tag || currentDur.warranty || 'Reguler';
     onProceedCheckout(
@@ -224,31 +234,42 @@ export default function ProductModal({
               </div>
             </div>
 
+            {isPurchaseClosed && (
+              <div className="purchase-closed-modal-banner">
+                <i className="fa-solid fa-lock"></i>
+                <span>
+                  Grup ditutup s/d <strong>{STORE_CLOSURE_CONFIG.reopenDate}</strong> — Anda bebas melihat detail paket, pembelian ditutup sementara.
+                </span>
+              </div>
+            )}
+
             {/* Dual Actions: Add to cart & Checkout */}
             <div className="modal-dual-actions">
               <button
                 type="button"
-                className="btn btn-cart-action"
+                className={`btn btn-cart-action${isPurchaseClosed ? ' btn-purchase-locked' : ''}`}
                 disabled={isOutOfStock}
                 onClick={handleAddToCart}
                 style={{
-                  opacity: isOutOfStock ? 0.5 : 1,
+                  opacity: isOutOfStock ? 0.5 : isPurchaseClosed ? 0.72 : 1,
                   cursor: isOutOfStock ? 'not-allowed' : 'pointer'
                 }}
               >
-                <i className="fa-solid fa-cart-plus"></i> Masukkan Keranjang
+                <i className={`fa-solid ${isPurchaseClosed ? 'fa-lock' : 'fa-cart-plus'}`}></i>{' '}
+                {isPurchaseClosed ? `Ditutup s/d ${STORE_CLOSURE_CONFIG.shortDate}` : 'Masukkan Keranjang'}
               </button>
               <button
                 type="button"
-                className="btn btn-primary btn-buy-action"
+                className={`btn btn-primary btn-buy-action${isPurchaseClosed ? ' btn-purchase-locked' : ''}`}
                 disabled={isOutOfStock}
                 onClick={handleCheckout}
                 style={{
-                  opacity: isOutOfStock ? 0.5 : 1,
+                  opacity: isOutOfStock ? 0.5 : isPurchaseClosed ? 0.72 : 1,
                   cursor: isOutOfStock ? 'not-allowed' : 'pointer'
                 }}
               >
-                <i className="fa-solid fa-bolt"></i> Beli Sekarang
+                <i className={`fa-solid ${isPurchaseClosed ? 'fa-lock' : 'fa-bolt'}`}></i>{' '}
+                {isPurchaseClosed ? 'Pembelian Ditutup (Jelajah Saja)' : 'Beli Sekarang'}
               </button>
             </div>
             <p className="order-note">
