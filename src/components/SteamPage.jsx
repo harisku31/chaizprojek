@@ -175,7 +175,7 @@ export default function SteamPage({
       <section className="katalog-section" style={{ paddingTop: '20px' }}>
         <div className="container">
           <div className="section-title text-center">
-            <span className="subheading" style={{ color: '#66c0f4' }}>
+            <span className="subheading steam-subheading">
               <i className="fa-brands fa-steam"></i> MENU STEAM KEY ORIGINAL
             </span>
             <h2>Pilih Varian Paket Game Steam</h2>
@@ -208,7 +208,7 @@ export default function SteamPage({
               >
                 <div className="card-top-bar">
                   <div className="card-top-left">
-                    <span className="product-category-pill" style={{ margin: 0, background: 'rgba(102, 192, 244, 0.18)', color: '#66c0f4', borderColor: 'rgba(102, 192, 244, 0.35)' }}>
+                    <span className="product-category-pill steam-cat-pill" style={{ margin: 0 }}>
                       <i className="fa-brands fa-steam"></i> STEAM
                     </span>
                   </div>
@@ -260,7 +260,7 @@ export default function SteamPage({
                 <div className="product-price-box">
                   <div>
                     <span className="price-label">Harga Satuan</span>
-                    <div className="current-price" style={{ color: '#66c0f4' }}>{formatRupiah(pkg.price)}</div>
+                    <div className="current-price steam-current-price">{formatRupiah(pkg.price)}</div>
                   </div>
                   <span className="price-unit">/ {pkg.unit}</span>
                 </div>

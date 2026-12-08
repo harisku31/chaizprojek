@@ -35,7 +35,7 @@ export const STEAM_KEY_PACKAGES = [
   },
   {
     id: 'hanimentai',
-    name: 'KEYHANIMENTAI',
+    name: 'KEY HANIMETAI',
     price: 3500,
     unit: '1 key',
     image: 'steamhanimentai.png',

@@ -11731,5 +11731,447 @@ body {
 }
 
 .btn-purchase-locked {
-  opacity: 0.78;
+  opacity: 0.88;
+}
+
+/* =========================================================================
+   STEAM, AKUN PREMIUM, TOPUP & CART POLISH (LIGHT & DARK CONTRAST + LAYOUT)
+   ========================================================================= */
+
+/* 1. Keep Dark-Overlay Hero Banners White & Crisp Even When Theme is Light */
+[data-theme="light"] .steam-page-hero .topup-hero-title,
+[data-theme="light"] .roblox-page-hero .topup-hero-title,
+[data-theme="light"] .topup-page-hero .topup-hero-title {
+  color: #ffffff !important;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.55) !important;
+}
+
+[data-theme="light"] .steam-page-hero .topup-hero-title span,
+[data-theme="light"] .topup-page-hero .topup-hero-title span {
+  color: #38bdf8 !important;
+}
+
+[data-theme="light"] .steam-page-hero .topup-hero-sub,
+[data-theme="light"] .roblox-page-hero .topup-hero-sub,
+[data-theme="light"] .topup-page-hero .topup-hero-sub {
+  color: #e2e8f0 !important;
+}
+
+[data-theme="light"] .steam-page-hero .topup-hero-sub strong,
+[data-theme="light"] .roblox-page-hero .topup-hero-sub strong,
+[data-theme="light"] .topup-page-hero .topup-hero-sub strong {
+  color: #ffffff !important;
+}
+
+[data-theme="light"] .steam-page-hero .steam-btn-back {
+  background: rgba(255, 255, 255, 0.94) !important;
+  color: #0f172a !important;
+  border-color: rgba(255, 255, 255, 0.65) !important;
+  font-weight: 700 !important;
+}
+
+[data-theme="light"] .steam-page-hero .steam-btn-back:hover {
+  background: #e0f2fe !important;
+  color: #0369a1 !important;
+}
+
+/* Guide Banner at Bottom of Steam / TopUp Pages Always Dark Photo Backdrop */
+.topup-faq-section.topup-guide-hero-banner .section-title h2 {
+  color: #ffffff !important;
+  text-shadow: 0 4px 18px rgba(0, 0, 0, 0.72) !important;
+}
+
+.topup-faq-section.topup-guide-hero-banner .section-title p {
+  color: #e2e8f0 !important;
+}
+
+.topup-faq-section.topup-guide-hero-banner .step-card small {
+  color: #cbd5e1 !important;
+}
+
+/* 2. TopUp Search Input in Light Mode */
+[data-theme="light"] .topup-search-input,
+[data-theme="light"] .topup-search-box input {
+  background: #ffffff !important;
+  border: 1.5px solid #93c5fd !important;
+  color: #0f172a !important;
+  box-shadow: 0 4px 14px rgba(2, 132, 199, 0.1) !important;
+}
+
+[data-theme="light"] .topup-search-input::placeholder,
+[data-theme="light"] .topup-search-box input::placeholder {
+  color: #64748b !important;
+}
+
+[data-theme="light"] .topup-search-input:focus,
+[data-theme="light"] .topup-search-box input:focus {
+  background: #ffffff !important;
+  border-color: #0284c7 !important;
+  color: #0f172a !important;
+}
+
+/* 3. Steam & TopUp Cards (.product-card.has-banner) Light & Dark Parity */
+[data-theme="light"] .product-card.has-banner {
+  background: #ffffff !important;
+  border: 1.5px solid #cbd5e1 !important;
+  color: #0f172a !important;
+  box-shadow: 0 6px 20px rgba(3, 105, 161, 0.08) !important;
+}
+
+[data-theme="light"] .product-card.has-banner:hover {
+  border-color: #0284c7 !important;
+  box-shadow: 0 12px 28px rgba(2, 132, 199, 0.15) !important;
+}
+
+[data-theme="light"] .product-card.has-banner .product-banner-features li {
+  color: #1e293b !important;
+  text-shadow: none !important;
+  font-weight: 500 !important;
+}
+
+[data-theme="light"] .product-card.has-banner .product-banner-features li i {
+  color: #0284c7 !important;
+  filter: none !important;
+}
+
+[data-theme="light"] .product-card.has-banner .card-stock-marketing {
+  background: #f0fdf4 !important;
+  border: 1px solid #bbf7d0 !important;
+}
+
+[data-theme="light"] .product-card.has-banner .stock-mkt-label {
+  color: #166534 !important;
+  font-weight: 700 !important;
+}
+
+[data-theme="light"] .product-card.has-banner .stock-mkt-badge.badge-available {
+  background: #dcfce7 !important;
+  color: #15803d !important;
+  border-color: #86efac !important;
+}
+
+[data-theme="light"] .product-card.has-banner .stock-mkt-badge.badge-available strong {
+  color: #14532d !important;
+}
+
+[data-theme="light"] .product-card.has-banner .price-label,
+[data-theme="light"] .product-card.has-banner .price-unit {
+  color: #475569 !important;
+}
+
+[data-theme="light"] .steam-page-container .steam-subheading {
+  background: #e0f2fe !important;
+  color: #0369a1 !important;
+  border: 1px solid #7dd3fc !important;
+}
+
+.steam-subheading {
+  color: #66c0f4;
+}
+
+.steam-cat-pill {
+  background: rgba(102, 192, 244, 0.18);
+  color: #66c0f4;
+  border: 1px solid rgba(102, 192, 244, 0.35);
+}
+
+[data-theme="light"] .steam-cat-pill {
+  background: #e0f2fe !important;
+  color: #0369a1 !important;
+  border-color: #7dd3fc !important;
+}
+
+.steam-current-price {
+  color: #66c0f4;
+}
+
+[data-theme="light"] .steam-current-price {
+  color: #0369a1 !important;
+}
+
+[data-theme="light"] .steam-page-container .mlbb-cart-btn {
+  background: #f8fafc !important;
+  border: 1.5px solid #cbd5e1 !important;
+  color: #0f172a !important;
+}
+
+[data-theme="light"] .steam-page-container .mlbb-cart-btn:hover {
+  background: #e0f2fe !important;
+  border-color: #0284c7 !important;
+  color: #0369a1 !important;
+}
+
+.steam-page-container .mlbb-card-actions-row .mlbb-buy-now-btn {
+  flex: 1.4 1 0 !important;
+  font-size: 12px !important;
+  padding: 9px 8px !important;
+}
+
+[data-theme="dark"] .product-card.has-banner {
+  background: #111827 !important;
+  border: 1.5px solid #1e293b !important;
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .product-card.has-banner .product-banner-features li {
+  color: #e2e8f0 !important;
+  text-shadow: none !important;
+}
+
+/* 4. Status Badges & Out-of-Stock Alert Contrast in Light Mode (Akun Premium & Steam) */
+[data-theme="light"] .badge-bestseller {
+  background: #fef3c7 !important;
+  color: #92400e !important;
+  border: 1px solid #f59e0b !important;
+}
+
+[data-theme="light"] .badge-flash {
+  background: #ffe4e6 !important;
+  color: #be123c !important;
+  border: 1px solid #fb7185 !important;
+}
+
+[data-theme="light"] .badge-guarantee {
+  background: #d1fae5 !important;
+  color: #065f46 !important;
+  border: 1px solid #34d399 !important;
+}
+
+[data-theme="light"] .badge-out-stock {
+  background: #fee2e2 !important;
+  color: #991b1b !important;
+  border: 1px solid #f87171 !important;
+}
+
+[data-theme="light"] .privat-alert-box {
+  background: #fef2f2 !important;
+  border-color: #fecaca !important;
+}
+
+[data-theme="light"] .privat-alert-box .alert-icon,
+[data-theme="light"] .privat-alert-box .alert-content strong {
+  color: #b91c1c !important;
+}
+
+[data-theme="light"] .privat-alert-box .alert-content p {
+  color: #7f1d1d !important;
+}
+
+/* 5. SteamKeyModal (#steamKeyModal) Layout + Light & Dark Fixes */
+.steam-pkg-card {
+  position: relative;
+}
+
+.steam-pkg-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  padding-right: 26px;
+}
+
+.steam-pkg-info strong {
+  display: block;
+  font-size: 0.84rem;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.steam-pkg-info .steam-pkg-price {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.94rem;
+  font-weight: 800;
+}
+
+.steam-pkg-card > i {
+  position: absolute;
+  right: 12px;
+  bottom: 14px;
+  font-size: 1.05rem;
+}
+
+.steam-qty-controls {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 10px !important;
+}
+
+.steam-qty-val {
+  font-weight: 800 !important;
+  font-size: 0.98rem !important;
+  min-width: 34px !important;
+  text-align: center !important;
+  display: inline-block;
+}
+
+[data-theme="light"] .steam-key-modal-box {
+  background: #ffffff !important;
+  border: 1.5px solid #cbd5e1 !important;
+  color: #0f172a !important;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.18) !important;
+}
+
+[data-theme="light"] .steam-modal-header {
+  background: linear-gradient(180deg, #f0f9ff 0%, #ffffff 100%) !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+}
+
+[data-theme="light"] .steam-modal-logo-wrap {
+  border-color: #7dd3fc !important;
+  box-shadow: 0 8px 20px rgba(2, 132, 199, 0.16) !important;
+}
+
+[data-theme="light"] .steam-modal-subtitle {
+  color: #475569 !important;
+}
+
+[data-theme="light"] .steam-section-title {
+  color: #0f172a !important;
+}
+
+[data-theme="light"] .steam-pkg-card {
+  background: #f8fafc !important;
+  border: 1.5px solid #cbd5e1 !important;
+  color: #0f172a !important;
+}
+
+[data-theme="light"] .steam-pkg-card:hover {
+  background: #f0f9ff !important;
+  border-color: #0284c7 !important;
+}
+
+[data-theme="light"] .steam-pkg-card.active {
+  background: #e0f2fe !important;
+  border: 2px solid #0284c7 !important;
+  box-shadow: 0 4px 14px rgba(2, 132, 199, 0.18) !important;
+}
+
+[data-theme="light"] .steam-pkg-info strong {
+  color: #0f172a !important;
+}
+
+[data-theme="light"] .steam-pkg-card .steam-pkg-price {
+  color: #0284c7 !important;
+}
+
+[data-theme="light"] .steam-pkg-card > i.fa-regular {
+  color: #64748b !important;
+}
+
+[data-theme="light"] .steam-pkg-card > i.fa-circle-check {
+  color: #0284c7 !important;
+}
+
+[data-theme="light"] .steam-qty-row {
+  background: #f8fafc !important;
+  border: 1.5px solid #cbd5e1 !important;
+}
+
+[data-theme="light"] .steam-qty-btn {
+  background: #ffffff !important;
+  border: 1.5px solid #cbd5e1 !important;
+  color: #0f172a !important;
+}
+
+[data-theme="light"] .steam-qty-btn:hover:not(:disabled) {
+  background: #0284c7 !important;
+  border-color: #0284c7 !important;
+  color: #ffffff !important;
+}
+
+[data-theme="light"] .steam-qty-val,
+[data-theme="light"] .steam-qty-value {
+  color: #0f172a !important;
+}
+
+[data-theme="light"] .steam-total-bar {
+  background: #e0f2fe !important;
+  border: 1.5px solid #bae6fd !important;
+  color: #0f172a !important;
+}
+
+[data-theme="light"] .steam-total-bar span {
+  color: #0c4a6e !important;
+  font-weight: 600 !important;
+}
+
+[data-theme="light"] .steam-total-price {
+  color: #0284c7 !important;
+}
+
+[data-theme="dark"] .steam-key-modal-box {
+  background: #0f172a !important;
+  color: #f8fafc !important;
+  border: 1.5px solid #1e293b !important;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.8) !important;
+}
+
+[data-theme="dark"] .steam-modal-header {
+  background: linear-gradient(180deg, rgba(23, 26, 33, 0.96) 0%, #0f172a 100%) !important;
+  border-bottom-color: #1e293b !important;
+}
+
+[data-theme="dark"] .steam-section-title,
+[data-theme="dark"] .steam-pkg-info strong,
+[data-theme="dark"] .steam-qty-val,
+[data-theme="dark"] .steam-qty-value {
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .steam-qty-row {
+  background: rgba(15, 23, 42, 0.78) !important;
+  border-color: #1e293b !important;
+}
+
+[data-theme="dark"] .steam-total-bar {
+  background: rgba(14, 165, 233, 0.12) !important;
+  border-color: rgba(56, 189, 248, 0.28) !important;
+  color: #e2e8f0 !important;
+}
+
+[data-theme="dark"] .steam-pkg-card > i.fa-regular {
+  color: #64748b !important;
+}
+
+/* 6. CartDrawer Light Mode Fix */
+[data-theme="light"] .cart-drawer-header {
+  background: #ffffff !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+}
+
+[data-theme="light"] .cart-drawer-header h3 {
+  color: #0f172a !important;
+}
+
+[data-theme="light"] .cart-item {
+  background: #f8fafc !important;
+  border: 1.5px solid #e2e8f0 !important;
+}
+
+[data-theme="light"] .cart-item-info h4 {
+  color: #0f172a !important;
+}
+
+[data-theme="light"] .cart-item-info span {
+  color: #475569 !important;
+}
+
+[data-theme="light"] .cart-item-info .cart-item-price {
+  color: #047857 !important;
+}
+
+[data-theme="light"] .cart-drawer-footer {
+  background: #f8fafc !important;
+  border-top: 1px solid #e2e8f0 !important;
+}
+
+[data-theme="light"] .cart-total-row {
+  color: #0f172a !important;
+}
+
+[data-theme="light"] .empty-cart-msg {
+  color: #475569 !important;
 }
