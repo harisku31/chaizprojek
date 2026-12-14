@@ -749,6 +749,10 @@ export async function adminLoginViaSql(username, password) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password })
       });
+      if (res.status === 404) {
+        lastError = 'Endpoint /api/admin/login tidak tersedia (HTTP 404).';
+        continue;
+      }
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
         return { success: true, token: data.token, admin: data.admin };
@@ -776,11 +780,15 @@ export async function verifyAdminSessionViaSql(token) {
         },
         body: JSON.stringify({ token })
       });
+      if (res.status === 404) continue;
       if (res.ok) {
         const data = await res.json().catch(() => ({}));
         if (data.success && data.admin) {
           return { valid: true, admin: data.admin };
         }
+      }
+      if (res.status === 400 || res.status === 401 || res.status === 403 || res.status === 503) {
+        return { valid: false };
       }
     } catch (_) {}
   }
@@ -791,6 +799,7 @@ export async function verifyAdminSessionViaSql(token) {
 export async function changeAdminPasswordViaSql(token, oldPassword, newUsername, newPassword) {
   if (!token) return { success: false, error: 'Sesi admin tidak sah' };
   const urls = getCandidateUrls();
+  let lastError = 'Server database tidak merespons';
 
   for (const baseUrl of urls) {
     try {
@@ -802,17 +811,21 @@ export async function changeAdminPasswordViaSql(token, oldPassword, newUsername,
         },
         body: JSON.stringify({ token, oldPassword, newUsername, newPassword })
       });
+      if (res.status === 404) {
+        lastError = 'Endpoint /api/admin/change-password tidak tersedia (HTTP 404).';
+        continue;
+      }
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
         return { success: true, admin: data.admin };
       }
       return { success: false, error: data.error || 'Gagal mengubah password' };
     } catch (e) {
-      return { success: false, error: `Koneksi ke database server gagal: ${e.message}` };
+      lastError = `Koneksi ke database server gagal: ${e.message}`;
     }
   }
 
-  return { success: false, error: 'Server database tidak merespons' };
+  return { success: false, error: lastError };
 }
 
 export async function adminLogoutViaSql(token) {
@@ -821,7 +834,7 @@ export async function adminLogoutViaSql(token) {
 
   for (const baseUrl of urls) {
     try {
-      await fetch(`${baseUrl}/api/admin/logout`, {
+      const res = await fetch(`${baseUrl}/api/admin/logout`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -829,7 +842,7 @@ export async function adminLogoutViaSql(token) {
         },
         body: JSON.stringify({ token })
       });
-      break;
+      if (res.status !== 404) break;
     } catch (_) {}
   }
 }
