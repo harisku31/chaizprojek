@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { formatRupiah } from '../utils/format';
+import { WUWA_LUNITE_IMAGE_URL } from './WutheringWavesBuyModal';
+import { BLOODSTRIKE_PRODUCT_IMAGE_URL } from './BloodStrikeBuyModal';
 
 const BANNER_PARTICLES = [
   { id: 1, left: '6%', top: '32%', size: 5, delay: '0s', dur: '2.8s', color: 'cyan' },
@@ -46,6 +48,8 @@ export default function TopUpPage({
   onOpenSteamMenu,
   onOpenRobloxMenu,
   onOpenMobileLegendsMenu,
+  onOpenWuwaMenu,
+  onOpenBloodStrikeMenu,
   onShowToast,
   authUser,
   isBanned = false,
@@ -56,8 +60,10 @@ export default function TopUpPage({
   const [searchQuery, setSearchQuery] = useState('');
 
   const categories = [
-    { id: 'all', label: 'Semua Layanan (3)', icon: 'fa-border-all' },
+    { id: 'all', label: 'Semua Layanan (5)', icon: 'fa-border-all' },
     { id: 'mlbb', label: 'Mobile Legends (36 Paket)', icon: 'fa-solid fa-gem' },
+    { id: 'bloodstrike', label: 'Blood Strike (100-300 Golds)', icon: 'fa-solid fa-crosshairs' },
+    { id: 'wuwa', label: 'Wuthering Waves (60 Lunites)', icon: 'fa-solid fa-moon' },
     { id: 'steam', label: 'Steam Games (4 Varian)', icon: 'fa-brands fa-steam' },
     { id: 'roblox', label: 'robux usn (100r • 19.000)', icon: 'fa-solid fa-cube' }
   ];
@@ -132,6 +138,54 @@ export default function TopUpPage({
       buttonText: 'Buka Menu Roblox (100r)',
       buttonIcon: 'fa-solid fa-cube',
       accentColor: '#a855f7'
+    },
+    {
+      id: 'topup-wuwa',
+      name: 'Wuthering Waves (60 Lunites)',
+      category: 'wuwa',
+      badge: 'RESMI • KILAT',
+      badgeClass: 'badge-bestseller',
+      image: WUWA_LUNITE_IMAGE_URL,
+      fallbackImage: 'wuwa-banner.jpg',
+      desc: 'Top Up 60 Lunites Wuthering Waves resmi via User ID & Server (SEA, Asia, America, Europe, HMT). Tanpa login password, proses cepat & bergaransi!',
+      features: [
+        'Nominal Resmi 60 Lunites (Rp 15.399)',
+        'Cukup Masukkan User ID & Pilih Server Akun',
+        'Support Server SEA, Asia, America, Europe & HMT',
+        'Proses Kilat 1-3 Menit & Legal 100%'
+      ],
+      price: 15399,
+      priceNote: '60 Lunites • Rp 15.399',
+      unit: '60 Lunites',
+      stock: 500,
+      isWuwaMenuTrigger: true,
+      buttonText: 'Buka Menu Wuthering Waves',
+      buttonIcon: 'fa-solid fa-moon',
+      accentColor: '#38bdf8'
+    },
+    {
+      id: 'topup-bloodstrike',
+      name: 'Blood Strike (Golds)',
+      category: 'bloodstrike',
+      badge: '100-300 GOLDS',
+      badgeClass: 'badge-hot',
+      image: BLOODSTRIKE_PRODUCT_IMAGE_URL,
+      fallbackImage: 'bloodstrike-banner.jpg',
+      desc: 'Top Up Golds Blood Strike resmi via User ID: 100 Golds (Rp 14.200), 200 Gold (Rp 27.400), dan 300 Golds (Rp 40.000). Proses kilat & legal 100%!',
+      features: [
+        '100 Golds Rp 14.200 • 200 Gold Rp 27.400 • 300 Golds Rp 40.000',
+        'Cukup Masukkan User ID Akun Blood Strike',
+        'Proses Kilat 1-3 Menit & Legal 100%',
+        'Bergaransi Resmi Tanpa Login Password'
+      ],
+      price: 14200,
+      priceNote: 'Mulai Rp 14.200',
+      unit: 'Golds',
+      stock: 500,
+      isBloodStrikeMenuTrigger: true,
+      buttonText: 'Buka Menu Blood Strike (3 Paket)',
+      buttonIcon: 'fa-solid fa-crosshairs',
+      accentColor: '#ef4444'
     }
   ];
 
@@ -158,6 +212,12 @@ export default function TopUpPage({
     } else if (service.isRobloxMenuTrigger) {
       if (onOpenRobloxMenu) onOpenRobloxMenu();
       else window.location.hash = 'roblox';
+    } else if (service.isWuwaMenuTrigger) {
+      if (onOpenWuwaMenu) onOpenWuwaMenu();
+      else window.location.hash = 'wuthering';
+    } else if (service.isBloodStrikeMenuTrigger) {
+      if (onOpenBloodStrikeMenu) onOpenBloodStrikeMenu();
+      else window.location.hash = 'bloodstrike';
     }
   };
 
@@ -257,11 +317,11 @@ export default function TopUpPage({
               </div>
 
               <h2 className="catalog-hero-banner-title">
-                Pusat Top Up Steam, Roblox &amp; Mobile Legends
+                Pusat Top Up Game &amp; Voucher Resmi
               </h2>
 
               <p className="catalog-hero-banner-desc">
-                Pusat isi saldo game resmi termurah dengan layanan 24 jam &amp; proses instant. Pilihan lengkap Diamonds Mobile Legends Indonesia (36 nominal via User ID &amp; Zone ID), Steam Key game Valve resmi, dan Robux Roblox instant tanpa password!
+                Pusat isi saldo game resmi termurah dengan layanan 24 jam &amp; proses instant. Pilihan lengkap Diamonds Mobile Legends, Golds Blood Strike (User ID), 60 Lunites Wuthering Waves, Steam Key resmi, dan Robux Roblox tanpa password!
               </p>
 
               <div className="catalog-hero-banner-perks">
@@ -314,7 +374,7 @@ export default function TopUpPage({
                     <i className="fa-solid fa-bolt text-cyan"></i> Layanan Kilat 24 Jam Online
                   </span>
                 </div>
-                <div className="catalog-visual-apps topup-visual-apps" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+                <div className="catalog-visual-apps topup-visual-apps" style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}>
                   <div
                     className="catalog-v-app"
                     onClick={onOpenMobileLegendsMenu}
@@ -323,6 +383,15 @@ export default function TopUpPage({
                   >
                     <i className="fa-solid fa-gem text-cyan"></i>
                     <span>MLBB DM</span>
+                  </div>
+                  <div
+                    className="catalog-v-app"
+                    onClick={onOpenWuwaMenu}
+                    style={{ cursor: 'pointer' }}
+                    title="Buka Menu Wuthering Waves"
+                  >
+                    <i className="fa-solid fa-moon text-cyan"></i>
+                    <span>WuWa Lunites</span>
                   </div>
                   <div
                     className="catalog-v-app"
@@ -341,6 +410,15 @@ export default function TopUpPage({
                   >
                     <i className="fa-solid fa-cube text-purple"></i>
                     <span>Robux Roblox</span>
+                  </div>
+                  <div
+                    className="catalog-v-app"
+                    onClick={onOpenBloodStrikeMenu}
+                    style={{ cursor: 'pointer', gridColumn: '1 / -1' }}
+                    title="Buka Menu Blood Strike"
+                  >
+                    <i className="fa-solid fa-crosshairs text-danger"></i>
+                    <span>Blood Strike Golds</span>
                   </div>
                 </div>
                 <div className="catalog-visual-stats">
@@ -373,7 +451,7 @@ export default function TopUpPage({
             <input
               type="text"
               className="topup-search-input"
-              placeholder="Cari Mobile Legends, Steam Key, Robux Roblox..."
+              placeholder="Cari Mobile Legends, Blood Strike, Wuthering Waves, Steam Key..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -430,16 +508,20 @@ export default function TopUpPage({
                     style={{
                       margin: 0,
                       background: `rgba(${
-                        svc.category === 'mlbb'
+                        svc.category === 'mlbb' || svc.category === 'wuwa'
                           ? '56, 189, 248'
+                          : svc.category === 'bloodstrike'
+                          ? '239, 68, 68'
                           : svc.category === 'steam'
                           ? '102, 192, 244'
                           : '168, 85, 247'
                       }, 0.18)`,
                       color: svc.accentColor || '#38bdf8',
                       borderColor: `rgba(${
-                        svc.category === 'mlbb'
+                        svc.category === 'mlbb' || svc.category === 'wuwa'
                           ? '56, 189, 248'
+                          : svc.category === 'bloodstrike'
+                          ? '239, 68, 68'
                           : svc.category === 'steam'
                           ? '102, 192, 244'
                           : '168, 85, 247'
@@ -450,12 +532,20 @@ export default function TopUpPage({
                       className={
                         svc.category === 'mlbb'
                           ? 'fa-solid fa-gem'
+                          : svc.category === 'bloodstrike'
+                          ? 'fa-solid fa-crosshairs'
+                          : svc.category === 'wuwa'
+                          ? 'fa-solid fa-moon'
                           : svc.category === 'steam'
                           ? 'fa-brands fa-steam'
                           : 'fa-solid fa-cube'
                       }
                     ></i>{' '}
-                    {svc.category.toUpperCase()}
+                    {svc.category === 'wuwa'
+                      ? 'WUTHERING WAVES'
+                      : svc.category === 'bloodstrike'
+                      ? 'BLOOD STRIKE'
+                      : svc.category.toUpperCase()}
                   </span>
                 </div>
                 <span className={`badge-status ${svc.badgeClass}`}>{svc.badge}</span>
@@ -465,10 +555,19 @@ export default function TopUpPage({
               {svc.image && (
                 <div className="product-banner-wrap">
                   <img
-                    src={`/${svc.image}`}
+                    src={
+                      String(svc.image).startsWith('http') || String(svc.image).startsWith('/')
+                        ? svc.image
+                        : `/${svc.image}`
+                    }
                     alt={svc.name}
                     className="product-banner-img"
                     loading="lazy"
+                    onError={(e) => {
+                      if (svc.fallbackImage && !e.currentTarget.src.endsWith(svc.fallbackImage)) {
+                        e.currentTarget.src = `/${svc.fallbackImage}`;
+                      }
+                    }}
                   />
                   <div className="product-banner-overlay">
                     <span className="product-category-pill">LAYANAN RESMI</span>
@@ -522,8 +621,10 @@ export default function TopUpPage({
                   style={{
                     width: '100%',
                     justifyContent: 'center',
-                    background: svc.isMlbbMenuTrigger
+                    background: svc.isMlbbMenuTrigger || svc.isWuwaMenuTrigger
                       ? 'linear-gradient(135deg, #0284c7 0%, #38bdf8 100%)'
+                      : svc.isBloodStrikeMenuTrigger
+                      ? 'linear-gradient(135deg, #dc2626 0%, #f97316 100%)'
                       : svc.isSteamMenuTrigger
                       ? 'linear-gradient(135deg, #1075bb 0%, #06b6d4 100%)'
                       : 'linear-gradient(135deg, #06b6d4 0%, #8b5cf6 100%)',

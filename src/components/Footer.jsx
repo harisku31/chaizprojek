@@ -51,6 +51,8 @@ export default function Footer({ onOpenLogin, onOpenInstall, onOpenTestimonials,
           <h4>Kategori Populer</h4>
           <ul>
             <li><a href="#mobile-legends"><i className="fa-solid fa-gem text-cyan"></i> Diamonds Mobile Legends</a></li>
+            <li><a href="#bloodstrike"><i className="fa-solid fa-crosshairs text-danger"></i> Golds Blood Strike</a></li>
+            <li><a href="#wuthering"><i className="fa-solid fa-moon text-cyan"></i> Lunites Wuthering Waves</a></li>
             <li><a href="#katalog"><i className="fa-solid fa-cube text-danger"></i> Robux & Roblox Kilat</a></li>
             <li><a href="#katalog"><i className="fa-brands fa-steam text-cyan"></i> Steam Key Resmi Valve</a></li>
             <li><a href="#katalog"><i className="fa-solid fa-film text-danger"></i> Netflix Premium 4K UHD</a></li>

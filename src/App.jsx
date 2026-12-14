@@ -20,6 +20,8 @@ import TopUpPage from './components/TopUpPage';
 import SteamPage from './components/SteamPage';
 import RobloxPage from './components/RobloxPage';
 import MobileLegendsPage from './components/MobileLegendsPage';
+import WutheringWavesPage from './components/WutheringWavesPage';
+import BloodStrikePage from './components/BloodStrikePage';
 import TransactionsPage from './components/TransactionsPage';
 import TestimonialsPage from './components/TestimonialsPage';
 import UserProfilePage from './components/UserProfilePage';
@@ -176,13 +178,15 @@ function StorefrontApp() {
   const [currentCategory, setCurrentCategory] = useState('all');
   const [highlightedProductId, setHighlightedProductId] = useState(null);
 
-  // Active View Tab: 'store' (Akun Premium) | 'topup' (Top Up Center) | 'steam' (Menu Khusus Steam Key) | 'roblox' (Menu Robux) | 'mlbb' (Menu Mobile Legends) | 'transaksi' | 'testimoni' | 'profile' | 'pembayaran'
+  // Active View Tab: 'store' (Akun Premium) | 'topup' (Top Up Center) | 'steam' (Menu Khusus Steam Key) | 'roblox' (Menu Robux) | 'mlbb' (Menu Mobile Legends) | 'wuwa' (Menu Wuthering Waves) | 'transaksi' | 'testimoni' | 'profile' | 'pembayaran'
   const [activeTab, setActiveTab] = useState(() => {
     if (STORE_CLOSED_CS_ONLY_MODE) return 'store';
     if (window.location.hash.startsWith('#pembayaran')) return 'pembayaran';
     if (window.location.hash === '#steam') return 'steam';
     if (window.location.hash === '#roblox') return 'roblox';
     if (window.location.hash === '#mobile-legends' || window.location.hash === '#mlbb') return 'mlbb';
+    if (window.location.hash === '#wuthering' || window.location.hash === '#wuwa') return 'wuwa';
+    if (window.location.hash === '#bloodstrike' || window.location.hash === '#blood-strike') return 'bloodstrike';
     if (window.location.hash === '#topup') return 'topup';
     if (window.location.hash === '#transaksi') return 'transaksi';
     if (window.location.hash === '#testimoni') return 'testimoni';
@@ -229,6 +233,10 @@ function StorefrontApp() {
         setActiveTab('roblox');
       } else if (window.location.hash === '#mobile-legends' || window.location.hash === '#mlbb') {
         setActiveTab('mlbb');
+      } else if (window.location.hash === '#wuthering' || window.location.hash === '#wuwa') {
+        setActiveTab('wuwa');
+      } else if (window.location.hash === '#bloodstrike' || window.location.hash === '#blood-strike') {
+        setActiveTab('bloodstrike');
       } else if (window.location.hash === '#topup') {
         setActiveTab('topup');
       } else if (window.location.hash === '#transaksi') {
@@ -281,6 +289,22 @@ function StorefrontApp() {
       if (authUser) {
         recordUserActivity(authUser, 'VIEW_MOBILE_LEGENDS', 'Membuka menu Diamonds Mobile Legends Indonesia');
       }
+    } else if (tab === 'wuwa') {
+      if (window.location.hash !== '#wuthering') {
+        window.location.hash = 'wuthering';
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (authUser) {
+        recordUserActivity(authUser, 'VIEW_WUTHERING_WAVES', 'Membuka menu Top Up Lunites Wuthering Waves');
+      }
+    } else if (tab === 'bloodstrike') {
+      if (window.location.hash !== '#bloodstrike') {
+        window.location.hash = 'bloodstrike';
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (authUser) {
+        recordUserActivity(authUser, 'VIEW_BLOODSTRIKE', 'Membuka menu Top Up Golds Blood Strike');
+      }
     } else if (tab === 'topup') {
       if (window.location.hash !== '#topup') {
         window.location.hash = 'topup';
@@ -319,6 +343,10 @@ function StorefrontApp() {
         window.location.hash === '#roblox' ||
         window.location.hash === '#mobile-legends' ||
         window.location.hash === '#mlbb' ||
+        window.location.hash === '#wuthering' ||
+        window.location.hash === '#wuwa' ||
+        window.location.hash === '#bloodstrike' ||
+        window.location.hash === '#blood-strike' ||
         window.location.hash === '#profile' ||
         window.location.hash === '#testimoni' ||
         window.location.hash === '#transaksi'
@@ -1095,6 +1123,14 @@ function StorefrontApp() {
       return;
     }
     const q = query.trim().toLowerCase();
+    if (/(wuthering|wuwa|lunites)/i.test(q)) {
+      handleSwitchTab('wuwa');
+      return;
+    }
+    if (/(blood\s*strike|bloodstrike|golds)/i.test(q)) {
+      handleSwitchTab('bloodstrike');
+      return;
+    }
     setSearchQuery(q);
     setCurrentCategory('all');
 
@@ -1427,12 +1463,38 @@ function StorefrontApp() {
             onProceedCheckout={handleProceedCheckoutFromModal}
             isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
           />
+        ) : activeTab === 'wuwa' ? (
+          <WutheringWavesPage
+            onBackToTopUp={() => handleSwitchTab('topup')}
+            onBackToStore={() => handleSwitchTab('store')}
+            onShowToast={showToast}
+            authUser={authUser}
+            isBanned={isCurrentBanned}
+            onOpenBannedModal={() => setIsBannedModalOpen(true)}
+            onAddToCart={handleAddToCart}
+            onProceedCheckout={handleProceedCheckoutFromModal}
+            isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
+          />
+        ) : activeTab === 'bloodstrike' ? (
+          <BloodStrikePage
+            onBackToTopUp={() => handleSwitchTab('topup')}
+            onBackToStore={() => handleSwitchTab('store')}
+            onShowToast={showToast}
+            authUser={authUser}
+            isBanned={isCurrentBanned}
+            onOpenBannedModal={() => setIsBannedModalOpen(true)}
+            onAddToCart={handleAddToCart}
+            onProceedCheckout={handleProceedCheckoutFromModal}
+            isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
+          />
         ) : activeTab === 'topup' ? (
           <TopUpPage
             onBackToStore={() => handleSwitchTab('store')}
             onOpenSteamMenu={() => handleSwitchTab('steam')}
             onOpenRobloxMenu={() => handleSwitchTab('roblox')}
             onOpenMobileLegendsMenu={() => handleSwitchTab('mlbb')}
+            onOpenWuwaMenu={() => handleSwitchTab('wuwa')}
+            onOpenBloodStrikeMenu={() => handleSwitchTab('bloodstrike')}
             onShowToast={showToast}
             authUser={authUser}
             isBanned={isCurrentBanned}

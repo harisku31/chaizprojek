@@ -12175,3 +12175,250 @@ body {
 [data-theme="light"] .empty-cart-msg {
   color: #475569 !important;
 }
+
+/* =========================================================================
+   WUTHERING WAVES PAGE & MODAL POLISH (HERO BANNER + SERVER SELECT CONTRAST)
+   ========================================================================= */
+.wuwa-page-hero,
+[data-theme="light"] .wuwa-page-hero {
+  background: linear-gradient(135deg, #070b14 0%, #0f172a 52%, #131c31 100%) !important;
+  border-bottom: 1px solid rgba(56, 189, 248, 0.28) !important;
+}
+
+.wuwa-page-hero .hero-bg-overlay img {
+  opacity: 0.56 !important;
+}
+
+.wuwa-page-hero .topup-hero-overlay {
+  background: linear-gradient(
+    90deg,
+    rgba(6, 10, 20, 0.88) 0%,
+    rgba(10, 18, 34, 0.68) 52%,
+    rgba(15, 23, 42, 0.42) 100%
+  ) !important;
+}
+
+[data-theme="dark"] .wuwa-server-select,
+.wuwa-server-select {
+  cursor: pointer;
+}
+
+[data-theme="dark"] .wuwa-server-select option {
+  background: #0f172a;
+  color: #f8fafc;
+}
+
+[data-theme="light"] .wuwa-server-select {
+  color: #0f172a !important;
+  background-color: #ffffff !important;
+}
+
+[data-theme="light"] .wuwa-server-select option {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.wuwa-page-container .mlbb-card-thumb-img {
+  border-radius: 12px;
+  object-fit: cover;
+}
+
+[data-theme="light"] .wuwa-page-hero .roblox-hero-stats .topup-stat-item {
+  background: rgba(15, 23, 42, 0.78) !important;
+  border-color: rgba(56, 189, 248, 0.35) !important;
+}
+
+[data-theme="light"] .wuwa-page-hero .roblox-hero-stats .topup-stat-item strong {
+  color: #ffffff !important;
+}
+
+[data-theme="light"] .wuwa-page-hero .roblox-hero-stats .topup-stat-item small {
+  color: #cbd5e1 !important;
+}
+
+[data-theme="light"] .wuwa-page-hero .roblox-hero-stats .topup-stat-item i {
+  color: #38bdf8 !important;
+}
+
+/* =========================================================================
+   BLOOD STRIKE PAGE & MODAL (UN-DARKENED FULL-BRIGHTNESS BANNER)
+   ========================================================================= */
+.bs-page-hero {
+  position: relative;
+  border-radius: 0 0 24px 24px;
+  padding: 20px 0 28px;
+  margin-bottom: 24px;
+  background: linear-gradient(135deg, #0b1120 0%, #151e34 58%, #1e1b2e 100%);
+  border-bottom: 1px solid rgba(250, 204, 21, 0.25);
+}
+
+[data-theme="light"] .bs-page-hero {
+  background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 55%, #e0f2fe 100%) !important;
+  border-bottom: 1.5px solid #bfdbfe !important;
+}
+
+.bs-hero-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: center;
+  margin-top: 14px;
+}
+
+.bs-hero-copy {
+  min-width: 0;
+}
+
+.bs-text-accent {
+  color: #facc15;
+}
+
+[data-theme="light"] .bs-page-hero .topup-hero-title {
+  color: #0f172a !important;
+  text-shadow: none !important;
+}
+
+[data-theme="light"] .bs-page-hero .bs-text-accent {
+  color: #dc2626 !important;
+}
+
+[data-theme="light"] .bs-page-hero .topup-hero-sub {
+  color: #334155 !important;
+}
+
+[data-theme="light"] .bs-page-hero .topup-hero-sub strong {
+  color: #0f172a !important;
+}
+
+[data-theme="light"] .bs-page-hero .roblox-hero-badge {
+  background: #dbeafe !important;
+  color: #1d4ed8 !important;
+  border-color: #93c5fd !important;
+}
+
+[data-theme="light"] .bs-page-hero .roblox-nav-back-btn {
+  background: #ffffff !important;
+  color: #0369a1 !important;
+  border-color: #bae6fd !important;
+}
+
+[data-theme="light"] .bs-page-hero .roblox-status-pill {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border-color: #bae6fd !important;
+}
+
+[data-theme="light"] .bs-page-hero .roblox-hero-stats .topup-stat-item {
+  background: rgba(255, 255, 255, 0.92) !important;
+  border-color: #bfdbfe !important;
+}
+
+[data-theme="light"] .bs-page-hero .roblox-hero-stats .topup-stat-item strong {
+  color: #0f172a !important;
+}
+
+[data-theme="light"] .bs-page-hero .roblox-hero-stats .topup-stat-item small {
+  color: #475569 !important;
+}
+
+/* Bright full-color banner container with zero dark overlay or filter */
+.bs-hero-banner-frame {
+  border-radius: 16px;
+  overflow: hidden;
+  border: 2px solid rgba(250, 204, 21, 0.55);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.22);
+  background: transparent;
+}
+
+.bs-hero-banner-img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  display: block;
+  opacity: 1 !important;
+  filter: none !important;
+}
+
+.bs-modal-packages-list {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.bs-pkg-thumb-sm img {
+  object-fit: contain;
+  background: #0f172a;
+}
+
+[data-theme="light"] .bs-pkg-thumb-sm img {
+  background: #f8fafc;
+}
+
+.bs-page-container .mlbb-card-thumb-img {
+  border-radius: 12px;
+  object-fit: cover;
+}
+
+@media (max-width: 900px) {
+  .bs-hero-split {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .bs-hero-banner-frame {
+    order: -1;
+  }
+}
+
+[data-theme="light"] .wuwa-page-hero .roblox-nav-back-btn {
+  background: rgba(15, 23, 42, 0.8) !important;
+  color: #38bdf8 !important;
+  border-color: rgba(56, 189, 248, 0.4) !important;
+}
+
+[data-theme="light"] .wuwa-page-hero .roblox-status-pill {
+  background: rgba(15, 23, 42, 0.78) !important;
+  color: #e2e8f0 !important;
+  border-color: rgba(56, 189, 248, 0.32) !important;
+}
+
+.wuwa-modal-pkg-card {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 12px !important;
+  padding: 12px 14px !important;
+  text-align: left !important;
+}
+
+.wuwa-pkg-thumb-sm {
+  width: 52px;
+  height: 52px;
+  border-radius: 10px;
+  overflow: hidden;
+  flex-shrink: 0;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  background: #ffffff;
+}
+
+.wuwa-pkg-thumb-sm img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.wuwa-pkg-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.wuwa-pkg-check {
+  font-size: 18px;
+  flex-shrink: 0;
+}

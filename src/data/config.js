@@ -58,7 +58,7 @@ export const FORMSPREE_CONFIG = {
 };
 
 export const STORE_CLOSURE_CONFIG = {
-  browseOnlyClosed: true,
+  browseOnlyClosed: false,
   reopenDate: "17 Desember 2026",
   shortDate: "17 Des",
   bannerBadge: "TUTUP s/d 17 DES",

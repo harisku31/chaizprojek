@@ -33,6 +33,8 @@ export default function Navbar({
     { label: 'Netflix 4K', tag: 'Netflix', icon: 'fa-solid fa-film text-danger' },
     { label: 'Robux Roblox', tag: 'Roblox', icon: 'fa-solid fa-cube text-danger' },
     { label: 'Steam Key', tag: 'Steam', icon: 'fa-brands fa-steam text-cyan' },
+    { label: 'Blood Strike', tag: 'Blood Strike', icon: 'fa-solid fa-crosshairs text-danger' },
+    { label: 'Wuthering Waves', tag: 'Wuthering Waves', icon: 'fa-solid fa-star text-cyan' },
     { label: 'Canva Pro', tag: 'Canva', icon: 'fa-solid fa-palette text-cyan' },
     { label: 'Gemini Pro', tag: 'Gemini', icon: 'fa-solid fa-wand-magic-sparkles text-purple' },
     { label: 'CapCut Pro', tag: 'CapCut', icon: 'fa-solid fa-scissors text-teal' },
@@ -43,6 +45,8 @@ export default function Navbar({
   const quickCategories = [
     { id: 'all', label: 'Semua Kategori', icon: 'fa-solid fa-border-all' },
     { id: 'mlbb', label: 'Mobile Legends DM', icon: 'fa-solid fa-gem', isTab: 'mlbb' },
+    { id: 'bloodstrike', label: 'Blood Strike', icon: 'fa-solid fa-crosshairs', isTab: 'bloodstrike' },
+    { id: 'wuwa', label: 'Wuthering Waves', icon: 'fa-solid fa-star', isTab: 'wuwa' },
     { id: 'roblox', label: 'Robux & Roblox', icon: 'fa-solid fa-cube', isTab: 'roblox' },
     { id: 'steam', label: 'Steam Games', icon: 'fa-brands fa-steam', isTab: 'steam' },
     { id: 'topup', label: 'Top Up Kilat', icon: 'fa-solid fa-bolt', isTab: 'topup' },

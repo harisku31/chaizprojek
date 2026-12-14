@@ -1,4 +1,6 @@
 import React from 'react';
+import { WUWA_LUNITE_IMAGE_URL } from './WutheringWavesBuyModal';
+import { BLOODSTRIKE_PRODUCT_IMAGE_URL } from './BloodStrikeBuyModal';
 
 export default function ItemkuCategoryGrid({
   onSelectCategory,
@@ -29,6 +31,22 @@ export default function ItemkuCategoryGrid({
       badgeColor: 'blue',
       image: '/steam.png',
       action: () => onSwitchTab('steam')
+    },
+    {
+      id: 'wuwa',
+      name: 'Wuthering Waves',
+      badge: '60 LUNITES',
+      badgeColor: 'cyan',
+      image: WUWA_LUNITE_IMAGE_URL,
+      action: () => onSwitchTab('wuwa')
+    },
+    {
+      id: 'bloodstrike',
+      name: 'Blood Strike',
+      badge: '100-300 GOLDS',
+      badgeColor: 'red',
+      image: BLOODSTRIKE_PRODUCT_IMAGE_URL,
+      action: () => onSwitchTab('bloodstrike')
     },
     {
       id: 'netflix',

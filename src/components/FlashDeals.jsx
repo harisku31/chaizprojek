@@ -1,5 +1,7 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { formatRupiah } from '../utils/format';
+import { WUWA_LUNITE_IMAGE_URL } from './WutheringWavesBuyModal';
+import { BLOODSTRIKE_PRODUCT_IMAGE_URL } from './BloodStrikeBuyModal';
 
 export default function FlashDeals({
   products = [],
@@ -172,6 +174,30 @@ export default function FlashDeals({
       stock: 50,
       isTopUp: true,
       isSteamSpecial: true
+    },
+    {
+      id: 'topup-wuwa',
+      name: 'Wuthering Waves (60 Lunites)',
+      category: 'wuwa',
+      image: WUWA_LUNITE_IMAGE_URL,
+      fallbackImage: 'wuwa-banner.jpg',
+      currentPrice: 15399,
+      oldPrice: 19000,
+      stock: 500,
+      isTopUp: true,
+      isWuwaSpecial: true
+    },
+    {
+      id: 'topup-bloodstrike',
+      name: 'Top Up Blood Strike (Golds)',
+      category: 'bloodstrike',
+      image: BLOODSTRIKE_PRODUCT_IMAGE_URL,
+      fallbackImage: 'bloodstrike-banner.jpg',
+      currentPrice: 14200,
+      oldPrice: 20000,
+      stock: 500,
+      isTopUp: true,
+      isBloodStrikeSpecial: true
     }
   ];
 
@@ -182,6 +208,10 @@ export default function FlashDeals({
       if (onSwitchTab) onSwitchTab('steam');
     } else if (prod.isRobuxSpecial) {
       if (onSwitchTab) onSwitchTab('roblox');
+    } else if (prod.isWuwaSpecial) {
+      if (onSwitchTab) onSwitchTab('wuwa');
+    } else if (prod.isBloodStrikeSpecial) {
+      if (onSwitchTab) onSwitchTab('bloodstrike');
     } else {
       if (onOpenProductModal) onOpenProductModal(prod);
     }
@@ -254,10 +284,19 @@ export default function FlashDeals({
                   <div className="itemku-flash-thumb-wrap">
                     {prod.image ? (
                       <img
-                        src={`/${prod.image}`}
+                        src={
+                          String(prod.image).startsWith('http') || String(prod.image).startsWith('/')
+                            ? prod.image
+                            : `/${prod.image}`
+                        }
                         alt={prod.name}
                         className="itemku-flash-thumb"
                         loading="lazy"
+                        onError={(e) => {
+                          if (prod.fallbackImage && !e.currentTarget.src.endsWith(prod.fallbackImage)) {
+                            e.currentTarget.src = `/${prod.fallbackImage}`;
+                          }
+                        }}
                       />
                     ) : (
                       <div className="itemku-flash-thumb-placeholder">

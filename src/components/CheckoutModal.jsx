@@ -7,6 +7,7 @@ import { generateQrisDataUrl } from '../utils/qrisGateway';
 import { syncUserWalletBalance, deductWalletBalance, computeDompetDeduction } from '../utils/dompet';
 import { QrisLogo, GopayLogo } from './PaymentLogos';
 import { notifyPurchaseClosed } from '../data/config';
+import { WUWA_SERVERS } from './WutheringWavesBuyModal';
 
 export default function CheckoutModal({
   isOpen,
@@ -29,6 +30,9 @@ export default function CheckoutModal({
   const [capcutAccount, setCapcutAccount] = useState('');
   const [mlUserId, setMlUserId] = useState('');
   const [mlZoneId, setMlZoneId] = useState('');
+  const [wuwaUserId, setWuwaUserId] = useState('');
+  const [wuwaServer, setWuwaServer] = useState('SEA');
+  const [bsUserId, setBsUserId] = useState('');
 
   // Voucher states
   const [voucherCodeInput, setVoucherCodeInput] = useState('');
@@ -52,6 +56,9 @@ export default function CheckoutModal({
       setSelectedMethod('qris');
       setMlUserId('');
       setMlZoneId('');
+      setWuwaUserId('');
+      setWuwaServer('SEA');
+      setBsUserId('');
       return undefined;
     }
 
@@ -87,6 +94,26 @@ export default function CheckoutModal({
       setMlUserId(mlItem.customerMlUserId || '');
       setMlZoneId(mlItem.customerMlZoneId || '');
     }
+    const wuwaItem = (items || []).find(
+      (it) =>
+        String(it.productId || '').startsWith('wuwa-') ||
+        String(it.name || '').toLowerCase().includes('wuthering') ||
+        String(it.name || '').toLowerCase().includes('lunites') ||
+        it.customerWuwaUserId
+    );
+    if (wuwaItem) {
+      setWuwaUserId(wuwaItem.customerWuwaUserId || '');
+      setWuwaServer(wuwaItem.customerWuwaServer || 'SEA');
+    }
+    const bsItem = (items || []).find(
+      (it) =>
+        String(it.productId || '').startsWith('bloodstrike-') ||
+        String(it.name || '').toLowerCase().includes('blood strike') ||
+        it.customerBloodStrikeUserId
+    );
+    if (bsItem) {
+      setBsUserId(bsItem.customerBloodStrikeUserId || '');
+    }
 
     return () => {
       cancelled = true;
@@ -97,7 +124,11 @@ export default function CheckoutModal({
   useEffect(() => {
     if (isOpen) {
       const presetAccountItem = (items || []).find(
-        (it) => it.customerUsername && !it.customerMlUserId
+        (it) =>
+          it.customerUsername &&
+          !it.customerMlUserId &&
+          !it.customerWuwaUserId &&
+          !it.customerBloodStrikeUserId
       );
       if (authUser) {
         setBuyerUsername(
@@ -204,6 +235,21 @@ export default function CheckoutModal({
     (item) =>
       String(item.productId || '').startsWith('steam-') ||
       String(item.name || '').toLowerCase().includes('steam')
+  );
+
+  const hasWuwaItem = (items || []).some(
+    (item) =>
+      String(item.productId || '').startsWith('wuwa-') ||
+      String(item.name || '').toLowerCase().includes('wuthering') ||
+      String(item.name || '').toLowerCase().includes('lunites') ||
+      Boolean(item.customerWuwaUserId)
+  );
+
+  const hasBloodStrikeItem = (items || []).some(
+    (item) =>
+      String(item.productId || '').startsWith('bloodstrike-') ||
+      String(item.name || '').toLowerCase().includes('blood strike') ||
+      Boolean(item.customerBloodStrikeUserId)
   );
 
   const robloxPresetItem = (items || []).find(
@@ -359,7 +405,27 @@ export default function CheckoutModal({
       return;
     }
 
+    const cleanWuwaU = wuwaUserId.trim();
+    const cleanWuwaSrv = wuwaServer.trim();
+    if (hasWuwaItem && (cleanWuwaU.length < 4 || !cleanWuwaSrv)) {
+      onShowToast('Silakan lengkapi Masukan Data Akun Wuthering Waves (User ID & Server)!', 'fa-id-card text-warning');
+      const targetEl = document.getElementById(cleanWuwaU.length < 4 ? 'checkoutWuwaUserId' : 'checkoutWuwaServer');
+      targetEl?.focus();
+      targetEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+
+    const cleanBsU = bsUserId.trim();
+    if (hasBloodStrikeItem && cleanBsU.length < 4) {
+      onShowToast('Silakan isi User ID Blood Strike pada Masukan Data Akun terlebih dahulu!', 'fa-id-card text-warning');
+      const targetEl = document.getElementById('checkoutBsUserId');
+      targetEl?.focus();
+      targetEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+
     const formattedMlId = hasMlbbItem ? `${cleanMlU} (${cleanMlZ})` : '';
+    const formattedWuwaAccount = hasWuwaItem ? `${cleanWuwaU} (${cleanWuwaSrv})` : '';
     const preparedItems = (items || []).map((it) => {
       const isItemMlbb =
         String(it.productId || '').startsWith('mlbb-') ||
@@ -403,6 +469,42 @@ export default function CheckoutModal({
           category: it.category || 'Steam Key',
           customerUsername: username || it.customerUsername || authUser?.username || '',
           warrantyPeriod: it.warrantyPeriod || 'Garansi Resmi Valve 100% Valid'
+        };
+      }
+
+      const isItemWuwa =
+        String(it.productId || '').startsWith('wuwa-') ||
+        String(it.name || '').toLowerCase().includes('wuthering') ||
+        String(it.name || '').toLowerCase().includes('lunites') ||
+        Boolean(it.customerWuwaUserId);
+      if (isItemWuwa) {
+        const baseDur = String(it.duration || '').split('• ID')[0].trim();
+        return {
+          ...it,
+          category: it.category || 'Top Up Game',
+          duration: `${baseDur || it.name} • ID ${formattedWuwaAccount}`,
+          via: `User ID: ${cleanWuwaU} • Server: ${cleanWuwaSrv}`,
+          customerUsername: formattedWuwaAccount,
+          customerWuwaUserId: cleanWuwaU,
+          customerWuwaServer: cleanWuwaSrv,
+          warrantyPeriod: it.warrantyPeriod || 'Garansi Lunites Masuk 100%'
+        };
+      }
+
+      const isItemBloodStrike =
+        String(it.productId || '').startsWith('bloodstrike-') ||
+        String(it.name || '').toLowerCase().includes('blood strike') ||
+        Boolean(it.customerBloodStrikeUserId);
+      if (isItemBloodStrike) {
+        const baseDur = String(it.duration || '').split('• User ID:')[0].trim();
+        return {
+          ...it,
+          category: it.category || 'Top Up Game',
+          duration: `${baseDur || it.name} • User ID: ${cleanBsU}`,
+          via: `User ID: ${cleanBsU}`,
+          customerUsername: cleanBsU,
+          customerBloodStrikeUserId: cleanBsU,
+          warrantyPeriod: it.warrantyPeriod || 'Garansi Golds Masuk 100%'
         };
       }
 
@@ -450,11 +552,18 @@ export default function CheckoutModal({
         customerEmail: finalEmail !== '-' ? finalEmail : 'order@chaizstore.my.id',
         customerUsername: hasMlbbItem
           ? formattedMlId
+          : hasWuwaItem
+          ? formattedWuwaAccount
+          : hasBloodStrikeItem
+          ? cleanBsU
           : hasRobloxItem
           ? cleanRobloxCheckoutUser
           : (username || authUser?.username || ''),
         customerMlUserId: hasMlbbItem ? cleanMlU : null,
         customerMlZoneId: hasMlbbItem ? cleanMlZ : null,
+        customerWuwaUserId: hasWuwaItem ? cleanWuwaU : null,
+        customerWuwaServer: hasWuwaItem ? cleanWuwaSrv : null,
+        customerBloodStrikeUserId: hasBloodStrikeItem ? cleanBsU : null,
         customerRobloxAvatar: robloxPresetItem?.customerRobloxAvatar || null,
         customerRobloxFullAvatar: robloxPresetItem?.customerRobloxFullAvatar || null,
         customerRobloxDisplayName: robloxPresetItem?.customerRobloxDisplayName || null,
@@ -550,11 +659,15 @@ export default function CheckoutModal({
       const createdOrderIds = [];
       preparedItems.forEach((item) => {
         const isItemMlbb = Boolean(item.customerMlUserId) || String(item.productId || '').startsWith('mlbb-');
+        const isItemWuwa = Boolean(item.customerWuwaUserId) || String(item.productId || '').startsWith('wuwa-');
+        const isItemBloodStrike =
+          Boolean(item.customerBloodStrikeUserId) || String(item.productId || '').startsWith('bloodstrike-');
         const created = createTransaction({
           productId: item.productId || null,
           productName: item.name,
           productDuration: item.duration || 'Reguler',
-          productCategory: item.category || (isItemMlbb ? 'Top Up Game' : 'Akun Premium'),
+          productCategory:
+            item.category || (isItemMlbb || isItemWuwa || isItemBloodStrike ? 'Top Up Game' : 'Akun Premium'),
           price: item.price || 0,
           qty: item.qty || 1,
           total: preparedItems.length === 1 ? finalTotal : (item.total || item.price || 0),
@@ -563,6 +676,9 @@ export default function CheckoutModal({
           customerUsername: item.customerUsername || username || authUser?.username || '',
           customerMlUserId: item.customerMlUserId || null,
           customerMlZoneId: item.customerMlZoneId || null,
+          customerWuwaUserId: item.customerWuwaUserId || null,
+          customerWuwaServer: item.customerWuwaServer || null,
+          customerBloodStrikeUserId: item.customerBloodStrikeUserId || null,
           customerRobloxAvatar: item.customerRobloxAvatar || null,
           customerRobloxFullAvatar: item.customerRobloxFullAvatar || null,
           customerRobloxDisplayName: item.customerRobloxDisplayName || null,
@@ -1029,8 +1145,102 @@ export default function CheckoutModal({
                 </div>
               )}
 
-              {/* Masukan Data Akun Steam (jika checkout Steam Key tanpa MLBB/Roblox) */}
-              {hasSteamItem && !hasRobloxItem && !hasMlbbItem && (
+              {/* Masukan Data Akun Wuthering Waves (jika ada item Lunites di keranjang) */}
+              {hasWuwaItem && (
+                <div className="mlbb-account-box" style={{ marginTop: '10px', marginBottom: 0 }}>
+                  <div className="mlbb-account-box-header">
+                    <span className="mlbb-account-step-pill">
+                      <i className="fa-solid fa-moon"></i> Masukan Data Akun (Wuthering Waves)
+                    </span>
+                    {wuwaUserId.trim().length >= 4 && wuwaServer && (
+                      <span className="roblox-verified-badge">
+                        <i className="fa-solid fa-circle-check"></i> {wuwaUserId} ({wuwaServer})
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="mlbb-account-fields-grid">
+                    <div className="mlbb-account-field">
+                      <label className="mlbb-account-label" htmlFor="checkoutWuwaUserId">
+                        User ID
+                      </label>
+                      <input
+                        id="checkoutWuwaUserId"
+                        type="text"
+                        inputMode="numeric"
+                        required
+                        className={`mlbb-account-input ${wuwaUserId.trim().length >= 4 ? 'is-valid' : ''}`}
+                        placeholder="Masukkan User ID"
+                        value={wuwaUserId}
+                        onChange={(e) => setWuwaUserId(e.target.value.replace(/\D/g, ''))}
+                      />
+                    </div>
+
+                    <div className="mlbb-account-field">
+                      <label className="mlbb-account-label" htmlFor="checkoutWuwaServer">
+                        Server
+                      </label>
+                      <select
+                        id="checkoutWuwaServer"
+                        className={`mlbb-account-input wuwa-server-select ${wuwaServer ? 'is-valid' : ''}`}
+                        value={wuwaServer}
+                        onChange={(e) => setWuwaServer(e.target.value)}
+                      >
+                        {WUWA_SERVERS.map((srv) => (
+                          <option key={srv} value={srv}>
+                            {srv}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <ul className="mlbb-account-notes">
+                    <li>Pastikan User ID dan Server sesuai dengan profil in-game Wuthering Waves Anda.</li>
+                    <li>Kami akan menghubungi nomor WhatsApp terdaftar jika ada kendala.</li>
+                  </ul>
+                </div>
+              )}
+
+              {/* Masukan Data Akun Blood Strike (jika ada item Golds Blood Strike) */}
+              {hasBloodStrikeItem && (
+                <div className="mlbb-account-box" style={{ marginTop: '10px', marginBottom: 0 }}>
+                  <div className="mlbb-account-box-header">
+                    <span className="mlbb-account-step-pill">
+                      <i className="fa-solid fa-crosshairs"></i> Masukan Data Akun (Blood Strike)
+                    </span>
+                    {bsUserId.trim().length >= 4 && (
+                      <span className="roblox-verified-badge">
+                        <i className="fa-solid fa-circle-check"></i> ID: {bsUserId}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="mlbb-account-field">
+                    <label className="mlbb-account-label" htmlFor="checkoutBsUserId">
+                      User ID Blood Strike
+                    </label>
+                    <input
+                      id="checkoutBsUserId"
+                      type="text"
+                      inputMode="numeric"
+                      required
+                      className={`mlbb-account-input ${bsUserId.trim().length >= 4 ? 'is-valid' : ''}`}
+                      placeholder="Masukkan User ID Blood Strike"
+                      value={bsUserId}
+                      onChange={(e) => setBsUserId(e.target.value.replace(/\D/g, ''))}
+                    />
+                  </div>
+
+                  <ul className="mlbb-account-notes">
+                    <li>Pastikan User ID sesuai dengan profil di game Blood Strike Anda.</li>
+                    <li>Kami akan menghubungi nomor WhatsApp terdaftar jika ada kendala.</li>
+                  </ul>
+                </div>
+              )}
+
+              {/* Masukan Data Akun Steam (jika checkout Steam Key tanpa MLBB/Roblox/WuWa/BloodStrike) */}
+              {hasSteamItem && !hasRobloxItem && !hasMlbbItem && !hasWuwaItem && !hasBloodStrikeItem && (
                 <div className="mlbb-account-box" style={{ marginTop: '10px', marginBottom: 0 }}>
                   <div className="mlbb-account-box-header">
                     <span className="mlbb-account-step-pill">
