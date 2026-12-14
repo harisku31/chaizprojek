@@ -37,6 +37,13 @@ export function handleCorsAndPreflight(req, res) {
 
 export function parseBody(req) {
   return new Promise((resolve) => {
+    if (Buffer.isBuffer(req.body)) {
+      try {
+        return resolve(JSON.parse(req.body.toString('utf8') || '{}'));
+      } catch {
+        return resolve({});
+      }
+    }
     if (req.body && typeof req.body === 'object') {
       return resolve(req.body);
     }
@@ -46,6 +53,9 @@ export function parseBody(req) {
       } catch {
         return resolve({});
       }
+    }
+    if (req.readableEnded) {
+      return resolve({});
     }
     let data = '';
     req.on('data', (chunk) => {

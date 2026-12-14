@@ -75,6 +75,9 @@ export async function checkSqlBackendHealth() {
 
 function getCandidateUrls() {
   const current = getSqlApiBaseUrl();
+  if (typeof window !== 'undefined' && window.location.protocol === 'https:') {
+    return [current].filter(Boolean);
+  }
   const direct = typeof window !== 'undefined' ? `http://${window.location.hostname}:3005` : 'http://127.0.0.1:3005';
   return [...new Set([current, direct, 'http://127.0.0.1:3005', DEFAULT_LOCAL_API].filter(Boolean))];
 }
