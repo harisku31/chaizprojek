@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
 const TOKEN_PREFIX = 'adm_vrc_';
 
-export function sendJson(res, statusCode, data) {
+function sendJson(res, statusCode, data) {
   if (typeof res.status === 'function' && typeof res.json === 'function') {
     return res.status(statusCode).json(data);
   }
@@ -14,7 +14,7 @@ export function sendJson(res, statusCode, data) {
   res.end(JSON.stringify(data));
 }
 
-export function handleCorsAndPreflight(req, res) {
+function handleCorsAndPreflight(req, res) {
   res.setHeader?.('Access-Control-Allow-Credentials', 'true');
   res.setHeader?.('Access-Control-Allow-Origin', '*');
   res.setHeader?.('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
@@ -35,7 +35,7 @@ export function handleCorsAndPreflight(req, res) {
   return false;
 }
 
-export function parseBody(req) {
+function parseBody(req) {
   return new Promise((resolve) => {
     if (Buffer.isBuffer(req.body)) {
       try {
@@ -71,14 +71,14 @@ export function parseBody(req) {
   });
 }
 
-export function extractToken(req, body) {
+function extractToken(req, body) {
   const authHeader = req.headers?.authorization || req.headers?.Authorization || '';
   const bearer = typeof authHeader === 'string' ? authHeader.replace(/^Bearer\s+/i, '').trim() : '';
   const raw = body?.token || bearer;
   return raw ? String(raw).trim() : '';
 }
 
-export function getAdminConfig() {
+function getAdminConfig() {
   const username = String(process.env.ADMIN_USERNAME || process.env.ADMIN_INITIAL_USERNAME || '').trim();
   const password = String(process.env.ADMIN_PASSWORD || process.env.ADMIN_INITIAL_PASSWORD || '').trim();
   const passwordHash = String(process.env.ADMIN_PASSWORD_HASH || '').trim();
@@ -89,7 +89,7 @@ export function getAdminConfig() {
     return { configured: false };
   }
 
-  const secretSource =
+  const sessionSecret =
     String(process.env.ADMIN_SESSION_SECRET || '').trim() ||
     crypto
       .createHash('sha256')
@@ -103,7 +103,7 @@ export function getAdminConfig() {
     passwordHash,
     passwordSalt,
     adminName,
-    sessionSecret: secretSource
+    sessionSecret
   };
 }
 
@@ -113,7 +113,7 @@ function safeEqualUtf8(a, b) {
   return crypto.timingSafeEqual(digestA, digestB);
 }
 
-export function verifyAdminPassword(inputPassword, config) {
+function verifyAdminPassword(inputPassword, config) {
   if (!config?.configured || inputPassword === undefined || inputPassword === null) {
     return false;
   }
@@ -138,7 +138,7 @@ export function verifyAdminPassword(inputPassword, config) {
   return safeEqualUtf8(String(inputPassword), config.password);
 }
 
-export function createAdminSessionToken(config) {
+function createAdminSessionToken(config) {
   const payload = {
     u: config.username,
     n: config.adminName,
@@ -153,7 +153,7 @@ export function createAdminSessionToken(config) {
   return `${TOKEN_PREFIX}${encodedPayload}.${sig}`;
 }
 
-export function verifyAdminSessionToken(token, config) {
+function verifyAdminSessionToken(token, config) {
   if (!config?.configured || !token || typeof token !== 'string') return null;
   if (!token.startsWith(TOKEN_PREFIX)) return null;
 
@@ -192,5 +192,117 @@ export function verifyAdminSessionToken(token, config) {
     };
   } catch {
     return null;
+  }
+}
+
+function resolveAction(req) {
+  const parsedUrl = new URL(req.url || '/', 'http://localhost');
+  const fromQuery = parsedUrl.searchParams.get('action');
+  if (fromQuery) return String(fromQuery).trim().toLowerCase();
+
+  const parts = parsedUrl.pathname.split('/').filter(Boolean);
+  if (parts[0] === 'api' && parts[1] === 'admin' && parts[2]) {
+    return String(parts[2]).trim().toLowerCase();
+  }
+  return '';
+}
+
+export default async function handler(req, res) {
+  if (handleCorsAndPreflight(req, res)) return;
+
+  if (req.method !== 'POST') {
+    return sendJson(res, 405, { success: false, error: 'Method Not Allowed' });
+  }
+
+  const action = resolveAction(req);
+
+  if (action === 'logout') {
+    return sendJson(res, 200, { success: true });
+  }
+
+  try {
+    const config = getAdminConfig();
+    if (!config.configured) {
+      return sendJson(res, 503, {
+        success: false,
+        error:
+          'Kredensial admin belum diatur di server Vercel. Tambahkan ADMIN_USERNAME dan ADMIN_PASSWORD di Vercel -> Settings -> Environment Variables, lalu Redeploy.'
+      });
+    }
+
+    const body = await parseBody(req);
+
+    if (action === 'login') {
+      const username = String(body?.username || '').trim();
+      const password = String(body?.password || '');
+
+      if (!username || !password) {
+        return sendJson(res, 400, {
+          success: false,
+          error: 'Username dan password admin wajib diisi!'
+        });
+      }
+
+      const isUserMatch = username.toLowerCase() === config.username.toLowerCase();
+      const isPassMatch = verifyAdminPassword(password, config);
+
+      if (!isUserMatch || !isPassMatch) {
+        return sendJson(res, 401, {
+          success: false,
+          error: 'Username atau password admin salah! Periksa kembali huruf besar/kecil.'
+        });
+      }
+
+      const token = createAdminSessionToken(config);
+      return sendJson(res, 200, {
+        success: true,
+        token,
+        admin: {
+          username: config.username,
+          adminName: config.adminName
+        }
+      });
+    }
+
+    if (action === 'verify') {
+      const token = extractToken(req, body);
+      if (!token) {
+        return sendJson(res, 401, { success: false, error: 'Token sesi tidak ditemukan' });
+      }
+      const session = verifyAdminSessionToken(token, config);
+      if (!session) {
+        return sendJson(res, 401, { success: false, error: 'Sesi kedaluwarsa atau tidak valid' });
+      }
+      return sendJson(res, 200, { success: true, admin: session });
+    }
+
+    if (action === 'change-password') {
+      const token = extractToken(req, body);
+      const session = verifyAdminSessionToken(token, config);
+      if (!session) {
+        return sendJson(res, 401, {
+          success: false,
+          error: 'Sesi admin tidak valid atau sudah kedaluwarsa. Silakan login kembali.'
+        });
+      }
+      if (!verifyAdminPassword(body?.oldPassword, config)) {
+        return sendJson(res, 400, {
+          success: false,
+          error: 'Password lama tidak sesuai!'
+        });
+      }
+      return sendJson(res, 400, {
+        success: false,
+        error:
+          'Pada deployment Vercel, ubah ADMIN_USERNAME & ADMIN_PASSWORD melalui Vercel Dashboard -> Settings -> Environment Variables lalu Redeploy.'
+      });
+    }
+
+    return sendJson(res, 404, { success: false, error: 'Endpoint admin tidak ditemukan' });
+  } catch {
+    return sendJson(res, 500, {
+      success: false,
+      error: 'Terjadi kesalahan pada server autentikasi admin.'
+    });
   }
 }
