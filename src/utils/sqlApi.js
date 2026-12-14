@@ -36,12 +36,15 @@ export async function checkSqlBackendHealth() {
     return true;
   }
 
-  const tryUrls = [
-    getSqlApiBaseUrl(),
-    typeof window !== 'undefined' ? `http://${window.location.hostname}:3005` : 'http://127.0.0.1:3005',
-    'http://127.0.0.1:3005',
-    DEFAULT_LOCAL_API
-  ];
+  const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
+  const tryUrls = isHttps
+    ? [getSqlApiBaseUrl()]
+    : [
+        getSqlApiBaseUrl(),
+        typeof window !== 'undefined' ? `http://${window.location.hostname}:3005` : 'http://127.0.0.1:3005',
+        'http://127.0.0.1:3005',
+        DEFAULT_LOCAL_API
+      ];
 
   const uniqueUrls = [...new Set(tryUrls.filter(Boolean))];
 

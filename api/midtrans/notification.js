@@ -17,7 +17,13 @@ export default async function handler(req, res) {
   }
 
   try {
-    const notif = req.body || {};
+    let notif = req.body;
+    if (Buffer.isBuffer(notif)) {
+      notif = JSON.parse(notif.toString('utf8') || '{}');
+    } else if (typeof notif === 'string') {
+      notif = JSON.parse(notif || '{}');
+    }
+    notif = notif || {};
     const orderId = notif.order_id;
     const status = notif.transaction_status;
     const fraudStatus = notif.fraud_status;

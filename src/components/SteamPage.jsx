@@ -325,13 +325,13 @@ export default function SteamPage({
       <section className="topup-faq-section topup-guide-hero-banner">
         <div className="topup-guide-bg-wrap">
           <img
-            src="/steam-guide-bg.jpg"
+            src="/topup-banner.svg"
             alt="Panduan Aktivasi Steam Key ChaizStore"
             className="topup-guide-bg-banner"
             loading="lazy"
             onError={(e) => {
-              if (!e.currentTarget.src.endsWith('.svg')) {
-                e.currentTarget.src = '/topup-banner.svg';
+              if (!e.currentTarget.src.endsWith('.jpg')) {
+                e.currentTarget.src = '/topup-banner.jpg';
               }
             }}
           />

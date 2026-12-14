@@ -13,6 +13,13 @@ function sendJson(res, statusCode, data) {
 
 function parseBody(req) {
   return new Promise((resolve) => {
+    if (Buffer.isBuffer(req.body)) {
+      try {
+        return resolve(JSON.parse(req.body.toString('utf8') || '{}'));
+      } catch {
+        return resolve({});
+      }
+    }
     if (req.body && typeof req.body === 'object') {
       return resolve(req.body);
     }
@@ -22,6 +29,9 @@ function parseBody(req) {
       } catch {
         return resolve({});
       }
+    }
+    if (req.readableEnded) {
+      return resolve({});
     }
     let data = '';
     req.on('data', (chunk) => {
@@ -156,14 +166,53 @@ export default async function handler(req, res) {
       return sendJson(res, 200, { success: true, data: patchData });
     }
 
-    // 4. DELETE: Hapus Transaksi
+    // 4. DELETE: Hapus Foto Bukti atau Transaksi
     if (req.method === 'DELETE') {
       const id = orderIdParam;
-      if (!id) {
-        return sendJson(res, 400, { success: false, error: 'Transaction ID is required' });
+      const isProofDelete = pathParts[3] === 'proof';
+
+      if (id && isProofDelete) {
+        const existingRes = await fetch(`${FIREBASE_DB_URL}/transactions/${encodeURIComponent(id)}.json?ts=${Date.now()}`);
+        const existing = existingRes.ok ? await existingRes.json().catch(() => null) : null;
+        if (!existing) {
+          return sendJson(res, 404, { success: false, error: 'Transaction not found' });
+        }
+
+        const proofPatch = {
+          proofUrl: null,
+          proofExpired: true,
+          proofDeletedReason: 'Foto bukti dihapus oleh Admin',
+          updatedAt: new Date().toISOString()
+        };
+
+        await fetch(`${FIREBASE_DB_URL}/transactions/${encodeURIComponent(id)}.json`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(proofPatch)
+        });
+
+        const uKey = existing.userKey || existing.userId;
+        if (uKey) {
+          const cleanKey = encodeURIComponent(String(uKey).toLowerCase().trim());
+          await fetch(`${FIREBASE_DB_URL}/user_transactions/${cleanKey}/${encodeURIComponent(id)}.json`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(proofPatch)
+          });
+        }
+
+        return sendJson(res, 200, { success: true, data: { ...existing, ...proofPatch } });
       }
 
-      await fetch(`${FIREBASE_DB_URL}/transactions/${id}.json`, {
+      if (!id) {
+        await Promise.all([
+          fetch(`${FIREBASE_DB_URL}/transactions.json`, { method: 'DELETE' }),
+          fetch(`${FIREBASE_DB_URL}/user_transactions.json`, { method: 'DELETE' })
+        ]);
+        return sendJson(res, 200, { success: true, message: 'All transactions cleared' });
+      }
+
+      await fetch(`${FIREBASE_DB_URL}/transactions/${encodeURIComponent(id)}.json`, {
         method: 'DELETE'
       });
 

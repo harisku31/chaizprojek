@@ -589,6 +589,9 @@ app.delete('/api/transactions/:id/proof', (req, res) => {
       proofExpired: true,
       proofDeletedReason: 'Foto bukti dihapus oleh Admin'
     });
+    if (!updated) {
+      return res.status(404).json({ success: false, error: 'Transaction not found' });
+    }
     io.to('admin-room').emit('order:updated', updated);
     res.json({ success: true, data: updated });
   } catch (err) {
@@ -1041,12 +1044,13 @@ export async function syncFromFirebase() {
   const FIREBASE_DB_URL = 'https://chaizstore-default-rtdb.asia-southeast1.firebasedatabase.app';
   try {
     console.log('🔄 [Auto-Sync]: Checking & seeding database from Cloud Firebase...');
-    const [trxRes, usersRes, visitsRes, actsRes, vouchersRes] = await Promise.all([
+    const [trxRes, usersRes, visitsRes, actsRes, vouchersRes, depositsRes] = await Promise.all([
       fetch(`${FIREBASE_DB_URL}/transactions.json`).catch(() => null),
       fetch(`${FIREBASE_DB_URL}/registered_users.json`).catch(() => null),
       fetch(`${FIREBASE_DB_URL}/permanent_visits.json`).catch(() => null),
       fetch(`${FIREBASE_DB_URL}/activity_logs.json`).catch(() => null),
-      fetch(`${FIREBASE_DB_URL}/vouchers.json`).catch(() => null)
+      fetch(`${FIREBASE_DB_URL}/vouchers.json`).catch(() => null),
+      fetch(`${FIREBASE_DB_URL}/deposits.json`).catch(() => null)
     ]);
 
     if (trxRes && trxRes.ok) {
@@ -1095,6 +1099,16 @@ export async function syncFromFirebase() {
       }
     }
 
+    if (depositsRes && depositsRes.ok) {
+      const data = await depositsRes.json();
+      if (data && typeof data === 'object') {
+        const list = Array.isArray(data) ? data.filter(Boolean) : Object.values(data).filter(Boolean);
+        list.forEach((d) => {
+          if (d && d.id) saveDeposit(d);
+        });
+      }
+    }
+
     console.log('✅ [Auto-Sync]: Database fully seeded and synchronized from Cloud Firebase!');
     return true;
   } catch (err) {
@@ -1118,7 +1132,12 @@ server.listen(PORT, '0.0.0.0', async () => {
   console.log(`======================================================\n`);
 
   // Seeding check on start
-  if (getAllTransactions().length === 0 || getAllUsers().length === 0 || getAllVouchers().length === 0) {
+  if (
+    getAllTransactions().length === 0 ||
+    getAllUsers().length === 0 ||
+    getAllVouchers().length === 0 ||
+    getAllDeposits().length === 0
+  ) {
     await syncFromFirebase();
   }
 });

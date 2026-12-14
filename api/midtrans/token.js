@@ -17,7 +17,13 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { orderId, amount, customerName, customerEmail, customerPhone, items } = req.body || {};
+    let parsedBody = req.body;
+    if (Buffer.isBuffer(parsedBody)) {
+      parsedBody = JSON.parse(parsedBody.toString('utf8') || '{}');
+    } else if (typeof parsedBody === 'string') {
+      parsedBody = JSON.parse(parsedBody || '{}');
+    }
+    const { orderId, amount, customerName, customerEmail, customerPhone, items } = parsedBody || {};
 
     if (!orderId || !amount) {
       return res.status(400).json({ error: 'orderId and amount are required' });
