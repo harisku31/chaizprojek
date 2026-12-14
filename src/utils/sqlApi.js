@@ -823,7 +823,7 @@ export async function changeAdminPasswordViaSql(token, oldPassword, newUsername,
       }
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
-        return { success: true, admin: data.admin };
+        return { success: true, token: data.token, admin: data.admin };
       }
       return { success: false, error: data.error || 'Gagal mengubah password' };
     } catch (e) {

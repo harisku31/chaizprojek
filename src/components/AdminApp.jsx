@@ -2074,6 +2074,7 @@ export default function AdminApp() {
       if (res.success) {
         const updatedSession = {
           ...adminSession,
+          token: res.token || adminSession.token,
           username: res.admin?.username || newUsername.trim() || adminSession.username
         };
         saveAdminSession(updatedSession, rememberMe);
