@@ -60,21 +60,23 @@ export const PRODUCTS = [
     iconColor: "#14b8a6",
     image: "capcut.png",
     stock: 10,
-    warranty: "1 Bulan",
-    badge: "Editor VIP",
+    warranty: "7 Hari / 1 Bulan",
+    badge: "Privat 7H & 1B",
     badgeClass: "badge-bestseller",
     isFlashSale: false,
     oldPrice: 35000,
-    currentPrice: 26000,
+    currentPrice: 10000,
+    priceNote: "Mulai Rp 10.000 (7 Hari & 1 Bulan Privat)",
     features: [
-      "Durasi: 1 Bulan Penuh",
-      "Garansi: 1 Bulan Penggantian Penuh",
-      "Semua Efek & Transisi VIP Terbuka",
-      "Auto Caption ID & Ekspor 4K 60fps",
-      "Bebas Watermark & Template VIP Lengkap"
+      "Pilihan: 7 Hari Privat (Rp 10.000) & 1 Bulan Privat (Rp 20.000)",
+      "Akun Privat 100% (Bukan Sharing, Lebih Aman & Stabil)",
+      "Garansi: Penuh Sesuai Durasi Paket (7 Hari / 1 Bulan)",
+      "Semua Efek, Font & Transisi VIP Terbuka",
+      "Auto Caption ID, Bebas Watermark & Ekspor 4K 60fps"
     ],
     durations: [
-      { id: "1m", name: "1 Bulan", price: 26000, warranty: "1 Bulan", tag: "VIP Pro" }
+      { id: "7d-privat", name: "7 Hari Privat", price: 10000, warranty: "7 Hari", tag: "Akun Privat" },
+      { id: "1m-privat", name: "1 Bulan Privat", price: 20000, warranty: "1 Bulan", tag: "Akun Privat" }
     ]
   },
   {
