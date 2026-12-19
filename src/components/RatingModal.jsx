@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { rateTransaction } from '../utils/transactions';
+import { submitProductRating } from '../utils/sellerRatings';
 
 export default function RatingModal({
   isOpen,
@@ -14,6 +15,15 @@ export default function RatingModal({
   const [comment, setComment] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  useEffect(() => {
+    if (isOpen) {
+      setStars(5);
+      setHoverStars(0);
+      setComment('');
+      setIsSubmitting(false);
+    }
+  }, [isOpen, transaction?.id]);
+
   if (!isOpen || !transaction) return null;
 
   const starLabels = {
@@ -26,24 +36,42 @@ export default function RatingModal({
 
   const currentStarCount = hoverStars || stars;
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!comment.trim()) {
-      onShowToast?.('Silakan tulis ulasan atau catatan pengalaman Anda!', 'fa-triangle-exclamation');
+      onShowToast?.('Silakan tulis ulasan atau komentar pengalaman Anda!', 'fa-triangle-exclamation');
       return;
     }
 
     setIsSubmitting(true);
-    const updated = rateTransaction(transaction.id, stars, comment.trim(), authUser);
+    try {
+      const updated = rateTransaction(transaction.id, stars, comment.trim(), authUser);
+      await submitProductRating({
+        productId: transaction.productId || transaction.productName || transaction.id,
+        productName: transaction.productName || 'Produk ChaizStore',
+        sellerId: transaction.sellerId || null,
+        sellerStoreName: transaction.sellerStoreName || null,
+        orderId: transaction.id,
+        user: authUser || {
+          id: transaction.userId,
+          name: transaction.customerName,
+          username: transaction.customerUsername,
+          email: transaction.customerEmail
+        },
+        stars,
+        comment: comment.trim()
+      }).catch(() => {});
 
-    onShowToast?.(
-      '🎉 Terima kasih! Rating dan ulasan Anda telah tercantum di halaman website.',
-      'fa-star text-warning'
-    );
+      onShowToast?.(
+        '⭐ Rating & komentar berhasil dipajang secara permanen & realtime!',
+        'fa-star text-warning'
+      );
 
-    setIsSubmitting(false);
-    onRatingSubmitted?.(updated);
-    onClose();
+      onRatingSubmitted?.(updated);
+      onClose();
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (

@@ -6,6 +6,8 @@ export default function TransactionModal({
   onClose,
   transaction,
   onOpenRatingModal,
+  onOpenChat,
+  chatSummary = null,
   onShowToast
 }) {
   const [showPassword, setShowPassword] = useState(false);
@@ -445,6 +447,50 @@ export default function TransactionModal({
             )}
           </div>
 
+          {/* 2B. Fitur Chat Transaksi Langsung dengan Admin */}
+          {onOpenChat && (
+            <div
+              className={`trx-open-chat-banner ${(chatSummary?.unreadCount || 0) > 0 ? 'has-unread' : ''}`}
+              onClick={() => onOpenChat(transaction)}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onOpenChat(transaction);
+                }
+              }}
+            >
+              <div className="trx-chat-banner-left">
+                <div className="trx-chat-banner-icon">
+                  <i className="fa-solid fa-comments"></i>
+                  <span className="banner-online-dot"></span>
+                </div>
+                <div className="trx-chat-banner-text">
+                  <div className="banner-title-row">
+                    <strong>Chat Langsung dengan Admin</strong>
+                    {(chatSummary?.unreadCount || 0) > 0 && (
+                      <span className="trx-chat-unread-pill">
+                        {chatSummary.unreadCount} Pesan Baru
+                      </span>
+                    )}
+                  </div>
+                  <p>
+                    {(chatSummary?.unreadCount || 0) > 0 && chatSummary?.lastMessage
+                      ? `Balasan Admin: "${chatSummary.lastMessage}"`
+                      : chatSummary?.lastMessage
+                      ? `Pesan terakhir: "${chatSummary.lastMessage}"`
+                      : 'Tanyakan status proses, konfirmasi pembayaran, atau kendala akun langsung di sini.'}
+                  </p>
+                </div>
+              </div>
+              <span className="trx-chat-banner-cta">
+                <i className="fa-solid fa-comments"></i>
+                <span>Chat Admin</span>
+              </span>
+            </div>
+          )}
+
           {/* 3. Catatan Khusus dari Admin */}
           {transaction.adminNote && (
             <div className="trx-admin-note-box">
@@ -477,7 +523,21 @@ export default function TransactionModal({
 
         {/* Modal Actions Footer */}
         <div className="trx-modal-footer">
-          {isCompleted && !transaction.rating && (
+          {onOpenChat && (
+            <button
+              type="button"
+              className="btn btn-trx-chat"
+              onClick={() => onOpenChat(transaction)}
+            >
+              <i className="fa-solid fa-comments"></i>
+              <span>Chat dengan Admin</span>
+              {(chatSummary?.unreadCount || 0) > 0 && (
+                <span className="trx-btn-badge">{chatSummary.unreadCount}</span>
+              )}
+            </button>
+          )}
+
+          {(isCompleted || Boolean(transaction.isGatewayPaid) || String(transaction.paymentStatus || '').toLowerCase().includes('lunas')) && !transaction.rating && (
             <button
               type="button"
               className="btn btn-primary btn-rating"

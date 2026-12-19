@@ -6,7 +6,7 @@
  */
 
 import { readFromFirebase, writeToFirebase, updateInFirebase, deleteFromFirebase } from './firebase.js';
-import { saveUserToSql, fetchAllUsersFromSql } from './sqlApi.js';
+import { saveUserToSql, fetchAllUsersFromSql, fetchUserByUsernameFromSql } from './sqlApi.js';
 import {
   getRegisteredUsers,
   saveRegisteredUsers,
@@ -23,11 +23,42 @@ export const MIN_PASSWORD_LENGTH = 8;
 /**
  * Normalize @username cleanly (strip leading @, lowercase, valid chars only).
  */
+export const PESANAN_UNLOCK_DURATION_MS = 24 * 60 * 60 * 1000;
+
 export function normalizeUsername(raw = '') {
   return String(raw || '')
     .trim()
     .replace(/^@+/, '')
     .replace(/[^a-zA-Z0-9_.-]/g, '');
+}
+
+export function isUserBlueVerified(user) {
+  if (!user) return false;
+  if (user.isOfficialVerified === true || user.isOfficialVerified === 1) return true;
+  if (user.isBlueVerified === true || user.isBlueVerified === 1) return true;
+  if (String(user.verifiedBadge || '').toLowerCase() === 'blue') return true;
+  if (String(user.sellerVerifiedBadge || '').toLowerCase() === 'blue') return true;
+  if (String(user.role || '').toLowerCase() === 'admin' || user.isAdmin === true) return true;
+  return false;
+}
+
+export function getAccountVerificationBadgeInfo(user) {
+  const isBlue = isUserBlueVerified(user);
+  const displayName = user?.name || user?.fullName || 'Pengguna Chaiz';
+  const rawHandle = normalizeUsername(user?.username || user?.usernameLower || '');
+  return {
+    isBlueVerified: isBlue,
+    variant: isBlue ? 'blue' : 'green',
+    colorHex: isBlue ? '#0284c7' : '#10b981',
+    iconClass: 'fa-solid fa-circle-check',
+    badgeClass: isBlue ? 'acct-badge-blue' : 'acct-badge-green',
+    title: isBlue
+      ? 'Terverifikasi Resmi / Admin (Centang Biru)'
+      : 'Akun Profil Terverifikasi (Centang Hijau)',
+    label: isBlue ? 'Terverifikasi Resmi' : 'Akun Profil Aktif',
+    displayName,
+    handle: rawHandle ? `@${rawHandle}` : ''
+  };
 }
 
 export function getFirebaseCredKey(usernameLower = '') {
@@ -207,65 +238,188 @@ function matchUserRecord(u, userId, email) {
   return (userId && uId === userId) || (email && uEmail === email);
 }
 
+function getCredentialTimestampMs(rec) {
+  if (!rec) return 0;
+  const resetTs = Date.parse(rec.passwordResetAt || '') || 0;
+  const pwTs = Date.parse(rec.passwordUpdatedAt || '') || 0;
+  // Important: registered_users.updatedAt changes on heartbeats/presence; only use updatedAt for dedicated credential entries
+  const isUserDirectoryRow =
+    rec.source === 'sqlite' ||
+    rec.source === 'local_users' ||
+    rec.source === 'firebase_user' ||
+    rec.source === 'sqlite_all' ||
+    rec.source === 'firebase_all' ||
+    rec.sessionStatus !== undefined ||
+    rec.loginCount !== undefined;
+  const credNodeTs = isUserDirectoryRow ? 0 : (Date.parse(rec.updatedAt || '') || 0);
+  return Math.max(resetTs, pwTs, credNodeTs);
+}
+
+function pickNewestCredential(candidates = []) {
+  const valid = candidates.filter((c) => c && c.passwordHash && c.passwordSalt);
+  if (valid.length === 0) return null;
+  return valid.sort((a, b) => getCredentialTimestampMs(b) - getCredentialTimestampMs(a))[0];
+}
+
 async function resolveUserCredentials(authUser) {
   if (!authUser) return null;
   const userId = authUser.id || getUniqueUserId(authUser);
   const email = (authUser.email || '').toLowerCase().trim();
   const handleLower = normalizeUsername(authUser.username || '').toLowerCase();
 
+  const candidates = [];
+  let sqlCand = null;
+
   // 1. Check local registered_users
   try {
     const users = getRegisteredUsers();
     const localUser = users.find((u) => matchUserRecord(u, userId, email));
     if (localUser?.passwordHash && localUser?.passwordSalt) {
-      return {
+      candidates.push({
+        source: 'local_users',
         userId: localUser.id || userId,
         email: localUser.email || email,
+        name: localUser.name || authUser.name,
         username: localUser.username || handleLower,
         usernameLower: (localUser.usernameLower || localUser.username || handleLower).toLowerCase(),
         passwordSalt: localUser.passwordSalt,
         passwordHash: localUser.passwordHash,
+        passwordUpdatedAt: localUser.passwordUpdatedAt || null,
+        passwordResetAt: localUser.passwordResetAt || null,
+        mustChangePassword: Boolean(localUser.mustChangePassword),
         usernameVerified: true
-      };
+      });
     }
   } catch {}
 
   // 2. Check local credential map
   if (handleLower) {
-    const localMap = getLocalCredentialsMap();
-    const entry = localMap[handleLower];
-    if (entry?.passwordHash && entry?.passwordSalt) {
-      return entry;
-    }
-  }
-
-  // 3. Check Firebase registered_users/${userId}
-  try {
-    const fbUser = userId ? await readFromFirebase(`${FIREBASE_PATH_USERS}/${userId}`) : null;
-    if (fbUser?.passwordHash && fbUser?.passwordSalt) {
-      return {
-        userId: fbUser.id || userId,
-        email: fbUser.email || email,
-        username: fbUser.username || handleLower,
-        usernameLower: (fbUser.usernameLower || fbUser.username || handleLower).toLowerCase(),
-        passwordSalt: fbUser.passwordSalt,
-        passwordHash: fbUser.passwordHash,
-        usernameVerified: true
-      };
-    }
-  } catch {}
-
-  // 4. Check Firebase user_credentials/${usernameLower}
-  if (handleLower) {
     try {
-      const fbCred = await readFromFirebase(`${FIREBASE_PATH_CREDENTIALS}/${getFirebaseCredKey(handleLower)}`);
-      if (fbCred?.passwordHash && fbCred?.passwordSalt) {
-        return fbCred;
+      const localMap = getLocalCredentialsMap();
+      const entry = localMap[handleLower];
+      if (entry?.passwordHash && entry?.passwordSalt) {
+        candidates.push({
+          ...entry,
+          source: 'local_cred_map'
+        });
       }
     } catch {}
   }
 
-  return null;
+  // 3. Check SQLite, Firebase registered_users, and Firebase user_credentials in parallel and pick newest timestamp
+  const [sqlRes, fbUserRes, fbCredRes] = await Promise.allSettled([
+    handleLower ? fetchUserByUsernameFromSql(handleLower) : Promise.resolve(null),
+    userId ? readFromFirebase(`${FIREBASE_PATH_USERS}/${userId}`) : Promise.resolve(null),
+    handleLower ? readFromFirebase(`${FIREBASE_PATH_CREDENTIALS}/${getFirebaseCredKey(handleLower)}`) : Promise.resolve(null)
+  ]);
+
+  if (sqlRes.status === 'fulfilled' && sqlRes.value?.passwordHash && sqlRes.value?.passwordSalt) {
+    const u = sqlRes.value;
+    sqlCand = {
+      source: 'sqlite',
+      userId: u.id || userId,
+      email: u.email || email,
+      name: u.name || authUser.name,
+      username: u.username || handleLower,
+      usernameLower: (u.usernameLower || u.username || handleLower).toLowerCase(),
+      passwordSalt: u.passwordSalt,
+      passwordHash: u.passwordHash,
+      passwordUpdatedAt: u.passwordUpdatedAt || null,
+      passwordResetAt: u.passwordResetAt || null,
+      mustChangePassword: Boolean(u.mustChangePassword),
+      usernameVerified: true
+    };
+    candidates.push(sqlCand);
+  }
+
+  if (fbUserRes.status === 'fulfilled' && fbUserRes.value?.passwordHash && fbUserRes.value?.passwordSalt) {
+    const fbUser = fbUserRes.value;
+    candidates.push({
+      source: 'firebase_user',
+      userId: fbUser.id || userId,
+      email: fbUser.email || email,
+      name: fbUser.name || authUser.name,
+      username: fbUser.username || handleLower,
+      usernameLower: (fbUser.usernameLower || fbUser.username || handleLower).toLowerCase(),
+      passwordSalt: fbUser.passwordSalt,
+      passwordHash: fbUser.passwordHash,
+      passwordUpdatedAt: fbUser.passwordUpdatedAt || null,
+      passwordResetAt: fbUser.passwordResetAt || null,
+      mustChangePassword: Boolean(fbUser.mustChangePassword),
+      usernameVerified: true
+    });
+  }
+
+  if (fbCredRes.status === 'fulfilled' && fbCredRes.value?.passwordHash && fbCredRes.value?.passwordSalt) {
+    const fbCred = fbCredRes.value;
+    candidates.push({
+      ...fbCred,
+      source: 'firebase_cred',
+      username: fbCred.username || handleLower,
+      usernameLower: (fbCred.usernameLower || fbCred.username || handleLower).toLowerCase(),
+      usernameVerified: true
+    });
+  }
+
+  const best = pickNewestCredential(candidates);
+  if (!best) return null;
+
+  // Sync stale local cache & stale SQLite record when a newer password reset (e.g. 123456) is resolved
+  const resolvedHandle = normalizeUsername(best.usernameLower || best.username || handleLower).toLowerCase();
+  const bestUpdatedIso = best.passwordResetAt || best.passwordUpdatedAt || best.updatedAt || new Date().toISOString();
+  try {
+    if (resolvedHandle) {
+      saveLocalCredentialEntry(resolvedHandle, {
+        userId: best.userId || userId,
+        email: best.email || email,
+        name: best.name || authUser.name || 'Pengguna ChaizStore',
+        username: best.username || resolvedHandle,
+        usernameLower: resolvedHandle,
+        passwordSalt: best.passwordSalt,
+        passwordHash: best.passwordHash,
+        updatedAt: bestUpdatedIso,
+        mustChangePassword: Boolean(best.mustChangePassword)
+      });
+    }
+    const users = getRegisteredUsers();
+    const idx = users.findIndex((u) => matchUserRecord(u, best.userId || userId, best.email || email));
+    if (idx !== -1) {
+      const localTs = getCredentialTimestampMs(users[idx]);
+      if (getCredentialTimestampMs(best) > localTs) {
+        users[idx] = {
+          ...users[idx],
+          username: best.username || users[idx].username,
+          usernameLower: resolvedHandle || users[idx].usernameLower,
+          usernameVerified: true,
+          passwordSalt: best.passwordSalt,
+          passwordHash: best.passwordHash,
+          passwordUpdatedAt: bestUpdatedIso,
+          mustChangePassword: Boolean(best.mustChangePassword)
+        };
+        saveRegisteredUsers(users);
+      }
+    }
+  } catch {}
+
+  if (best.source !== 'sqlite' && (!sqlCand || getCredentialTimestampMs(best) > getCredentialTimestampMs(sqlCand))) {
+    try {
+      saveUserToSql({
+        id: best.userId || userId,
+        email: best.email || email,
+        name: best.name || authUser.name,
+        username: best.username || resolvedHandle,
+        usernameLower: resolvedHandle,
+        usernameVerified: true,
+        passwordSalt: best.passwordSalt,
+        passwordHash: best.passwordHash,
+        passwordUpdatedAt: bestUpdatedIso,
+        passwordResetAt: best.passwordResetAt || bestUpdatedIso,
+        mustChangePassword: Boolean(best.mustChangePassword)
+      }).catch(() => {});
+    } catch {}
+  }
+
+  return best;
 }
 
 /**
@@ -337,7 +491,8 @@ async function persistCredentialsEverywhere(authUser, { cleanUsername, passwordS
     usernameVerified: true,
     passwordSalt,
     passwordHash,
-    passwordUpdatedAt: nowIso
+    passwordUpdatedAt: nowIso,
+    mustChangePassword: Boolean(authUser.keepMustChangePassword) ? true : false
   };
 
   // 1. Update local registered_users directory
@@ -392,6 +547,7 @@ async function persistCredentialsEverywhere(authUser, { cleanUsername, passwordS
     username: cleanUsername,
     usernameLower,
     usernameVerified: true,
+    mustChangePassword: Boolean(credFields.mustChangePassword),
     passwordUpdatedAt: nowIso
   };
 }
@@ -545,63 +701,75 @@ export async function loginWithUsernameCredentials(rawUsername, password) {
     return { matched: false, message: 'Harap isi username dan password.' };
   }
 
-  let matchedUser = null;
-  let credRecord = null;
+  const candidates = [];
 
-  // 1. Check local registered users first
+  // 1. Gather local candidates
   try {
     const localUsers = getRegisteredUsers();
-    matchedUser = localUsers.find((u) => {
+    const localHit = localUsers.find((u) => {
       const h = normalizeUsername(u.usernameLower || u.username || '').toLowerCase();
       return h === cleanHandle && Boolean(u.passwordHash && u.passwordSalt);
-    }) || null;
+    });
+    if (localHit) candidates.push({ ...localHit, source: 'local_users' });
   } catch {}
 
-  // 2. Check local credential map
-  if (!matchedUser) {
+  try {
     const localMap = getLocalCredentialsMap();
     if (localMap[cleanHandle]?.passwordHash && localMap[cleanHandle]?.passwordSalt) {
-      credRecord = localMap[cleanHandle];
+      candidates.push({ ...localMap[cleanHandle], source: 'local_cred_map' });
     }
+  } catch {}
+
+  // 2. Fetch SQLite & Firebase credential sources in parallel and prefer the newest timestamp
+  const [sqlUserRes, fbCredRes] = await Promise.allSettled([
+    fetchUserByUsernameFromSql(cleanHandle),
+    readFromFirebase(`${FIREBASE_PATH_CREDENTIALS}/${getFirebaseCredKey(cleanHandle)}`)
+  ]);
+
+  let matchedUser = null;
+  if (sqlUserRes.status === 'fulfilled' && sqlUserRes.value?.passwordHash && sqlUserRes.value?.passwordSalt) {
+    matchedUser = sqlUserRes.value;
+    candidates.push({ ...sqlUserRes.value, source: 'sqlite' });
+  }
+  if (fbCredRes.status === 'fulfilled' && fbCredRes.value?.passwordHash && fbCredRes.value?.passwordSalt) {
+    candidates.push({ ...fbCredRes.value, source: 'firebase_cred' });
   }
 
-  // 3. Check Firebase fast credentials node
-  if (!matchedUser && !credRecord) {
-    try {
-      const fbCred = await readFromFirebase(`${FIREBASE_PATH_CREDENTIALS}/${getFirebaseCredKey(cleanHandle)}`);
-      if (fbCred?.passwordHash && fbCred?.passwordSalt) {
-        credRecord = fbCred;
-      }
-    } catch {}
-  }
-
-  // 4. Fallback scan Firebase registered_users & SQLite
-  if (!matchedUser && !credRecord) {
+  // 3. Fallback scan only if none matched directly
+  if (candidates.length === 0) {
     try {
       const fbAll = await readFromFirebase(FIREBASE_PATH_USERS);
       if (fbAll) {
         const list = Array.isArray(fbAll) ? fbAll.filter(Boolean) : Object.values(fbAll).filter(Boolean);
-        matchedUser = list.find((u) => {
+        const hit = list.find((u) => {
           const h = normalizeUsername(u.usernameLower || u.username || '').toLowerCase();
           return h === cleanHandle && Boolean(u.passwordHash && u.passwordSalt);
-        }) || null;
+        });
+        if (hit) {
+          matchedUser = hit;
+          candidates.push({ ...hit, source: 'firebase_all' });
+        }
       }
     } catch {}
   }
 
-  if (!matchedUser && !credRecord) {
+  if (candidates.length === 0) {
     try {
       const sqlUsers = await fetchAllUsersFromSql();
       if (Array.isArray(sqlUsers)) {
-        matchedUser = sqlUsers.find((u) => {
+        const hit = sqlUsers.find((u) => {
           const h = normalizeUsername(u.usernameLower || u.username || '').toLowerCase();
           return h === cleanHandle && Boolean(u.passwordHash && u.passwordSalt);
-        }) || null;
+        });
+        if (hit) {
+          matchedUser = hit;
+          candidates.push({ ...hit, source: 'sqlite_all' });
+        }
       }
     } catch {}
   }
 
-  const authSource = matchedUser || credRecord;
+  const authSource = pickNewestCredential(candidates);
   if (!authSource) {
     return {
       matched: false,
@@ -619,13 +787,23 @@ export async function loginWithUsernameCredentials(rawUsername, password) {
 
   // Resolve full up-to-date user record (to preserve Dompet balance, avatar, phone, etc.)
   const targetUserId = authSource.userId || authSource.id;
-  let fullUser = matchedUser ? { ...matchedUser } : null;
+  let fullUser = matchedUser ? { ...matchedUser, ...authSource } : { ...authSource };
 
   try {
     if (targetUserId) {
       const freshFbUser = await readFromFirebase(`${FIREBASE_PATH_USERS}/${targetUserId}`);
       if (freshFbUser) {
-        fullUser = { ...(fullUser || {}), ...freshFbUser };
+        const authTs = getCredentialTimestampMs(authSource);
+        const fbTs = getCredentialTimestampMs(freshFbUser);
+        if (authTs >= fbTs) {
+          fullUser = {
+            ...freshFbUser,
+            ...fullUser,
+            mustChangePassword: Boolean(authSource.mustChangePassword)
+          };
+        } else {
+          fullUser = { ...(fullUser || {}), ...freshFbUser };
+        }
       }
     }
   } catch {}
@@ -652,12 +830,18 @@ export async function loginWithUsernameCredentials(rawUsername, password) {
 
   // Strip sensitive passwordHash/Salt from active session object while preserving flags
   const { passwordHash: _ph, passwordSalt: _ps, ...safeUser } = fullUser;
+  const isOfficialVerified =
+    Boolean(safeUser.isOfficialVerified) || String(safeUser.verifiedBadge || '').toLowerCase() === 'blue';
   const restoredUser = {
     ...safeUser,
     id: safeUser.id || targetUserId,
     username: safeUser.username || authSource.username || cleanHandle,
     usernameLower: safeUser.usernameLower || cleanHandle,
     usernameVerified: true,
+    isOfficialVerified,
+    verifiedBadge: isOfficialVerified ? 'blue' : 'green',
+    mustChangePassword: Boolean(safeUser.mustChangePassword),
+    passwordResetAt: safeUser.passwordResetAt || null,
     isGoogle: safeUser.isGoogle !== undefined ? safeUser.isGoogle : true,
     loggedInViaUsername: true,
     loginTime: new Date().toISOString()

@@ -12,6 +12,7 @@ export default function LoginGateModal({
   isOpen,
   onClose,
   onLoginSuccess,
+  onOpenForgotPassword,
   onShowToast
 }) {
   const [isProcessingGoogle, setIsProcessingGoogle] = useState(false);
@@ -449,6 +450,16 @@ export default function LoginGateModal({
               title={showPassword ? 'Sembunyikan password' : 'Lihat password'}
             >
               <i className={showPassword ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye'}></i>
+            </button>
+          </div>
+
+          <div className="forgot-pw-inline-row">
+            <button
+              type="button"
+              className="btn-forgot-pw-link"
+              onClick={() => onOpenForgotPassword?.(memberUser)}
+            >
+              <i className="fa-solid fa-circle-question"></i> Lupa Password?
             </button>
           </div>
 

@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { getAccountVerificationBadgeInfo } from '../utils/userAuth';
 
 export default function Navbar({
   authUser,
@@ -16,7 +17,8 @@ export default function Navbar({
   onSwitchTab,
   isBanned = false,
   theme = 'light',
-  onToggleTheme
+  onToggleTheme,
+  unreadChatCount = 0
 }) {
   const [isDesktopSearchOpen, setIsDesktopSearchOpen] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
@@ -68,6 +70,12 @@ export default function Navbar({
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
+
+  const handleEnterSearchPage = () => {
+    if (activeTab !== 'search') {
+      onSwitchTab?.('search');
+    }
+  };
 
   const handleTagClick = (tag) => {
     setIsDesktopSearchOpen(false);
@@ -164,14 +172,33 @@ export default function Navbar({
             className={`itemku-search-omnibox ${isDesktopSearchOpen ? 'focused' : ''}`}
             ref={desktopSearchRef}
           >
-            <i className="fa-solid fa-magnifying-glass itemku-search-icon"></i>
+            <i
+              className="fa-solid fa-magnifying-glass itemku-search-icon"
+              style={{ cursor: 'pointer' }}
+              title="Cari Produk"
+              onClick={() => {
+                onExecuteSearch(searchQuery);
+                setIsDesktopSearchOpen(false);
+              }}
+            ></i>
             <input
               type="text"
               ref={desktopInputRef}
-              placeholder="Cari game, voucher, atau akun premium..."
+              placeholder="Cari akun, game, top up, atau produk Seller..."
               value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-              onFocus={() => setIsDesktopSearchOpen(true)}
+              onChange={(e) => {
+                onSearchChange(e.target.value);
+                handleEnterSearchPage();
+              }}
+              onFocus={() => {
+                if (activeTab !== 'search') {
+                  setIsDesktopSearchOpen(true);
+                  handleEnterSearchPage();
+                } else {
+                  setIsDesktopSearchOpen(false);
+                }
+              }}
+              onClick={handleEnterSearchPage}
               onKeyDown={handleKeyDown}
               autoComplete="off"
               spellCheck="false"
@@ -202,8 +229,8 @@ export default function Navbar({
               <span>Cari</span>
             </button>
 
-            {/* Desktop Search Suggestions Popover */}
-            {isDesktopSearchOpen && (
+            {/* Desktop Search Suggestions Popover (hanya tampil saat belum di halaman pencarian agar tidak menumpuk ganda) */}
+            {isDesktopSearchOpen && activeTab !== 'search' && (
               <div className="itemku-search-dropdown">
                 <div className="search-dropdown-title">
                   <i className="fa-solid fa-fire text-orange"></i>
@@ -229,35 +256,35 @@ export default function Navbar({
 
         {/* RIGHT: NAVIGATION ACTIONS (Transaksi, Keranjang, Pasang App, Auth/Profile) */}
         <div className="nav-actions itemku-actions">
-          {/* Mobile Search Toggle Button */}
+          {/* Mobile Search Toggle Button -> buka bar pencarian tunggal mobile + masuk Halaman Pencarian */}
           <button
             type="button"
-            className="btn-search-toggle"
+            className={`btn-search-toggle ${isMobileSearchOpen || activeTab === 'search' ? 'active' : ''}`}
             id="mobileSearchToggleBtn"
             title="Cari Produk"
             onClick={() => {
-              setIsMobileSearchOpen(!isMobileSearchOpen);
+              handleEnterSearchPage();
+              setIsMobileSearchOpen((prev) => !prev);
               setTimeout(() => mobileInputRef.current?.focus(), 80);
             }}
           >
             <i className="fa-solid fa-magnifying-glass"></i>
           </button>
 
-          {/* Transaksi Icon Button (Desktop Only - Mobile has bottom bar) */}
+          {/* Pesanan Icon Button (Desktop Only - Mobile has bottom bar) */}
           <button
             type="button"
             className={`itemku-action-btn desktop-only-action ${activeTab === 'transaksi' ? 'active' : ''}`}
-            onClick={() => {
-              if (!authUser) {
-                onOpenLogin();
-              } else {
-                onSwitchTab('transaksi');
-              }
-            }}
-            title="Riwayat Transaksi"
+            onClick={() => onSwitchTab('transaksi')}
+            title="Halaman Pesanan & Transaksi (Wajib Username & Password)"
           >
-            <i className="fa-solid fa-receipt"></i>
-            <span className="action-btn-label">Transaksi</span>
+            <div className="cart-icon-wrap">
+              <i className="fa-solid fa-receipt"></i>
+              {unreadChatCount > 0 && (
+                <span className="itemku-cart-badge itemku-chat-badge">{unreadChatCount}</span>
+              )}
+            </div>
+            <span className="action-btn-label">Pesanan</span>
           </button>
 
           {/* Keranjang Belanja Itemku */}
@@ -349,8 +376,22 @@ export default function Navbar({
               <div className="user-details">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                   <span className="nav-user-name">{authUser.name || 'Pengguna'}</span>
+                  {(() => {
+                    const navBadge = getAccountVerificationBadgeInfo(authUser);
+                    return (
+                      <i
+                        className={`${navBadge.iconClass} verified-check-icon ${navBadge.isBlueVerified ? 'is-blue' : 'is-green'}`}
+                        title={navBadge.title}
+                      ></i>
+                    );
+                  })()}
                   {isBanned && (
                     <span className="badge-banned-pill">BANNED</span>
+                  )}
+                  {!isBanned && !authUser.usernameVerified && (
+                    <span className="nav-cred-dot" title="Keamanan: Wajib daftar Username & Password di Profil">
+                      <i className="fa-solid fa-shield-halved"></i> !
+                    </span>
                   )}
                 </div>
                 <span className="nav-user-email">
@@ -417,7 +458,11 @@ export default function Navbar({
                 ref={mobileInputRef}
                 placeholder="Cari game, Netflix, Canva, Robux, Gemini, CapCut..."
                 value={searchQuery}
-                onChange={(e) => onSearchChange(e.target.value)}
+                onChange={(e) => {
+                  onSearchChange(e.target.value);
+                  handleEnterSearchPage();
+                }}
+                onFocus={handleEnterSearchPage}
                 onKeyDown={handleKeyDown}
                 autoComplete="off"
                 spellCheck="false"
@@ -519,7 +564,23 @@ export default function Navbar({
             </div>
 
             {/* ITEMKU SELLER SHORTCUT: MULAI JUALAN / TOKO SAYA */}
-            <div style={{ padding: '4px 16px 12px' }}>
+            <div style={{ padding: '4px 16px 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {!authUser.usernameVerified && (
+                <button
+                  type="button"
+                  className="navbar-cred-alert-strip"
+                  onClick={() => {
+                    setIsProfileModalOpen(false);
+                    onSwitchTab('profile');
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+                    <i className="fa-solid fa-triangle-exclamation"></i>
+                    <span>Keamanan: Wajib isi Username &amp; Password!</span>
+                  </span>
+                  <i className="fa-solid fa-arrow-right"></i>
+                </button>
+              )}
               <button
                 type="button"
                 className="btn-itemku-seller-shortcut"

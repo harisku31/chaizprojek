@@ -12,6 +12,7 @@ import HowToOrder from './components/HowToOrder';
 import Testimonials from './components/Testimonials';
 import FAQ from './components/FAQ';
 import QuickSettingMenu from './components/QuickSettingMenu';
+import FloatingChatMeButton from './components/FloatingChatMeButton';
 import CtaBanner from './components/CtaBanner';
 import Footer from './components/Footer';
 import ProductModal from './components/ProductModal';
@@ -23,12 +24,21 @@ import MobileLegendsPage from './components/MobileLegendsPage';
 import WutheringWavesPage from './components/WutheringWavesPage';
 import BloodStrikePage from './components/BloodStrikePage';
 import TransactionsPage from './components/TransactionsPage';
+import SearchResultsPage from './components/SearchResultsPage';
+import SellerProductDetailPage from './components/SellerProductDetailPage';
 import TestimonialsPage from './components/TestimonialsPage';
 import UserProfilePage from './components/UserProfilePage';
+import { getSellerPortalUrl } from './utils/sellerStores';
 import CheckoutModal from './components/CheckoutModal';
 import QrisPaymentPage from './components/QrisPaymentPage';
 import CartDrawer from './components/CartDrawer';
 import LoginGateModal from './components/LoginGateModal';
+import ForgotPasswordModal from './components/ForgotPasswordModal';
+import PasswordResetNoticeModal from './components/PasswordResetNoticeModal';
+import OrderAuthGateModal, {
+  isPesananSessionUnlocked,
+  clearPesananSessionUnlock
+} from './components/OrderAuthGateModal';
 import InstallAppModal from './components/InstallAppModal';
 import InstallAppBanner from './components/InstallAppBanner';
 import CsChatWidget from './components/CsChatWidget';
@@ -73,7 +83,13 @@ import {
 } from './utils/transactions';
 import { listenToFirebase, updateInFirebase } from './utils/firebase';
 import { syncUserWalletBalance } from './utils/dompet';
-import { syncUserToSql } from './utils/sqlApi';
+import {
+  checkActivePasswordResetNotice,
+  isResetNoticeMatch,
+  listenToPasswordResetUpdates,
+  acknowledgeResetNotice
+} from './utils/passwordReset';
+import { syncUserToSql, fetchUserChatSummaries } from './utils/sqlApi';
 import { subscribeUserSocket, subscribeVouchersSocket } from './utils/socketClient';
 import { syncVouchersFromCloud, listenToVouchers, saveStoredVouchers } from './data/vouchers';
 import { formatRupiah } from './utils/format';
@@ -171,10 +187,32 @@ function StorefrontApp() {
   // Active Order Notification Modal state (Kiriman Sukses / Ditolak dari Admin)
   const [activeOrderAlert, setActiveOrderAlert] = useState(null);
   const [autoOpenTrxId, setAutoOpenTrxId] = useState(null);
+  const [autoOpenChatTrxId, setAutoOpenChatTrxId] = useState(null);
   const [unreadNotifCount, setUnreadNotifCount] = useState(() => getActiveNotificationCount(authUser));
+  const [chatSummaries, setChatSummaries] = useState({});
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+
+  const refreshCustomerChatSummaries = async (targetUser = authUser) => {
+    const recentIds = getRecentOrderIds();
+    if (!targetUser && recentIds.length === 0) {
+      setChatSummaries({});
+      setUnreadChatCount(0);
+      return;
+    }
+    const res = await fetchUserChatSummaries({
+      userKey: targetUser ? (targetUser.id || getUserKey(targetUser)) : null,
+      email: targetUser?.email || null,
+      orderIds: recentIds
+    });
+    if (res && res.success) {
+      setChatSummaries(res.summaries || {});
+      setUnreadChatCount(Number(res.totalUnread) || 0);
+    }
+  };
 
   // Search & Filter
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchScrollNonce, setSearchScrollNonce] = useState(0);
   const [currentCategory, setCurrentCategory] = useState('all');
   const [highlightedProductId, setHighlightedProductId] = useState(null);
 
@@ -190,9 +228,25 @@ function StorefrontApp() {
     if (window.location.hash === '#topup') return 'topup';
     if (window.location.hash === '#transaksi') return 'transaksi';
     if (window.location.hash === '#testimoni') return 'testimoni';
-    if (window.location.hash === '#profile') return 'profile';
+    if (window.location.hash === '#toko-saya') return 'toko-saya';
+    if (window.location.hash === '#pencarian' || window.location.hash.startsWith('#search')) return 'search';
+    if (window.location.hash.startsWith('#produk-seller')) return 'seller-product';
+    if (window.location.hash.startsWith('#profile')) return 'profile';
     return 'store';
   });
+
+  const [selectedSellerProductId, setSelectedSellerProductId] = useState(() => {
+    try {
+      if (window.location.hash.startsWith('#produk-seller')) {
+        return new URLSearchParams(window.location.hash.split('?')[1] || '').get('id') || '';
+      }
+      return '';
+    } catch {
+      return '';
+    }
+  });
+  const [selectedSellerProductObj, setSelectedSellerProductObj] = useState(null);
+  const [sellerProductBackTab, setSellerProductBackTab] = useState('store');
 
   // Intro Splash Screen State (Tampil dengan animasi logo ChaizStore saat memasuki website)
   const [showIntro, setShowIntro] = useState(
@@ -243,6 +297,14 @@ function StorefrontApp() {
         setActiveTab('transaksi');
       } else if (window.location.hash === '#testimoni') {
         setActiveTab('testimoni');
+      } else if (window.location.hash === '#toko-saya') {
+        setActiveTab('toko-saya');
+      } else if (window.location.hash === '#pencarian' || window.location.hash.startsWith('#search')) {
+        setActiveTab('search');
+      } else if (window.location.hash.startsWith('#produk-seller')) {
+        const qs = window.location.hash.split('?')[1] || '';
+        setSelectedSellerProductId(new URLSearchParams(qs).get('id') || '');
+        setActiveTab('seller-product');
       } else if (window.location.hash.startsWith('#profile')) {
         setActiveTab('profile');
       } else {
@@ -255,6 +317,12 @@ function StorefrontApp() {
 
   const handleSwitchTab = (tab, extraParams = null) => {
     if (STORE_CLOSED_CS_ONLY_MODE) return;
+    if (tab === 'transaksi') {
+      if (!authUser || !authUser.usernameVerified || !isPesananSessionUnlocked(authUser)) {
+        setOrderAuthGateIntent({ type: 'transaksi', label: 'Halaman Pesanan' });
+        return;
+      }
+    }
     setActiveTab(tab);
     if (tab === 'pembayaran') {
       const hashStr = extraParams ? `pembayaran?${extraParams}` : 'pembayaran';
@@ -326,6 +394,26 @@ function StorefrontApp() {
       if (authUser) {
         recordUserActivity(authUser, 'VIEW_TESTIMONIALS', 'Membuka Halaman Testimoni & Kritik');
       }
+    } else if (tab === 'toko-saya') {
+      if (authUser) {
+        recordUserActivity(authUser, 'VIEW_SELLER_PAGE', 'Membuka Portal Khusus Pendaftaran & Toko Seller');
+      }
+      window.location.href = getSellerPortalUrl();
+      return;
+    } else if (tab === 'search') {
+      if (window.location.hash !== '#pencarian') {
+        window.location.hash = 'pencarian';
+      }
+      if (!extraParams?.skipScrollTop) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    } else if (tab === 'seller-product') {
+      const targetPid = typeof extraParams === 'string' ? extraParams : extraParams?.productId || selectedSellerProductId;
+      const hashStr = targetPid ? `produk-seller?id=${encodeURIComponent(targetPid)}` : 'produk-seller';
+      if (window.location.hash !== `#${hashStr}`) {
+        window.location.hash = hashStr;
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (tab === 'profile') {
       const hashStr = extraParams ? `profile?${extraParams}` : 'profile';
       if (!window.location.hash.startsWith('#profile') || extraParams) {
@@ -347,7 +435,11 @@ function StorefrontApp() {
         window.location.hash === '#wuwa' ||
         window.location.hash === '#bloodstrike' ||
         window.location.hash === '#blood-strike' ||
+        window.location.hash === '#pencarian' ||
+        window.location.hash.startsWith('#search') ||
+        window.location.hash.startsWith('#produk-seller') ||
         window.location.hash === '#profile' ||
+        window.location.hash === '#toko-saya' ||
         window.location.hash === '#testimoni' ||
         window.location.hash === '#transaksi'
       ) {
@@ -371,6 +463,9 @@ function StorefrontApp() {
   const [isTopUpOpen, setIsTopUpOpen] = useState(false);
   const [unbannedNoticeData, setUnbannedNoticeData] = useState(null);
   const [pendingAction, setPendingAction] = useState(null);
+  const [orderAuthGateIntent, setOrderAuthGateIntent] = useState(null);
+  const [forgotPasswordIntent, setForgotPasswordIntent] = useState(null);
+  const [activePasswordResetNotice, setActivePasswordResetNotice] = useState(null);
   const [checkoutData, setCheckoutData] = useState({
     isOpen: false,
     source: 'single', // 'single' | 'cart'
@@ -421,7 +516,22 @@ function StorefrontApp() {
           } catch (e) {}
           setUnbannedNoticeData({ name: authUser.name || 'Pengguna' });
         }
-        recordUserLogin(authUser);
+        recordUserLogin(authUser)
+          .then((syncedRecord) => {
+            if (syncedRecord && !syncedRecord.isBanned) {
+              const isBlue = Boolean(syncedRecord.isOfficialVerified || syncedRecord.verifiedBadge === 'blue');
+              handleUpdateUser({
+                isOfficialVerified: isBlue,
+                verifiedBadge: isBlue ? 'blue' : 'green',
+                ...(syncedRecord.usernameVerified ? {
+                  username: syncedRecord.username || authUser.username,
+                  usernameLower: syncedRecord.usernameLower || authUser.usernameLower,
+                  usernameVerified: true
+                } : {})
+              });
+            }
+          })
+          .catch(() => {});
       }
     }
 
@@ -770,16 +880,221 @@ function StorefrontApp() {
       userKey: authUser ? (authUser.id || getUserKey(authUser)) : null,
       userId: authUser?.id || null,
       email: authUser?.email || null,
+      username: authUser?.username || null,
       orderIds: recentOrderIdsList
     };
+    refreshCustomerChatSummaries(authUser);
+
+    const notifiedDepositIds = new Set();
+    const handleApprovedDepositRealtime = (dep, explicitNewBalance = null) => {
+      if (!dep || !authUser) return;
+      const myEmail = (authUser.email || '').toLowerCase().trim();
+      const myId = authUser.id || authUser.userId || '';
+      const depEmail = (dep.userEmail || '').toLowerCase().trim();
+      const depId = dep.userId || dep.userKey || '';
+      const isMine =
+        (myEmail && depEmail && myEmail === depEmail) ||
+        (myId && depId && myId === depId);
+      if (!isMine) return;
+
+      if (explicitNewBalance !== null && explicitNewBalance !== undefined) {
+        setAuthUser((prev) => {
+          if (!prev) return null;
+          const clean = { ...prev, chaizMoney: Number(explicitNewBalance) || 0 };
+          try {
+            localStorage.setItem('chaiz_auth_user', JSON.stringify(clean));
+          } catch (e) {}
+          return clean;
+        });
+      }
+
+      syncUserWalletBalance(authUser)
+        .then((freshBal) => {
+          if (typeof freshBal === 'number' && !isNaN(freshBal)) {
+            setAuthUser((prev) => {
+              if (!prev) return null;
+              const clean = { ...prev, chaizMoney: freshBal };
+              try {
+                localStorage.setItem('chaiz_auth_user', JSON.stringify(clean));
+              } catch (e) {}
+              return clean;
+            });
+          }
+        })
+        .catch(() => {});
+
+      const depKey = dep.id || dep.depositId;
+      if (depKey && !notifiedDepositIds.has(depKey)) {
+        notifiedDepositIds.add(depKey);
+        const amt = Number(dep.creditedAmount || dep.amount) || 0;
+        const isSalary =
+          dep.depositType === 'seller_salary' ||
+          dep.gateway === 'seller_salary' ||
+          dep.paymentMethod === 'Gaji Seller Toko';
+        playUserSuccessSound();
+        showToast(
+          isSalary
+            ? `💸 Gaji Seller Toko${dep.sellerStoreName ? ` (${dep.sellerStoreName})` : ''} sebesar ${formatRupiah(amt)} telah masuk ke Dompet Anda!`
+            : `🎉 Deposit Dompet sebesar ${formatRupiah(amt)} berhasil disetujui Admin! Saldo sudah masuk.`,
+          'fa-wallet text-success'
+        );
+      }
+    };
+
     const unsubscribeSocketUser = subscribeUserSocket(userSocketPayload, {
       onOrderUpdated: (updatedTrx) => {
         if (updatedTrx) {
           handleOrderStatusChange(updatedTrx, 'socket_user_trx');
           updateBadge();
         }
+      },
+      onDepositUpdated: (updatedDep) => {
+        if (updatedDep && updatedDep.status === 'approved') {
+          handleApprovedDepositRealtime(updatedDep);
+        }
+      },
+      onChatMessage: (payload) => {
+        const msg = payload?.message;
+        const oid = payload?.orderId;
+        if (!msg || !oid) return;
+        refreshCustomerChatSummaries(authUser);
+        if (
+          msg.senderRole === 'admin' &&
+          typeof window !== 'undefined' &&
+          window.__chaizActiveCustomerChatOrderId !== oid
+        ) {
+          playUserNoticeSound();
+          showToast(
+            `💬 Balasan Admin (#${oid}): "${String(msg.message || '').slice(0, 60)}"`,
+            'fa-comments text-success'
+          );
+        }
+      },
+      onChatRead: () => {
+        refreshCustomerChatSummaries(authUser);
+      },
+      onChatCleaned: () => {
+        refreshCustomerChatSummaries(authUser);
+      },
+      onSellerStoreUpdated: (updatedStore) => {
+        if (!updatedStore || !authUser) return;
+        const myId = authUser.id || '';
+        const myEmail = (authUser.email || '').toLowerCase().trim();
+        const isMine =
+          (myId && updatedStore.id === myId) ||
+          (myEmail && String(updatedStore.ownerEmail || '').toLowerCase().trim() === myEmail);
+        if (!isMine) return;
+        if (updatedStore.status === 'open') {
+          playUserSuccessSound();
+          showToast(`🎉 Selamat! Toko Seller "${updatedStore.storeName}" telah DISETUJUI Admin dan resmi aktif!`, 'fa-store text-success');
+        } else if (updatedStore.status === 'rejected') {
+          playUserRejectSound();
+          showToast(`⚠️ Pendaftaran Toko "${updatedStore.storeName}" ditolak: ${updatedStore.rejectionReason || 'Periksa kembali data Anda.'}`, 'fa-circle-xmark text-danger');
+        }
+      },
+      onSellerWithdrawalUpdated: (wd) => {
+        if (!wd || !authUser) return;
+        const myId = authUser.id || '';
+        const myEmail = (authUser.email || '').toLowerCase().trim();
+        const isMine =
+          (myId && (wd.userId === myId || wd.sellerStoreId === myId)) ||
+          (myEmail && String(wd.userEmail || '').toLowerCase().trim() === myEmail);
+        if (!isMine) return;
+        syncUserWalletBalance(authUser).then((bal) => {
+          if (typeof bal === 'number' && !isNaN(bal)) {
+            setAuthUser((prev) => (prev ? { ...prev, chaizMoney: bal } : null));
+          }
+        }).catch(() => {});
+        if (wd.status === 'approved') {
+          playUserSuccessSound();
+          showToast(`💸 Pencairan dana ${formatRupiah(wd.amount)} via ${wd.methodLabel} telah disetujui & dikirim Admin!`, 'fa-money-bill-transfer text-success');
+        } else if (wd.status === 'rejected') {
+          playUserRejectSound();
+          showToast(`⚠️ Pencairan dana ${formatRupiah(wd.amount)} ditolak: ${wd.rejectReason || 'Silakan cek data rekening.'}`, 'fa-circle-xmark text-danger');
+        }
+      },
+      onSellerWalletUpdated: (info) => {
+        if (!info || !authUser) return;
+        const myId = authUser.id || '';
+        const myEmail = (authUser.email || '').toLowerCase().trim();
+        const isMine =
+          (myId && info.userId === myId) ||
+          (myEmail && String(info.email || '').toLowerCase().trim() === myEmail);
+        if (!isMine) return;
+        if (typeof info.newBalance === 'number') {
+          setAuthUser((prev) => {
+            if (!prev) return null;
+            const clean = { ...prev, chaizMoney: info.newBalance };
+            try { localStorage.setItem('chaiz_auth_user', JSON.stringify(clean)); } catch {}
+            return clean;
+          });
+        }
+        if (info.type === 'deduct') {
+          showToast(`ℹ️ Saldo Dompet Anda dikurangi ${formatRupiah(info.amount)}${info.reason ? ` (${info.reason})` : ''}.`, 'fa-wallet text-warning');
+        } else if (info.type === 'sale_credit') {
+          playUserSuccessSound();
+          showToast(
+            `💰 Pembayaran Lunas! +${formatRupiah(info.amount)} dari penjualan "${info.productName || 'Produk'}" otomatis masuk ke Dompet Seller Anda!`,
+            'fa-wallet text-success'
+          );
+        }
+      },
+      onVerifyBadgeUpdated: (payload) => {
+        if (!payload || !authUser) return;
+        const isBlue = Boolean(payload.isOfficialVerified || payload.verifiedBadge === 'blue');
+        handleUpdateUser({
+          isOfficialVerified: isBlue,
+          verifiedBadge: isBlue ? 'blue' : 'green'
+        });
+        showToast(
+          isBlue
+            ? '✅ Selamat! Akun Anda kini mendapat Lencana Centang Biru Resmi dari Admin.'
+            : 'ℹ️ Status lencana akun Anda dikembalikan ke Centang Hijau standar.',
+          isBlue ? 'fa-circle-check text-cyan' : 'fa-circle-check text-success'
+        );
+      },
+      onPasswordResetNotice: (payload) => {
+        if (isResetNoticeMatch(payload, authUser)) {
+          playUserNoticeSound();
+          showToast(
+            `🔑 Admin telah mereset password @${payload.username} menjadi ${payload.tempPassword || '123456'}! Silakan ganti ke password baru Anda.`,
+            'fa-key text-cyan'
+          );
+          setActivePasswordResetNotice(payload);
+        }
       }
     });
+
+    checkActivePasswordResetNotice({ authUser })
+      .then((notice) => {
+        if (notice) {
+          setActivePasswordResetNotice(notice);
+        } else if (authUser?.mustChangePassword) {
+          setActivePasswordResetNotice({
+            id: `forced_${authUser.id}`,
+            userId: authUser.id,
+            userEmail: authUser.email,
+            accountName: authUser.name,
+            username: authUser.username,
+            tempPassword: '123456',
+            status: 'reset_done'
+          });
+        }
+      })
+      .catch(() => {});
+
+    const unsubPasswordResets = listenToPasswordResetUpdates((ev) => {
+      if (ev?.type === 'PASSWORD_RESET_EXECUTED' && ev.request && isResetNoticeMatch(ev.request, authUser)) {
+        setActivePasswordResetNotice(ev.request);
+      } else {
+        checkActivePasswordResetNotice({ authUser }).then((n) => n && setActivePasswordResetNotice(n)).catch(() => {});
+      }
+    });
+
+    const handleChatLocalUpdated = () => {
+      refreshCustomerChatSummaries(authUser);
+    };
+    window.addEventListener('chaiz_chat_updated', handleChatLocalUpdated);
 
     // 2. Firebase RTDB Watcher: Langganan langsung ke ID pesanan yang masih 'processing'
     const unsubsOrders = [];
@@ -804,22 +1119,15 @@ function StorefrontApp() {
         bc.onmessage = (ev) => {
           const type = ev.data?.type;
           if (type === 'DEPOSIT_APPROVED') {
-            const myEmail = (authUser?.email || '').toLowerCase().trim();
-            const myId = authUser?.id || '';
-            const depEmail = (ev.data?.userEmail || '').toLowerCase().trim();
-            const depId = ev.data?.userId || '';
-            if ((myEmail && depEmail && myEmail === depEmail) || (myId && depId && myId === depId)) {
-              setAuthUser((prev) => {
-                if (!prev) return null;
-                const clean = { ...prev, chaizMoney: ev.data.newBalance };
-                try {
-                  localStorage.setItem('chaiz_auth_user', JSON.stringify(clean));
-                } catch (e) {}
-                return clean;
-              });
-              playUserSuccessSound();
-              showToast(`🎉 Deposit Dompet sebesar ${formatRupiah(ev.data.creditedAmount)} berhasil disetujui Admin! Saldo sudah masuk.`, 'fa-wallet text-success');
-            }
+            const payloadDep = ev.data?.deposit || {
+              id: ev.data?.depositId,
+              userId: ev.data?.userId,
+              userEmail: ev.data?.userEmail,
+              userName: ev.data?.userName,
+              creditedAmount: ev.data?.creditedAmount,
+              amount: ev.data?.creditedAmount
+            };
+            handleApprovedDepositRealtime(payloadDep, ev.data?.newBalance);
           } else if (type === 'DOMPET_BALANCE_UPDATED') {
             const myEmail = (authUser?.email || '').toLowerCase().trim();
             const myId = authUser?.id || '';
@@ -834,6 +1142,10 @@ function StorefrontApp() {
                 } catch (e) {}
                 return clean;
               });
+            }
+          } else if (type === 'PASSWORD_RESET_EXECUTED' && ev.data?.request) {
+            if (isResetNoticeMatch(ev.data.request, authUser)) {
+              setActivePasswordResetNotice(ev.data.request);
             }
           }
           const updated = ev.data?.data?.updatedTrx || ev.data?.updatedTrx;
@@ -881,12 +1193,14 @@ function StorefrontApp() {
     return () => {
       unsubscribeUserTrx();
       unsubscribeSocketUser();
+      if (typeof unsubPasswordResets === 'function') unsubPasswordResets();
       unsubsOrders.forEach((fn) => {
         try { fn(); } catch {}
       });
       if (bc) bc.close();
       window.removeEventListener('chaiz_trx_updated', handleTrxCustomEvent);
       window.removeEventListener('chaiz_notifications_read', updateBadge);
+      window.removeEventListener('chaiz_chat_updated', handleChatLocalUpdated);
       window.removeEventListener('storage', handleStorage);
       clearInterval(pollTimer);
     };
@@ -926,10 +1240,19 @@ function StorefrontApp() {
     recordUserLogin(cleanUser)
       .then((syncedRecord) => {
         if (syncedRecord && !syncedRecord.isBanned) {
+          const isBlue = Boolean(
+            syncedRecord.isOfficialVerified ||
+            syncedRecord.verifiedBadge === 'blue' ||
+            cleanUser.isOfficialVerified ||
+            cleanUser.verifiedBadge === 'blue'
+          );
           const restoredFields = {
             username: syncedRecord.username || cleanUser.username,
             usernameLower: syncedRecord.usernameLower || cleanUser.usernameLower,
             usernameVerified: Boolean(syncedRecord.usernameVerified || cleanUser.usernameVerified),
+            isOfficialVerified: isBlue,
+            verifiedBadge: isBlue ? 'blue' : 'green',
+            mustChangePassword: Boolean(syncedRecord.mustChangePassword || cleanUser.mustChangePassword),
             whatsapp: syncedRecord.whatsapp || cleanUser.whatsapp,
             phone: syncedRecord.whatsapp || syncedRecord.phone || cleanUser.phone,
             chaizMoney:
@@ -1000,6 +1323,7 @@ function StorefrontApp() {
     if (authUser) {
       recordUserLogout(authUser);
     }
+    clearPesananSessionUnlock(authUser);
     setAuthUser(null);
     setBannedInfo(null);
     setIsBannedModalOpen(false);
@@ -1116,55 +1440,38 @@ function StorefrontApp() {
     }, 3200);
   };
 
-  // Search & point execution
+  // Pisahkan alur klik produk Resmi Admin (ProductModal/TopUp Admin) vs Produk Seller (pindah ke halaman khusus SellerProductDetailPage)
+  const handleOpenCatalogProduct = (prodOrId, fromTab = activeTab) => {
+    if (!prodOrId) return;
+    if (typeof prodOrId === 'string') {
+      setSelectedSellerProductId(prodOrId);
+      setSelectedSellerProductObj(null);
+      setSellerProductBackTab(fromTab === 'search' ? 'search' : fromTab === 'transaksi' ? 'transaksi' : 'store');
+      handleSwitchTab('seller-product', prodOrId);
+      return;
+    }
+    if (prodOrId.isSteamSpecial) {
+      handleSwitchTab('steam');
+      return;
+    }
+    if (prodOrId.isSellerProduct) {
+      setSelectedSellerProductId(prodOrId.id);
+      setSelectedSellerProductObj(prodOrId);
+      setSellerProductBackTab(fromTab === 'search' ? 'search' : 'store');
+      handleSwitchTab('seller-product', prodOrId.id);
+      return;
+    }
+    setModalProduct(prodOrId);
+  };
+
+  // Search & point execution -> otomatis masuk Halaman Pencarian Ala Itemku & auto-scroll mulus ke hasil
   const executeSearchAndPoint = (query) => {
-    if (!query || !query.trim()) {
-      showToast('Silakan ketik nama akun yang ingin dicari', 'fa-magnifying-glass');
-      return;
-    }
-    const q = query.trim().toLowerCase();
-    if (/(wuthering|wuwa|lunites)/i.test(q)) {
-      handleSwitchTab('wuwa');
-      return;
-    }
-    if (/(blood\s*strike|bloodstrike|golds)/i.test(q)) {
-      handleSwitchTab('bloodstrike');
-      return;
-    }
-    setSearchQuery(q);
+    const cleanQ = String(query || '').trim();
+    setSearchQuery(cleanQ);
     setCurrentCategory('all');
-
-    if (activeTab !== 'store') {
-      setActiveTab('store');
-      if (window.location.hash === '#topup') {
-        history.pushState('', document.title, window.location.pathname + window.location.search);
-      }
-    }
-
-    setTimeout(() => {
-      const match = products.find((p) => {
-        return (
-          p.name.toLowerCase().includes(q) ||
-          p.category.toLowerCase().includes(q) ||
-          (p.badge && p.badge.toLowerCase().includes(q)) ||
-          p.features.some((f) => f.toLowerCase().includes(q)) ||
-          p.durations.some((d) => d.name.toLowerCase().includes(q))
-        );
-      });
-
-      if (match) {
-        setHighlightedProductId(match.id);
-        const el = document.getElementById(`product-card-${match.id}`);
-        if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
-        setTimeout(() => {
-          setHighlightedProductId(null);
-        }, 3600);
-      } else {
-        showToast(`Akun "${query}" belum tersedia di katalog`, 'fa-circle-question');
-      }
-    }, 150);
+    setHighlightedProductId(null);
+    handleSwitchTab('search', { skipScrollTop: true });
+    setSearchScrollNonce((n) => n + 1);
   };
 
   // Checkout handlers
@@ -1181,15 +1488,14 @@ function StorefrontApp() {
       return;
     }
 
-    // 2. Cek jika belum login: Simpan pilihan produk lalu buka modal login
-    if (!authUser) {
-      setPendingAction({
+    // 2. Cek jika belum login ATAU belum verifikasi username/password Pesanan
+    if (!authUser || !authUser.usernameVerified || !isPesananSessionUnlocked(authUser)) {
+      setOrderAuthGateIntent({
         type: 'checkout_single',
+        label: `Proses Pesanan (${singleItem.productName || singleItem.name || 'Produk'})`,
         item: singleItem,
         voucher: initialVoucher || singleItem.appliedVoucher || null
       });
-      setIsLoginOpen(true);
-      showToast('Silakan login terlebih dahulu untuk melanjutkan pembelian!', 'fa-right-to-bracket text-warning');
       return;
     }
 
@@ -1215,23 +1521,24 @@ function StorefrontApp() {
       return;
     }
 
-    // 2. Cek jika belum login: Simpan intent checkout lalu buka modal login
-    if (!authUser) {
-      setPendingAction({
-        type: 'checkout_cart'
-      });
-      setIsLoginOpen(true);
-      showToast('Silakan login terlebih dahulu untuk melakukan checkout pesanan!', 'fa-right-to-bracket text-warning');
+    if (cartItems.length === 0) {
+      showToast('Keranjang belanja Anda masih kosong!', 'fa-basket-shopping');
       return;
     }
 
-    if (cartItems.length === 0) {
-      showToast('Keranjang belanja Anda masih kosong!', 'fa-basket-shopping');
+    // 2. Cek jika belum login ATAU belum verifikasi username/password Pesanan
+    if (!authUser || !authUser.usernameVerified || !isPesananSessionUnlocked(authUser)) {
+      setOrderAuthGateIntent({
+        type: 'checkout_cart',
+        label: `Proses Pesanan Keranjang (${cartItems.length} Produk)`
+      });
       return;
     }
     recordUserActivity(authUser, 'OPEN_CHECKOUT', `Membuka checkout keranjang (${cartItems.length} produk)`);
     const formatted = cartItems.map((it) => ({
       productId: it.productId || null,
+      sellerId: it.sellerId || null,
+      sellerStoreName: it.sellerStoreName || null,
       name: it.productName,
       duration: it.durationName,
       via: it.viaType,
@@ -1381,6 +1688,7 @@ function StorefrontApp() {
         isBanned={isCurrentBanned}
         theme={theme}
         onToggleTheme={handleToggleTheme}
+        unreadChatCount={unreadChatCount}
       />
 
       {/* Notifikasi Banner Pasang/Download Aplikasi (Dapat dilewati 1 hari) */}
@@ -1502,15 +1810,42 @@ function StorefrontApp() {
             onOpenBannedModal={() => setIsBannedModalOpen(true)}
           />
         ) : activeTab === 'transaksi' ? (
-          <TransactionsPage
-            key={authUser?.email || authUser?.id || 'guest'}
-            onBackToStore={() => handleSwitchTab('store')}
-            onShowToast={showToast}
-            authUser={authUser}
-            onOpenLogin={() => setIsLoginOpen(true)}
-            autoOpenTrxId={autoOpenTrxId}
-            onClearAutoOpenTrxId={() => setAutoOpenTrxId(null)}
-          />
+          (!authUser || !authUser.usernameVerified || !isPesananSessionUnlocked(authUser)) ? (
+            <section className="container" style={{ padding: '48px 16px 80px' }}>
+              <div className="profile-login-gate-card" style={{ maxWidth: '520px', margin: '0 auto' }}>
+                <div className="gate-icon-circle">
+                  <i className="fa-solid fa-user-lock"></i>
+                </div>
+                <h2>Masukkan Username &amp; Password Pesanan</h2>
+                <p>
+                  Untuk melihat halaman Pesanan &amp; melakukan proses pesanan, silakan verifikasi dengan Username &amp; Password akun Anda.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-lg"
+                  onClick={() => setOrderAuthGateIntent({ type: 'transaksi', label: 'Halaman Pesanan' })}
+                >
+                  <i className="fa-solid fa-key"></i>
+                  <span>Masukkan Username &amp; Password</span>
+                </button>
+              </div>
+            </section>
+          ) : (
+            <TransactionsPage
+              key={authUser?.email || authUser?.id || 'guest'}
+              onBackToStore={() => handleSwitchTab('store')}
+              onShowToast={showToast}
+              authUser={authUser}
+              onOpenLogin={() => setIsLoginOpen(true)}
+              autoOpenTrxId={autoOpenTrxId}
+              onClearAutoOpenTrxId={() => setAutoOpenTrxId(null)}
+              autoOpenChatTrxId={autoOpenChatTrxId}
+              onClearAutoOpenChatTrxId={() => setAutoOpenChatTrxId(null)}
+              chatSummaries={chatSummaries}
+              onRefreshChatSummaries={() => refreshCustomerChatSummaries(authUser)}
+              onOpenSellerProduct={(pid) => handleOpenCatalogProduct(pid, 'transaksi')}
+            />
+          )
         ) : activeTab === 'testimoni' ? (
           <TestimonialsPage
             onBackToStore={() => handleSwitchTab('store')}
@@ -1518,20 +1853,53 @@ function StorefrontApp() {
             authUser={authUser}
             onOpenLogin={() => setIsLoginOpen(true)}
           />
+        ) : activeTab === 'search' ? (
+          <SearchResultsPage
+            products={products}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            onResetSearch={() => {
+              setSearchQuery('');
+              setCurrentCategory('all');
+            }}
+            onBackToStore={() => handleSwitchTab('store')}
+            onOpenProductModal={(prod) => handleOpenCatalogProduct(prod, 'search')}
+            onOpenSteamMenu={() => handleSwitchTab('steam')}
+            onSwitchTab={handleSwitchTab}
+            onShowToast={showToast}
+            highlightedProductId={highlightedProductId}
+            searchScrollNonce={searchScrollNonce}
+          />
+        ) : activeTab === 'seller-product' ? (
+          <SellerProductDetailPage
+            productId={selectedSellerProductId}
+            initialProduct={selectedSellerProductObj}
+            authUser={authUser}
+            onBack={() => handleSwitchTab(sellerProductBackTab || 'store')}
+            onAddToCart={handleAddToCart}
+            onProceedCheckout={handleProceedCheckoutFromModal}
+            onOpenLogin={() => setIsLoginOpen(true)}
+            onShowToast={showToast}
+            isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
+          />
         ) : activeTab === 'profile' ? (
           <UserProfilePage
             authUser={authUser}
             onUpdateUser={handleUpdateUser}
             onBackToStore={() => handleSwitchTab('store')}
+            onOpenSellerPage={() => {
+              window.location.href = getSellerPortalUrl();
+            }}
             onOpenSellerMarketplace={() => {
               handleSwitchTab('store');
-              setCurrentCategory('marketplace');
+              setCurrentCategory('all');
               setTimeout(() => {
-                document.getElementById('katalog')?.scrollIntoView({ behavior: 'smooth' });
+                document.getElementById('katalog-seller')?.scrollIntoView({ behavior: 'smooth' });
               }, 120);
             }}
             onGoToTransactions={() => handleSwitchTab('transaksi')}
             onOpenLogin={() => setIsLoginOpen(true)}
+            onOpenForgotPassword={(uname) => setForgotPasswordIntent({ initialUsername: uname || authUser?.username || '' })}
             onLogout={handleLogout}
             onShowToast={showToast}
             isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
@@ -1578,13 +1946,7 @@ function StorefrontApp() {
                 setSearchQuery('');
                 setCurrentCategory('all');
               }}
-              onOpenProductModal={(prod) => {
-                if (prod.isSteamSpecial) {
-                  handleSwitchTab('steam');
-                } else {
-                  setModalProduct(prod);
-                }
-              }}
+              onOpenProductModal={(prod) => handleOpenCatalogProduct(prod, 'store')}
               onOpenSteamMenu={() => handleSwitchTab('steam')}
               onShowToast={showToast}
               highlightedProductId={highlightedProductId}
@@ -1630,6 +1992,8 @@ function StorefrontApp() {
           onProceedCheckout={handleProceedCheckoutFromModal}
           onShowToast={showToast}
           isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
+          authUser={authUser}
+          onOpenLogin={() => setIsLoginOpen(true)}
         />
 
         {/* Checkout & Payment Modal */}
@@ -1665,8 +2029,113 @@ function StorefrontApp() {
         <LoginGateModal
           isOpen={!STORE_CLOSED_CS_ONLY_MODE && isLoginOpen}
           onClose={() => setIsLoginOpen(false)}
-          onLoginSuccess={handleLoginSuccess}
+          onLoginSuccess={(loggedUser) => {
+            handleLoginSuccess(loggedUser);
+            if (loggedUser?.mustChangePassword) {
+              checkActivePasswordResetNotice({ authUser: loggedUser })
+                .then((notice) => {
+                  setActivePasswordResetNotice(
+                    notice || {
+                      id: `forced_${loggedUser.id}`,
+                      userId: loggedUser.id,
+                      userEmail: loggedUser.email,
+                      accountName: loggedUser.name,
+                      username: loggedUser.username,
+                      tempPassword: '123456',
+                      status: 'reset_done'
+                    }
+                  );
+                })
+                .catch(() => {});
+            }
+          }}
+          onOpenForgotPassword={(uname) => setForgotPasswordIntent({ initialUsername: uname || '' })}
           onShowToast={showToast}
+        />
+
+        {/* Gerbang Username & Password saat Klik Pesanan / Proses Pesanan */}
+        <OrderAuthGateModal
+          isOpen={!STORE_CLOSED_CS_ONLY_MODE && Boolean(orderAuthGateIntent)}
+          onClose={() => setOrderAuthGateIntent(null)}
+          authUser={authUser}
+          intentLabel={orderAuthGateIntent?.label || 'Pesanan'}
+          onLoginSuccess={handleLoginSuccess}
+          onUpdateUser={handleUpdateUser}
+          onSwitchToGoogleLogin={() => setIsLoginOpen(true)}
+          onGoToProfileSetup={() => {
+            setOrderAuthGateIntent(null);
+            handleSwitchTab('profile');
+          }}
+          onOpenForgotPassword={(uname) => setForgotPasswordIntent({ initialUsername: uname || authUser?.username || '' })}
+          onShowToast={showToast}
+          onUnlocked={(unlockedUser) => {
+            if (unlockedUser?.mustChangePassword) {
+              checkActivePasswordResetNotice({ authUser: unlockedUser })
+                .then((notice) => {
+                  setActivePasswordResetNotice(
+                    notice || {
+                      id: `forced_${unlockedUser.id}`,
+                      userId: unlockedUser.id,
+                      userEmail: unlockedUser.email,
+                      accountName: unlockedUser.name,
+                      username: unlockedUser.username,
+                      tempPassword: '123456',
+                      status: 'reset_done'
+                    }
+                  );
+                })
+                .catch(() => {});
+            }
+            const intent = orderAuthGateIntent;
+            setOrderAuthGateIntent(null);
+            if (!intent) return;
+            if (intent.type === 'transaksi') {
+              setActiveTab('transaksi');
+              if (window.location.hash !== '#transaksi') {
+                window.location.hash = 'transaksi';
+              }
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            } else if (intent.type === 'checkout_single' && intent.item) {
+              recordUserActivity(
+                unlockedUser,
+                'OPEN_CHECKOUT',
+                `Membuka pembayaran beli ${intent.item.productName || intent.item.name || 'produk'}`
+              );
+              setCheckoutData({
+                isOpen: true,
+                source: 'single',
+                items: [intent.item],
+                initialVoucher: intent.voucher || null
+              });
+            } else if (intent.type === 'checkout_cart') {
+              const formatted = cartItems.map((it) => ({
+                productId: it.productId || null,
+                sellerId: it.sellerId || null,
+                sellerStoreName: it.sellerStoreName || null,
+                name: it.productName,
+                duration: it.durationName,
+                via: it.viaType,
+                category: it.category || 'Akun Premium',
+                price: it.price,
+                qty: it.qty || 1,
+                total: it.total || it.price,
+                customerUsername: it.customerUsername || '',
+                customerMlUserId: it.customerMlUserId || null,
+                customerMlZoneId: it.customerMlZoneId || null,
+                customerRobloxAvatar: it.customerRobloxAvatar || null,
+                customerRobloxFullAvatar: it.customerRobloxFullAvatar || null,
+                customerRobloxDisplayName: it.customerRobloxDisplayName || null,
+                customerRobloxId: it.customerRobloxId || null,
+                warrantyPeriod: it.warrantyPeriod || null
+              }));
+              setIsCartOpen(false);
+              setCheckoutData({
+                isOpen: true,
+                source: 'cart',
+                items: formatted
+              });
+            }
+          }}
         />
 
         {/* Pasang Aplikasi Modal (PWA & APK Android) */}
@@ -1675,6 +2144,38 @@ function StorefrontApp() {
           onClose={() => setIsInstallModalOpen(false)}
           onShowToast={showToast}
         />
+
+        <ForgotPasswordModal
+          isOpen={!STORE_CLOSED_CS_ONLY_MODE && Boolean(forgotPasswordIntent)}
+          onClose={() => setForgotPasswordIntent(null)}
+          authUser={authUser}
+          initialUsername={forgotPasswordIntent?.initialUsername || ''}
+          onShowToast={showToast}
+        />
+
+        <PasswordResetNoticeModal
+          isOpen={!STORE_CLOSED_CS_ONLY_MODE && Boolean(activePasswordResetNotice)}
+          resetNotice={activePasswordResetNotice}
+          authUser={authUser}
+          onCompleted={(res) => {
+            setActivePasswordResetNotice(null);
+            if (res?.loggedInUser) {
+              handleLoginSuccess(res.loggedInUser);
+            } else if (res?.updatedUserFields) {
+              handleUpdateUser(res.updatedUserFields);
+            }
+          }}
+          onDismissTemporarily={() => {
+            if (activePasswordResetNotice) {
+              acknowledgeResetNotice(activePasswordResetNotice, { authUser, markCompleted: false });
+            }
+            setActivePasswordResetNotice(null);
+          }}
+          onShowToast={showToast}
+        />
+
+        {/* Tombol Mengambang ChatMe di Atas Pesanan & CS (Oren untuk Seller, Biru/Indigo untuk Non-Seller) */}
+        <FloatingChatMeButton authUser={authUser} />
 
         {/* Menu Tombol Mengambang Setting di Atas CS: Cara Order, FAQ & Testimoni Pelanggan */}
         <QuickSettingMenu
@@ -1707,6 +2208,7 @@ function StorefrontApp() {
           onOpenCart={handleOpenCart}
           authUser={authUser}
           onOpenLogin={() => setIsLoginOpen(true)}
+          unreadChatCount={unreadChatCount}
         />
       </div>
 

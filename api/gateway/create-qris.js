@@ -55,7 +55,7 @@ export default async function handler(req, res) {
       return sendJson(res, 400, { success: false, error: 'orderId and amount are required' });
     }
 
-    const cleanAmount = Math.max(1000, Math.round(Number(amount)));
+    const cleanAmount = Math.max(1, Math.round(Number(amount)));
 
     const jansRes = await fetch(`${JANSPAYMENT_BASE_URL}/gateaway/qris/create`, {
       method: 'POST',

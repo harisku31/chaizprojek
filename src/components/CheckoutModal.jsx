@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { findVoucher, findVoucherFresh, markVoucherAsUsed, syncVouchersFromCloud } from '../data/vouchers';
 import { formatRupiah, copyToClipboard } from '../utils/format';
 import { createTransaction, getUserKey } from '../utils/transactions';
@@ -8,6 +8,13 @@ import { syncUserWalletBalance, deductWalletBalance, computeDompetDeduction } fr
 import { QrisLogo, GopayLogo } from './PaymentLogos';
 import { notifyPurchaseClosed } from '../data/config';
 import { WUWA_SERVERS } from './WutheringWavesBuyModal';
+import { getAccountVerificationBadgeInfo } from '../utils/userAuth';
+import {
+  calculateOrderCheckoutBreakdown,
+  estimateJanspayGatewayFee,
+  isSellerMarketplaceItem,
+  pickRandomAdminTotalFeeTarget
+} from '../utils/feeAlgorithm';
 
 export default function CheckoutModal({
   isOpen,
@@ -80,9 +87,13 @@ export default function CheckoutModal({
         });
     }
 
-    if (initialVoucher) {
+    const allItemsAreSeller = (items || []).length > 0 && (items || []).every((it) => isSellerMarketplaceItem(it));
+    if (initialVoucher && !allItemsAreSeller) {
       setAppliedVoucher(initialVoucher);
       setVoucherCodeInput(initialVoucher.code);
+    } else if (allItemsAreSeller) {
+      setAppliedVoucher(null);
+      setVoucherCodeInput('');
     }
     const mlItem = (items || []).find(
       (it) =>
@@ -157,17 +168,54 @@ export default function CheckoutModal({
   const [qrisTimerSeconds, setQrisTimerSeconds] = useState(900);
 
   const totalAmount = (items || []).reduce((acc, curr) => acc + (curr.total || curr.price || 0), 0);
+  const officialItemsSubtotal = (items || []).reduce(
+    (acc, curr) => (isSellerMarketplaceItem(curr) ? acc : acc + (curr.total || curr.price || 0)),
+    0
+  );
+  const sellerItemsSubtotal = (items || []).reduce(
+    (acc, curr) => (isSellerMarketplaceItem(curr) ? acc + (curr.total || curr.price || 0) : acc),
+    0
+  );
+  const hasOfficialItems = officialItemsSubtotal > 0;
+  const hasSellerItems = sellerItemsSubtotal > 0;
+  const hasOnlySellerItems = hasSellerItems && !hasOfficialItems;
 
-  // Discount calculation
-  let discountAmount = 0;
-  if (appliedVoucher) {
+  useEffect(() => {
+    if (hasOnlySellerItems && (appliedVoucher || voucherCodeInput)) {
+      setAppliedVoucher(null);
+      setVoucherCodeInput('');
+    }
+  }, [hasOnlySellerItems, appliedVoucher, voucherCodeInput]);
+
+  // Voucher promo hanya berlaku khusus untuk produk Katalog Resmi Admin (Seller tidak ada voucher)
+  let rawDiscountAmount = 0;
+  if (appliedVoucher && !hasOnlySellerItems && hasOfficialItems) {
     if (appliedVoucher.type === 'discount') {
-      discountAmount = Math.min(appliedVoucher.discountAmount, totalAmount);
+      rawDiscountAmount = Math.min(appliedVoucher.discountAmount, officialItemsSubtotal);
     } else if (appliedVoucher.type === 'full_free') {
-      discountAmount = totalAmount;
+      rawDiscountAmount = officialItemsSubtotal;
     }
   }
-  const finalTotal = Math.max(0, totalAmount - discountAmount);
+  const isFreeVoucher = Boolean(!hasOnlySellerItems && hasOfficialItems && appliedVoucher && appliedVoucher.type === 'full_free');
+  const isGatewayMethod = selectedMethod === 'qris' || selectedMethod === 'gopay';
+  // Kunci target acak (500 / 850 / 1000 atau skala besar) sekali per sesi checkout agar tidak berkedip saat mengetik
+  const lockedFeeTarget = useMemo(() => {
+    if (!isOpen || !hasSellerItems || sellerItemsSubtotal <= 0) return null;
+    const estGw = selectedMethod === 'dompet' ? 0 : estimateJanspayGatewayFee(sellerItemsSubtotal);
+    return pickRandomAdminTotalFeeTarget({ gatewayFee: estGw, baseAmount: sellerItemsSubtotal });
+  }, [isOpen, hasSellerItems, sellerItemsSubtotal, selectedMethod]);
+
+  const checkoutFeeInfo = calculateOrderCheckoutBreakdown({
+    items,
+    discountAmount: rawDiscountAmount,
+    isFreeVoucher,
+    preferredTarget: lockedFeeTarget,
+    actualGatewayFee: selectedMethod === 'dompet' ? 0 : null
+  });
+  const discountAmount = checkoutFeeInfo.effectiveDiscount;
+  // Di metode Payment Gateway (QRIS/GoPay), jangan tambahkan biaya statis di muka agar tidak dobel menjadi 1340 di JansPayment
+  const adminFeeAmount = isGatewayMethod ? 0 : checkoutFeeInfo.adminFee;
+  const finalTotal = isGatewayMethod ? checkoutFeeInfo.netProductTotal : checkoutFeeInfo.finalTotal;
   const dompetCheck = computeDompetDeduction(dompetBalance, finalTotal);
 
   // Dynamic QRIS Generator untuk Total Tagihan (misal Canva Rp 3.000)
@@ -283,6 +331,15 @@ export default function CheckoutModal({
   };
 
   const handleApplyVoucher = async (codeOverride) => {
+    if (hasOnlySellerItems) {
+      onShowToast(
+        'Kode voucher promo hanya berlaku khusus produk Katalog Resmi Admin (tidak tersedia untuk produk Seller).',
+        'fa-circle-info',
+        'warning'
+      );
+      return;
+    }
+
     const raw = codeOverride || voucherCodeInput;
     if (!raw || !raw.trim()) {
       onShowToast('Silakan masukkan kode voucher / redeem code terlebih dahulu!', 'fa-triangle-exclamation');
@@ -312,10 +369,10 @@ export default function CheckoutModal({
       return;
     }
 
-    // Periksa aturan syarat minimal belanja
-    if (found.hasMinPurchase && totalAmount < (Number(found.minPurchaseAmount) || 0)) {
+    // Periksa aturan syarat minimal belanja (khusus subtotal produk Katalog Resmi Admin)
+    if (found.hasMinPurchase && officialItemsSubtotal < (Number(found.minPurchaseAmount) || 0)) {
       onShowToast(
-        `Voucher ${found.code} hanya berlaku untuk minimal belanja ${formatRupiah(found.minPurchaseAmount)}! (Belanja Anda saat ini: ${formatRupiah(totalAmount)})`,
+        `Voucher ${found.code} hanya berlaku untuk minimal belanja produk Resmi Admin ${formatRupiah(found.minPurchaseAmount)}! (Belanja produk resmi Anda: ${formatRupiah(officialItemsSubtotal)})`,
         'fa-triangle-exclamation',
         'warning'
       );
@@ -426,14 +483,29 @@ export default function CheckoutModal({
 
     const formattedMlId = hasMlbbItem ? `${cleanMlU} (${cleanMlZ})` : '';
     const formattedWuwaAccount = hasWuwaItem ? `${cleanWuwaU} (${cleanWuwaSrv})` : '';
-    const preparedItems = (items || []).map((it) => {
+    const preparedItems = (items || []).map((it, idx) => {
+      const feePart = checkoutFeeInfo.itemBreakdowns[idx] || {
+        adminFee: 0,
+        gatewayFeeEstimate: 0,
+        ownerProfit: 0,
+        sellerPayoutAmount: 0,
+        lineBuyerTotal: it.total || it.price || 0
+      };
+      const enrichWithFee = (itemObj) => ({
+        ...itemObj,
+        adminFee: feePart.adminFee,
+        gatewayFeeEstimate: feePart.gatewayFeeEstimate,
+        ownerProfit: feePart.ownerProfit,
+        sellerPayoutAmount: feePart.sellerPayoutAmount,
+        lineBuyerTotal: feePart.lineBuyerTotal
+      });
       const isItemMlbb =
         String(it.productId || '').startsWith('mlbb-') ||
         String(it.name || '').toLowerCase().includes('mobile legends') ||
         Boolean(it.customerMlUserId);
       if (isItemMlbb) {
         const baseDur = String(it.duration || '').split('• ID:')[0].trim();
-        return {
+        return enrichWithFee({
           ...it,
           category: it.category || 'Top Up Game',
           duration: `${baseDur || it.name} • ID: ${formattedMlId}`,
@@ -442,7 +514,7 @@ export default function CheckoutModal({
           customerMlUserId: cleanMlU,
           customerMlZoneId: cleanMlZ,
           warrantyPeriod: it.warrantyPeriod || 'Garansi Diamond Masuk 100%'
-        };
+        });
       }
 
       const isItemRoblox =
@@ -451,25 +523,25 @@ export default function CheckoutModal({
         Boolean(it.customerRobloxId);
       if (isItemRoblox) {
         const finalRobloxUser = cleanRobloxCheckoutUser || it.customerUsername || '';
-        return {
+        return enrichWithFee({
           ...it,
           category: it.category || 'Top Up Game',
           via: `Username: @${finalRobloxUser}`,
           customerUsername: finalRobloxUser,
           warrantyPeriod: it.warrantyPeriod || 'Garansi Robux Masuk 100%'
-        };
+        });
       }
 
       const isItemSteam =
         String(it.productId || '').startsWith('steam-') ||
         String(it.name || '').toLowerCase().includes('steam');
       if (isItemSteam) {
-        return {
+        return enrichWithFee({
           ...it,
           category: it.category || 'Steam Key',
           customerUsername: username || it.customerUsername || authUser?.username || '',
           warrantyPeriod: it.warrantyPeriod || 'Garansi Resmi Valve 100% Valid'
-        };
+        });
       }
 
       const isItemWuwa =
@@ -479,7 +551,7 @@ export default function CheckoutModal({
         Boolean(it.customerWuwaUserId);
       if (isItemWuwa) {
         const baseDur = String(it.duration || '').split('• ID')[0].trim();
-        return {
+        return enrichWithFee({
           ...it,
           category: it.category || 'Top Up Game',
           duration: `${baseDur || it.name} • ID ${formattedWuwaAccount}`,
@@ -488,7 +560,7 @@ export default function CheckoutModal({
           customerWuwaUserId: cleanWuwaU,
           customerWuwaServer: cleanWuwaSrv,
           warrantyPeriod: it.warrantyPeriod || 'Garansi Lunites Masuk 100%'
-        };
+        });
       }
 
       const isItemBloodStrike =
@@ -497,7 +569,7 @@ export default function CheckoutModal({
         Boolean(it.customerBloodStrikeUserId);
       if (isItemBloodStrike) {
         const baseDur = String(it.duration || '').split('• User ID:')[0].trim();
-        return {
+        return enrichWithFee({
           ...it,
           category: it.category || 'Top Up Game',
           duration: `${baseDur || it.name} • User ID: ${cleanBsU}`,
@@ -505,10 +577,10 @@ export default function CheckoutModal({
           customerUsername: cleanBsU,
           customerBloodStrikeUserId: cleanBsU,
           warrantyPeriod: it.warrantyPeriod || 'Garansi Golds Masuk 100%'
-        };
+        });
       }
 
-      return it;
+      return enrichWithFee(it);
     });
 
     setIsSubmitting(true);
@@ -545,7 +617,15 @@ export default function CheckoutModal({
         id: orderId,
         amount: finalTotal,
         total: finalTotal,
-        originalTotal: totalAmount,
+        originalTotal: checkoutFeeInfo.netProductTotal,
+        productSubtotal: checkoutFeeInfo.netProductTotal,
+        feeTarget: lockedFeeTarget,
+        adminFee: 0,
+        gatewayFeeEstimate: 0,
+        ownerProfit: 0,
+        sellerPayoutAmount: checkoutFeeInfo.sellerPayoutAmount,
+        sellerId: preparedItems.length === 1 ? (preparedItems[0]?.sellerId || null) : null,
+        sellerStoreName: preparedItems.length === 1 ? (preparedItems[0]?.sellerStoreName || null) : null,
         items: preparedItems,
         customerName: name || authUser?.name || 'Pelanggan ChaizStore',
         customerPhone: wa,
@@ -635,11 +715,11 @@ export default function CheckoutModal({
       .join('\n\n');
 
     let voucherSection = '';
-    if (appliedVoucher) {
+    if (appliedVoucher && !hasOnlySellerItems) {
       if (appliedVoucher.type === 'discount') {
         voucherSection = `\n🎟️ *VOUCHER DIGUNAKAN:* ${appliedVoucher.code} (${appliedVoucher.name})\n🏷️ *POTONGAN DISKON:* -${formatRupiah(discountAmount)}`;
       } else if (appliedVoucher.type === 'full_free') {
-        voucherSection = `\n🎟️ *VOUCHER DIGUNAKAN:* ${appliedVoucher.code} (Potongan 100% Full Gratis)\n🏷️ *POTONGAN DISKON:* -${formatRupiah(totalAmount)} (Rp 0 Bebas Biaya)`;
+        voucherSection = `\n🎟️ *VOUCHER DIGUNAKAN:* ${appliedVoucher.code} (${hasSellerItems ? 'Potongan 100% Produk Resmi Admin' : 'Potongan 100% Full Gratis'})\n🏷️ *POTONGAN DISKON:* -${formatRupiah(discountAmount)}`;
       } else if (appliedVoucher.type === 'free_item') {
         voucherSection = `\n🎟️ *VOUCHER DIGUNAKAN:* ${appliedVoucher.code} (${appliedVoucher.name})\n🎁 *BONUS ITEM GRATIS:* 1x ${selectedBonusItem} (Rp 0 - FREE)`;
       }
@@ -662,15 +742,23 @@ export default function CheckoutModal({
         const isItemWuwa = Boolean(item.customerWuwaUserId) || String(item.productId || '').startsWith('wuwa-');
         const isItemBloodStrike =
           Boolean(item.customerBloodStrikeUserId) || String(item.productId || '').startsWith('bloodstrike-');
+        const itemIsSeller = isSellerMarketplaceItem(item);
+        const canApplyVoucherToItem = Boolean(appliedVoucher && !hasOnlySellerItems && !itemIsSeller);
         const created = createTransaction({
           productId: item.productId || null,
+          sellerId: item.sellerId || null,
+          sellerStoreName: item.sellerStoreName || null,
           productName: item.name,
           productDuration: item.duration || 'Reguler',
           productCategory:
             item.category || (isItemMlbb || isItemWuwa || isItemBloodStrike ? 'Top Up Game' : 'Akun Premium'),
           price: item.price || 0,
           qty: item.qty || 1,
-          total: preparedItems.length === 1 ? finalTotal : (item.total || item.price || 0),
+          total: preparedItems.length === 1 ? finalTotal : (item.lineBuyerTotal || item.total || item.price || 0),
+          adminFee: item.adminFee || 0,
+          gatewayFeeEstimate: item.gatewayFeeEstimate || 0,
+          ownerProfit: item.ownerProfit || 0,
+          sellerPayoutAmount: item.sellerPayoutAmount || 0,
           userId: finalUserId,
           userEmail: finalEmail !== '-' ? finalEmail : null,
           customerUsername: item.customerUsername || username || authUser?.username || '',
@@ -687,12 +775,12 @@ export default function CheckoutModal({
           customerEmail: finalEmail || email,
           customerPhone: wa,
           paymentMethod: methodTitle,
-          paymentStatus: finalTotal === 0 ? 'Lunas (Voucher)' : dompetSettled ? 'Lunas' : 'Pending',
+          paymentStatus: (finalTotal === 0 && !itemIsSeller) ? 'Lunas (Voucher)' : dompetSettled ? 'Lunas' : 'Pending',
           isGatewayPaid: dompetSettled,
-          voucherCode: appliedVoucher ? appliedVoucher.code : null,
-          voucherDiscount: appliedVoucher ? (discountAmount || (finalTotal === 0 ? item.total || item.price : 0)) : 0,
-          voucherName: appliedVoucher ? appliedVoucher.name : null,
-          voucherDescription: appliedVoucher ? (appliedVoucher.description || appliedVoucher.badge) : null,
+          voucherCode: canApplyVoucherToItem ? appliedVoucher.code : null,
+          voucherDiscount: canApplyVoucherToItem ? (discountAmount || (finalTotal === 0 ? item.total || item.price : 0)) : 0,
+          voucherName: canApplyVoucherToItem ? appliedVoucher.name : null,
+          voucherDescription: canApplyVoucherToItem ? (appliedVoucher.description || appliedVoucher.badge) : null,
           proofUrl: dompetSettled ? 'DOMPET_SETTLED' : null,
           proofFileName: dompetSettled ? 'Pembayaran Saldo Dompet' : null,
           proofSize: null,
@@ -701,8 +789,8 @@ export default function CheckoutModal({
         if (created?.id) createdOrderIds.push(created.id);
       });
 
-      // Jika pesanan menggunakan voucher, hanguskan voucher (1x Pakai) di lokal, Cloud Firebase & SQLite Admin
-      if (appliedVoucher && appliedVoucher.code) {
+      // Jika pesanan menggunakan voucher (produk resmi admin), hanguskan voucher (1x Pakai) di lokal, Cloud Firebase & SQLite Admin
+      if (appliedVoucher && !hasOnlySellerItems && appliedVoucher.code) {
         await markVoucherAsUsed(
           appliedVoucher.code,
           (finalEmail && finalEmail !== '-' ? finalEmail : name) || 'Pelanggan',
@@ -785,69 +873,76 @@ export default function CheckoutModal({
               </table>
             </div>
 
-            {/* Voucher & Kode Diskon Input */}
-            <div className="checkout-voucher-section">
-              <div className="checkout-voucher-header">
-                <label htmlFor="checkoutVoucherInput" className="checkout-voucher-title">
-                  <i className="fa-solid fa-ticket text-cyan"></i>
-                  <span>Punya Kode Voucher / Diskon?</span>
-                </label>
-              </div>
+            {/* Voucher & Kode Diskon Input — khusus produk Katalog Resmi Admin (tidak tersedia untuk produk Seller) */}
+            {!hasOnlySellerItems && (
+              <div className="checkout-voucher-section">
+                <div className="checkout-voucher-header">
+                  <label htmlFor="checkoutVoucherInput" className="checkout-voucher-title">
+                    <i className="fa-solid fa-ticket text-cyan"></i>
+                    <span>Punya Kode Voucher / Diskon?</span>
+                    {hasSellerItems && hasOfficialItems && (
+                      <small style={{ marginLeft: '6px', fontSize: '0.72rem', color: '#0369a1', fontWeight: 600 }}>
+                        (Khusus Katalog Resmi Admin)
+                      </small>
+                    )}
+                  </label>
+                </div>
 
-              {!appliedVoucher ? (
-                <div className="checkout-voucher-input-row">
-                  <div className="clean-input-wrapper voucher-input-wrap">
-                    <i className="fa-solid fa-tag clean-input-lead-icon text-cyan"></i>
-                    <input
-                      type="text"
-                      id="checkoutVoucherInput"
-                      className="clean-field-control checkout-voucher-input"
-                      placeholder="Masukkan kode voucher..."
-                      value={voucherCodeInput}
-                      onChange={(e) => setVoucherCodeInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleApplyVoucher();
-                        }
-                      }}
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    className="btn-apply-voucher"
-                    disabled={isCheckingVoucher}
-                    onClick={() => handleApplyVoucher()}
-                  >
-                    <i className={`fa-solid ${isCheckingVoucher ? 'fa-spinner fa-spin' : 'fa-check'}`}></i>{' '}
-                    {isCheckingVoucher ? 'Cek...' : 'Gunakan'}
-                  </button>
-                </div>
-              ) : (
-                <div className="checkout-applied-voucher-card">
-                  <div className="applied-voucher-left">
-                    <div className="applied-voucher-icon">
-                      <i className={appliedVoucher.icon || "fa-solid fa-circle-check text-emerald"}></i>
+                {!appliedVoucher ? (
+                  <div className="checkout-voucher-input-row">
+                    <div className="clean-input-wrapper voucher-input-wrap">
+                      <i className="fa-solid fa-tag clean-input-lead-icon text-cyan"></i>
+                      <input
+                        type="text"
+                        id="checkoutVoucherInput"
+                        className="clean-field-control checkout-voucher-input"
+                        placeholder="Masukkan kode voucher..."
+                        value={voucherCodeInput}
+                        onChange={(e) => setVoucherCodeInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleApplyVoucher();
+                          }
+                        }}
+                      />
                     </div>
-                    <div className="applied-voucher-details">
-                      <div className="applied-voucher-code-wrap">
-                        <strong className="applied-voucher-code">{appliedVoucher.code}</strong>
-                        <span className="applied-voucher-badge">{appliedVoucher.badge || 'Aktif'}</span>
+                    <button
+                      type="button"
+                      className="btn-apply-voucher"
+                      disabled={isCheckingVoucher}
+                      onClick={() => handleApplyVoucher()}
+                    >
+                      <i className={`fa-solid ${isCheckingVoucher ? 'fa-spinner fa-spin' : 'fa-check'}`}></i>{' '}
+                      {isCheckingVoucher ? 'Cek...' : 'Gunakan'}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="checkout-applied-voucher-card">
+                    <div className="applied-voucher-left">
+                      <div className="applied-voucher-icon">
+                        <i className={appliedVoucher.icon || "fa-solid fa-circle-check text-emerald"}></i>
                       </div>
-                      <small className="applied-voucher-desc">{appliedVoucher.description}</small>
+                      <div className="applied-voucher-details">
+                        <div className="applied-voucher-code-wrap">
+                          <strong className="applied-voucher-code">{appliedVoucher.code}</strong>
+                          <span className="applied-voucher-badge">{appliedVoucher.badge || 'Aktif'}</span>
+                        </div>
+                        <small className="applied-voucher-desc">{appliedVoucher.description}</small>
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      className="btn-remove-voucher"
+                      onClick={handleRemoveVoucher}
+                      title="Batalkan Voucher"
+                    >
+                      <i className="fa-solid fa-xmark"></i> Batal
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    className="btn-remove-voucher"
-                    onClick={handleRemoveVoucher}
-                    title="Batalkan Voucher"
-                  >
-                    <i className="fa-solid fa-xmark"></i> Batal
-                  </button>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            )}
 
             {/* Rincian Subtotal, Diskon, dan Total Tagihan */}
             <div className="checkout-totals-block">
@@ -865,12 +960,14 @@ export default function CheckoutModal({
                 </div>
               )}
 
-              {appliedVoucher && appliedVoucher.type === 'full_free' && (
+              {appliedVoucher && !hasOnlySellerItems && appliedVoucher.type === 'full_free' && (
                 <div className="checkout-total-row discount-row full-free-row">
                   <span>
                     <i className="fa-solid fa-crown text-warning"></i> Diskon Full Gratis ({appliedVoucher.code}):
                   </span>
-                  <span className="discount-value">- {formatRupiah(totalAmount)} (Full 100% Gratis)</span>
+                  <span className="discount-value">
+                    - {formatRupiah(discountAmount)} {hasSellerItems ? '(100% Produk Resmi Gratis)' : '(Full 100% Gratis)'}
+                  </span>
                 </div>
               )}
 
@@ -882,6 +979,22 @@ export default function CheckoutModal({
                   <span className="bonus-value">1x {selectedBonusItem} (Rp 0 - FREE)</span>
                 </div>
               )}
+
+              {hasSellerItems && isGatewayMethod && checkoutFeeInfo.netProductTotal > 0 ? (
+                <div className="checkout-total-row admin-fee-row">
+                  <span>
+                    <i className="fa-solid fa-shield-halved text-cyan"></i> Biaya Layanan Gateway:
+                  </span>
+                  <span className="admin-fee-value" style={{ fontSize: '0.8rem' }}>Otomatis saat di QRIS Gateway</span>
+                </div>
+              ) : adminFeeAmount > 0 ? (
+                <div className="checkout-total-row admin-fee-row">
+                  <span>
+                    <i className="fa-solid fa-shield-halved text-cyan"></i> Biaya Layanan:
+                  </span>
+                  <span className="admin-fee-value">+ {formatRupiah(adminFeeAmount)}</span>
+                </div>
+              ) : null}
 
               <div className="checkout-grand-total">
                 <span>Total Tagihan:</span>
@@ -898,31 +1011,46 @@ export default function CheckoutModal({
               <i className="fa-solid fa-user-check text-cyan"></i> Data Pemesan
             </h4>
 
-            {authUser && (
-              <div className="checkout-google-sync-notice">
-                <div className="sync-notice-left">
-                  {authUser.picture ? (
-                    <img
-                      src={authUser.picture}
-                      alt={authUser.name}
-                      className="checkout-sync-avatar"
-                      referrerPolicy="no-referrer"
-                      onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                    />
-                  ) : (
-                    <div className="checkout-sync-avatar-fallback">
-                      <i className={authUser.isGoogle ? 'fa-brands fa-google text-danger' : 'fa-solid fa-user text-cyan'}></i>
+            {authUser && (() => {
+              const acctBadge = getAccountVerificationBadgeInfo(authUser);
+              return (
+                <div className={`checkout-google-sync-notice checkout-buyer-account-banner ${acctBadge.badgeClass}`}>
+                  <div className="sync-notice-left">
+                    {authUser.picture ? (
+                      <img
+                        src={authUser.picture}
+                        alt={acctBadge.displayName}
+                        className="checkout-sync-avatar"
+                        referrerPolicy="no-referrer"
+                        onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                      />
+                    ) : (
+                      <div className="checkout-sync-avatar-fallback">
+                        <i className={authUser.isGoogle ? 'fa-brands fa-google text-danger' : 'fa-solid fa-user text-cyan'}></i>
+                      </div>
+                    )}
+                    <div className="sync-notice-account-details">
+                      <div className="sync-notice-account-name-row">
+                        <span className="sync-notice-account-prefix">Akun Profil:</span>
+                        <strong className="sync-notice-account-name">{acctBadge.displayName}</strong>
+                        <i
+                          className={`${acctBadge.iconClass} verified-check-icon ${acctBadge.isBlueVerified ? 'is-blue' : 'is-green'}`}
+                          title={acctBadge.title}
+                        ></i>
+                      </div>
+                      <span className="sync-notice-account-sub">
+                        {acctBadge.handle ? `${acctBadge.handle} • ` : ''}
+                        {authUser.email || '-'}
+                      </span>
                     </div>
-                  )}
-                  <span className="sync-notice-text">
-                    Terhubung sebagai <strong>{authUser.name}</strong> ({authUser.email})
+                  </div>
+                  <span className={`sync-notice-pill verified-tier-pill ${acctBadge.isBlueVerified ? 'is-blue' : 'is-green'}`}>
+                    <i className="fa-solid fa-circle-check"></i>
+                    <span>{acctBadge.isBlueVerified ? 'Terverifikasi Admin (Biru)' : 'Terverifikasi Profil (Hijau)'}</span>
                   </span>
                 </div>
-                <span className="sync-notice-pill">
-                  <i className="fa-solid fa-circle-check text-success"></i> Data Terisi Otomatis
-                </span>
-              </div>
-            )}
+              );
+            })()}
 
             <div className="clean-vertical-form">
               {/* 1. Username Akun */}
@@ -949,8 +1077,18 @@ export default function CheckoutModal({
               <div className="clean-field-group">
                 <label htmlFor="checkoutBuyerName" className="clean-field-label">
                   <i className="fa-solid fa-user text-emerald"></i>
-                  <span>Nama Lengkap</span>
-                  <span className="clean-field-badge badge-req">*Wajib</span>
+                  <span>Nama Akun Profil / Pembeli</span>
+                  {authUser ? (() => {
+                    const b = getAccountVerificationBadgeInfo(authUser);
+                    return (
+                      <span className={`clean-field-badge verified-tier-pill ${b.isBlueVerified ? 'is-blue' : 'is-green'}`}>
+                        <i className="fa-solid fa-circle-check" style={{ marginRight: '4px' }}></i>
+                        {b.isBlueVerified ? 'Centang Biru' : 'Centang Hijau'}
+                      </span>
+                    );
+                  })() : (
+                    <span className="clean-field-badge badge-req">*Wajib</span>
+                  )}
                 </label>
                 <div className="clean-input-wrapper">
                   <i className="fa-solid fa-user clean-input-lead-icon text-emerald"></i>

@@ -315,6 +315,30 @@ export async function banUserInSql(id, banStatus) {
 }
 
 /**
+ * 9B. Update Status Centang Biru (Terverifikasi Khusus / Admin) pada User
+ */
+export async function updateUserVerifiedBadgeInSql(id, isOfficialVerified) {
+  if (!id) return null;
+  const baseUrl = getSqlApiBaseUrl();
+  const isBlue = Boolean(isOfficialVerified);
+  try {
+    const res = await fetch(`${baseUrl}/api/users/${encodeURIComponent(id)}/verify-badge`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        isOfficialVerified: isBlue,
+        verifiedBadge: isBlue ? 'blue' : 'green'
+      })
+    });
+    if (res.ok) {
+      const data = await res.json();
+      return data?.data || null;
+    }
+  } catch (err) {}
+  return null;
+}
+
+/**
  * 10. Hapus User dari Database Dedicated
  */
 export async function deleteUserFromSql(id) {
@@ -851,4 +875,431 @@ export async function adminLogoutViaSql(token) {
       if (res.status !== 404) break;
     } catch (_) {}
   }
+}
+
+// ===================================================================
+// TRANSACTION LIVE CHAT API CALLS (WHATSAPP-STYLE + 3-DAY AUTO CLEAN)
+// ===================================================================
+
+async function fetchSqlJson(path, options = {}, timeoutMs = 3500) {
+  const urls = getCandidateUrls();
+  for (const baseUrl of urls) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+      const res = await fetch(`${baseUrl}${path}`, {
+        ...options,
+        headers: {
+          'Accept': 'application/json',
+          ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+          ...(options.headers || {})
+        },
+        signal: controller.signal
+      });
+      clearTimeout(timeoutId);
+      if (res.ok) {
+        const data = await res.json().catch(() => null);
+        if (data && data.success) {
+          activeBackendUrl = baseUrl;
+          isSqlAvailable = true;
+          return data;
+        }
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
+export async function fetchTransactionChatMessages(orderId) {
+  if (!orderId) return null;
+  return fetchSqlJson(`/api/chats/${encodeURIComponent(String(orderId).trim())}`);
+}
+
+export async function sendTransactionChatMessage(orderId, payload) {
+  if (!orderId || !payload?.message) return null;
+  return fetchSqlJsonDetailed(`/api/chats/${encodeURIComponent(String(orderId).trim())}/messages`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  }, 10000);
+}
+
+export async function markTransactionChatRead(orderId, readerRole = 'customer') {
+  if (!orderId) return null;
+  return fetchSqlJson(`/api/chats/${encodeURIComponent(String(orderId).trim())}/read`, {
+    method: 'POST',
+    body: JSON.stringify({ readerRole })
+  });
+}
+
+export async function fetchAdminChatThreads() {
+  return fetchSqlJson('/api/chats/threads');
+}
+
+export async function fetchUserChatSummaries({ userKey = null, email = null, orderIds = [] } = {}) {
+  return fetchSqlJson('/api/chats/user-summary', {
+    method: 'POST',
+    body: JSON.stringify({ userKey, email, orderIds })
+  });
+}
+
+export async function cleanupExpiredChatsInSql(days = 3) {
+  return fetchSqlJson('/api/chats/cleanup', {
+    method: 'POST',
+    body: JSON.stringify({ days, force: true })
+  });
+}
+
+export async function updateChatSettingsInSql(settings) {
+  return fetchSqlJson('/api/chats/settings', {
+    method: 'PATCH',
+    body: JSON.stringify(settings || {})
+  });
+}
+
+export async function deleteTransactionChatThreadInSql(orderId) {
+  if (!orderId) return null;
+  return fetchSqlJson(`/api/chats/${encodeURIComponent(String(orderId).trim())}`, {
+    method: 'DELETE'
+  });
+}
+
+// ===================================================================
+// SELLER STORES & PAYROLL API CALLS
+// ===================================================================
+
+export async function fetchAllSellerStoresFromSql() {
+  const res = await fetchSqlJson('/api/seller-stores', {}, 8000);
+  return Array.isArray(res?.data) ? res.data : null;
+}
+
+export async function saveSellerStoreInSql(store) {
+  if (!store || !store.storeName) return null;
+  const res = await fetchSqlJson('/api/seller-stores', {
+    method: 'POST',
+    body: JSON.stringify(store)
+  }, 8000);
+  return res?.data || null;
+}
+
+export async function paySellerSalaryInSql(payload) {
+  if (!payload || !payload.amount) return null;
+  return fetchSqlJson('/api/deposits/seller-salary', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function reviewSellerStoreInSql(storeId, payload) {
+  if (!storeId) return null;
+  return fetchSqlJson(`/api/seller-stores/${encodeURIComponent(storeId)}/review`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload || {})
+  });
+}
+
+export async function deductSellerWalletInSql(sellerId, payload) {
+  if (!sellerId || !payload?.amount) return null;
+  return fetchSqlJson(`/api/seller-stores/${encodeURIComponent(sellerId)}/deduct-wallet`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function fetchAllSellerWithdrawalsFromSql() {
+  const res = await fetchSqlJson('/api/seller-withdrawals');
+  return Array.isArray(res?.data) ? res.data : null;
+}
+
+export async function createSellerWithdrawalInSql(payload) {
+  if (!payload || !payload.amount) return null;
+  return fetchSqlJson('/api/seller-withdrawals', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function processSellerWithdrawalInSql(id, payload) {
+  if (!id) return null;
+  return fetchSqlJson(`/api/seller-withdrawals/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload || {})
+  });
+}
+
+export async function fetchUserByUsernameFromSql(username) {
+  const clean = String(username || '').trim().replace(/^@+/, '');
+  if (!clean) return null;
+  const res = await fetchSqlJson(`/api/users/by-username/${encodeURIComponent(clean)}`);
+  return res?.data || null;
+}
+
+export async function fetchAllProductRatingsFromSql() {
+  const res = await fetchSqlJson('/api/product-ratings');
+  return Array.isArray(res?.data) ? res.data : null;
+}
+
+export async function saveProductRatingInSql(rating) {
+  if (!rating || !rating.productId) return null;
+  const res = await fetchSqlJson('/api/product-ratings', {
+    method: 'POST',
+    body: JSON.stringify(rating)
+  });
+  return res || null;
+}
+
+// ===================================================================
+// SELLER PRODUCTS & GOOGLE DRIVE 5TB IMAGE BRIDGE API CALLS
+// ===================================================================
+
+async function fetchSqlJsonDetailed(path, options = {}, timeoutMs = 15000) {
+  const urls = getCandidateUrls();
+  let lastErrorPayload = null;
+
+  for (const baseUrl of urls) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+      const res = await fetch(`${baseUrl}${path}`, {
+        ...options,
+        headers: {
+          'Accept': 'application/json',
+          ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+          ...(options.headers || {})
+        },
+        signal: controller.signal
+      });
+      clearTimeout(timeoutId);
+
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && data.success) {
+        activeBackendUrl = baseUrl;
+        isSqlAvailable = true;
+        return data;
+      }
+      if (data && typeof data === 'object' && (data.error || data.code)) {
+        lastErrorPayload = { ...data, success: false, status: res.status };
+        if (res.status >= 400 && res.status < 500) {
+          return lastErrorPayload;
+        }
+      }
+    } catch (_) {}
+  }
+
+  return (
+    lastErrorPayload || {
+      success: false,
+      error: 'Server backend SQLite tidak merespons. Pastikan server backend (npm run dev / port 3005) aktif.'
+    }
+  );
+}
+
+export async function fetchGdrivePublicStatusInSql() {
+  return fetchSqlJson('/api/seller-products/gdrive-status', {}, 5000);
+}
+
+export async function fetchAdminGdriveSettingsInSql(adminToken) {
+  if (!adminToken) return { success: false, error: 'Token sesi admin tidak ditemukan.' };
+  return fetchSqlJsonDetailed('/api/admin/gdrive-settings', {
+    headers: { 'Authorization': `Bearer ${adminToken}` }
+  }, 6000);
+}
+
+export async function saveAdminGdriveSettingsInSql(adminToken, payload) {
+  if (!adminToken) return { success: false, error: 'Token sesi admin tidak ditemukan.' };
+  return fetchSqlJsonDetailed('/api/admin/gdrive-settings', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${adminToken}` },
+    body: JSON.stringify(payload || {})
+  }, 8000);
+}
+
+export async function testAdminGdriveConnectionInSql(adminToken, payload = {}) {
+  if (!adminToken) return { success: false, error: 'Token sesi admin tidak ditemukan.' };
+  return fetchSqlJsonDetailed('/api/admin/gdrive-settings/test', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${adminToken}` },
+    body: JSON.stringify(payload || {})
+  }, 24000);
+}
+
+export async function uploadSellerProductImageToGdriveInSql(payload) {
+  return fetchSqlJsonDetailed('/api/seller-products/upload-image', {
+    method: 'POST',
+    body: JSON.stringify(payload || {})
+  }, 35000);
+}
+
+export async function fetchAllSellerProductsFromSql() {
+  const res = await fetchSqlJson('/api/seller-products', {}, 8000);
+  return Array.isArray(res?.data) ? res.data : null;
+}
+
+export async function saveSellerProductInSql(product) {
+  if (!product || !product.name || !product.sellerId) return null;
+  const res = await fetchSqlJson('/api/seller-products', {
+    method: 'POST',
+    body: JSON.stringify(product)
+  }, 8000);
+  return res?.data || null;
+}
+
+export async function updateSellerProductInSql(productId, partialData) {
+  if (!productId) return null;
+  const res = await fetchSqlJson(`/api/seller-products/${encodeURIComponent(productId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(partialData || {})
+  }, 8000);
+  return res?.data || null;
+}
+
+export async function deleteSellerProductInSql(productId) {
+  if (!productId) return null;
+  return fetchSqlJson(`/api/seller-products/${encodeURIComponent(productId)}`, {
+    method: 'DELETE'
+  }, 10000);
+}
+
+export async function moderateSellerProductInSql(productId, adminToken, { action = 'review', note = '' } = {}) {
+  if (!productId) return { success: false, error: 'Product ID wajib diisi.' };
+  if (!adminToken) return { success: false, error: 'Token sesi admin tidak ditemukan.' };
+  return fetchSqlJsonDetailed(`/api/admin/seller-products/${encodeURIComponent(productId)}/moderate`, {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${adminToken}` },
+    body: JSON.stringify({ action, note })
+  }, 10000);
+}
+
+export async function deleteSellerProductByAdminInSql(productId, adminToken) {
+  if (!productId) return { success: false, error: 'Product ID wajib diisi.' };
+  if (!adminToken) return { success: false, error: 'Token sesi admin tidak ditemukan.' };
+  return fetchSqlJsonDetailed(`/api/admin/seller-products/${encodeURIComponent(productId)}`, {
+    method: 'DELETE',
+    headers: { 'Authorization': `Bearer ${adminToken}` }
+  }, 12000);
+}
+
+/**
+ * 17. Password Reset Requests (Lupa Password -> Admin Reset 123456)
+ */
+export async function submitPasswordResetRequestInSql(payload) {
+  return fetchSqlJsonDetailed('/api/password-resets', {
+    method: 'POST',
+    body: JSON.stringify(payload || {})
+  }, 8000);
+}
+
+export async function fetchAllPasswordResetRequestsInSql(adminToken) {
+  if (!adminToken) return null;
+  const res = await fetchSqlJson('/api/password-resets', {
+    headers: { 'Authorization': `Bearer ${adminToken}` }
+  }, 8000);
+  return Array.isArray(res?.data) ? res.data : null;
+}
+
+export async function fetchActivePasswordResetNoticeInSql({ userId = '', email = '', username = '' } = {}) {
+  const qs = new URLSearchParams({
+    ...(userId ? { userId } : {}),
+    ...(email ? { email } : {}),
+    ...(username ? { username } : {})
+  }).toString();
+  const res = await fetchSqlJson(`/api/password-resets/active${qs ? `?${qs}` : ''}`, {}, 6000);
+  return res?.data || null;
+}
+
+export async function executeAdminPasswordResetInSql(adminToken, payload) {
+  if (!adminToken) return { success: false, error: 'Token sesi admin tidak ditemukan.' };
+  return fetchSqlJsonDetailed('/api/admin/password-resets/execute', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${adminToken}` },
+    body: JSON.stringify(payload || {})
+  }, 10000);
+}
+
+export async function rejectPasswordResetRequestInSql(adminToken, requestId, reason) {
+  if (!adminToken || !requestId) return { success: false, error: 'Parameter tidak lengkap.' };
+  return fetchSqlJsonDetailed(`/api/admin/password-resets/${encodeURIComponent(requestId)}/reject`, {
+    method: 'PATCH',
+    headers: { 'Authorization': `Bearer ${adminToken}` },
+    body: JSON.stringify({ reason })
+  }, 8000);
+}
+
+export async function ackPasswordResetNoticeInSql(requestId, payload = {}) {
+  if (!requestId) return null;
+  return fetchSqlJson(`/api/password-resets/${encodeURIComponent(requestId)}/ack`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  }, 6000);
+}
+
+// ===================================================================
+// SELLER INCOMING ORDERS (PESANAN MASUK & PROSES MANUAL/INSTANT)
+// ===================================================================
+
+export async function fetchSellerIncomingOrdersFromSql(sellerId, storeName = '') {
+  if (!sellerId) return null;
+  const qs = storeName ? `?storeName=${encodeURIComponent(storeName)}` : '';
+  const res = await fetchSqlJson(`/api/transactions/seller/${encodeURIComponent(sellerId)}${qs}`, {}, 8000);
+  return Array.isArray(res?.data) ? res.data : null;
+}
+
+export async function processSellerOrderInSql(orderId, payload = {}) {
+  if (!orderId) return { success: false, error: 'Order ID tidak valid.' };
+  return fetchSqlJsonDetailed(`/api/seller/orders/${encodeURIComponent(orderId)}/process`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  }, 12000);
+}
+
+// ===================================================================
+// DIRECT CHATME (CS CHAIZ / DEVELOPER ADMIN / CUSTOMER <-> SELLER)
+// ===================================================================
+
+export async function fetchDirectChatThreadsFromSql({ userId = '', email = '', sellerId = '', role = '' } = {}) {
+  const qs = new URLSearchParams(
+    Object.entries({ userId, email, sellerId, role }).filter(([, v]) => Boolean(v))
+  ).toString();
+  return fetchSqlJson(`/api/direct-chats/threads${qs ? `?${qs}` : ''}`, {}, 8000);
+}
+
+export async function fetchDirectChatUnreadFromSql({ userId = '', email = '', sellerId = '' } = {}) {
+  const qs = new URLSearchParams(
+    Object.entries({ userId, email, sellerId }).filter(([, v]) => Boolean(v))
+  ).toString();
+  return fetchSqlJson(`/api/direct-chats/unread${qs ? `?${qs}` : ''}`, {}, 6000);
+}
+
+export async function openDirectChatThreadInSql(payload = {}) {
+  return fetchSqlJson('/api/direct-chats/threads/open', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  }, 8000);
+}
+
+export async function fetchDirectChatMessagesFromSql(threadId) {
+  if (!threadId) return null;
+  return fetchSqlJson(`/api/direct-chats/${encodeURIComponent(threadId)}/messages`, {}, 8000);
+}
+
+export async function sendDirectChatMessageInSql(threadId, payload = {}) {
+  if (!threadId || !payload?.message) return null;
+  return fetchSqlJsonDetailed(`/api/direct-chats/${encodeURIComponent(threadId)}/messages`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  }, 10000);
+}
+
+export async function markDirectChatReadInSql(threadId, readerRole = 'customer') {
+  if (!threadId) return null;
+  return fetchSqlJson(`/api/direct-chats/${encodeURIComponent(threadId)}/read`, {
+    method: 'POST',
+    body: JSON.stringify({ readerRole })
+  }, 6000);
+}
+
+export async function deleteDirectChatThreadInSql(threadId) {
+  if (!threadId) return null;
+  return fetchSqlJson(`/api/direct-chats/${encodeURIComponent(threadId)}`, {
+    method: 'DELETE'
+  }, 6000);
 }

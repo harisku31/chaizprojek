@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { formatRupiah } from '../utils/format';
 import {
   createJansPaymentQris,
@@ -10,6 +10,11 @@ import { createTransaction } from '../utils/transactions';
 import { markVoucherAsUsed } from '../data/vouchers';
 import { playUserNoticeSound } from '../utils/audioNotification';
 import { QrisLogo, GopayLogo } from './PaymentLogos';
+import {
+  calculateGatewayMarkupPlan,
+  calculateSellerAdminFeeBreakdown,
+  isSellerMarketplaceItem
+} from '../utils/feeAlgorithm';
 
 export default function QrisPaymentPage({
   order,
@@ -55,6 +60,32 @@ export default function QrisPaymentPage({
   };
 
   const baseAmount = activeOrder.amount || activeOrder.total || hashParams.total || 3000;
+  const sellerSubtotalInOrder = useMemo(() => {
+    const orderItems = Array.isArray(activeOrder.items) ? activeOrder.items : [];
+    const fromItems = orderItems.reduce((sum, it) => {
+      if (!isSellerMarketplaceItem(it)) return sum;
+      return sum + Math.max(0, Math.round(Number(it.total ?? (Number(it.price || 0) * (Number(it.qty) || 1))) || 0));
+    }, 0);
+    if (fromItems > 0) return fromItems;
+    if (activeOrder.sellerId || Number(activeOrder.sellerPayoutAmount) > 0) {
+      return Math.max(0, Math.round(Number(activeOrder.sellerPayoutAmount || activeOrder.originalTotal || baseAmount) || 0));
+    }
+    return 0;
+  }, [activeOrder, baseAmount]);
+
+  const baseProductTotal = useMemo(() => {
+    return Math.max(0, Math.round(Number(activeOrder.productSubtotal ?? activeOrder.originalTotal ?? baseAmount) || 0));
+  }, [activeOrder.productSubtotal, activeOrder.originalTotal, baseAmount]);
+
+  const gatewayPlan = useMemo(() => {
+    return calculateGatewayMarkupPlan({
+      productSubtotal: baseProductTotal > 0 ? baseProductTotal : baseAmount,
+      sellerSubtotal: sellerSubtotalInOrder,
+      preferredTarget: activeOrder.feeTarget ?? null
+    });
+  }, [baseProductTotal, baseAmount, sellerSubtotalInOrder, activeOrder.feeTarget]);
+
+  const gatewayRequestAmount = gatewayPlan.gatewayRequestAmount || baseAmount;
 
   // 3. Deteksi apakah metode yang dipilih adalah GoPay atau QRIS
   const isGopay =
@@ -74,8 +105,10 @@ export default function QrisPaymentPage({
   const [redirectCountdown, setRedirectCountdown] = useState(4);
   const isPaidRef = useRef(false);
 
-  // Nominal yang wajib dibayar persis (termasuk kode unik dari JansPayment jika ada)
-  const payableAmount = jansData?.amount || baseAmount;
+  // Nominal yang wajib dibayar persis (dari gateway JansPayment + penyesuaian layanan otomatis)
+  const payableAmount = jansData?.amount || gatewayRequestAmount;
+  const actualTotalServiceFee =
+    sellerSubtotalInOrder > 0 ? Math.max(0, payableAmount - baseProductTotal) : Math.max(0, Number(activeOrder.adminFee) || 0);
 
   // 1. Inisialisasi QRIS Resmi di Server JansPayment
   useEffect(() => {
@@ -83,7 +116,7 @@ export default function QrisPaymentPage({
     setIsGenerating(true);
 
     createJansPaymentQris({
-      amount: baseAmount,
+      amount: gatewayRequestAmount,
       orderId: activeOrder.id,
       note: `Pesanan #${activeOrder.id} ChaizStore`
     })
@@ -102,7 +135,7 @@ export default function QrisPaymentPage({
     return () => {
       isCancelled = true;
     };
-  }, [baseAmount, activeOrder.id]);
+  }, [gatewayRequestAmount, activeOrder.id]);
 
   // 2. Countdown Timer 6 Menit (Hangus saat habis)
   useEffect(() => {
@@ -144,19 +177,84 @@ export default function QrisPaymentPage({
     // Simpan transaksi lunas ke database & emit ke admin via socket
     const itemsList = activeOrder.items && activeOrder.items.length > 0
       ? activeOrder.items
-      : [{ name: activeOrder.productName || 'Produk Digital', price: baseAmount, qty: 1 }];
+      : [{
+          name: activeOrder.productName || 'Produk Digital',
+          price: activeOrder.originalTotal || baseAmount,
+          qty: 1,
+          sellerId: activeOrder.sellerId || null,
+          sellerStoreName: activeOrder.sellerStoreName || null
+        }];
+
+    const actualGwCost = Math.max(
+      0,
+      Number(jansData?.amount || payableAmount) - Number(jansData?.creditAmount || gatewayRequestAmount)
+    );
+    const totalBuyerServiceFee =
+      sellerSubtotalInOrder > 0 ? Math.max(0, payableAmount - baseProductTotal) : Math.max(0, Number(activeOrder.adminFee) || 0);
+    const netOwnerProfitTotal =
+      sellerSubtotalInOrder > 0
+        ? Math.max(0, Number(jansData?.creditAmount || gatewayRequestAmount) - baseProductTotal)
+        : 0;
+    const baseItemsSum = itemsList.reduce(
+      (s, x) => s + Math.max(0, Number(x.total ?? (Number(x.price || 0) * (Number(x.qty) || 1))) || 0),
+      0
+    );
+    const sellerItemsSum = itemsList.reduce(
+      (s, x) =>
+        isSellerMarketplaceItem(x)
+          ? s + Math.max(0, Number(x.total ?? (Number(x.price || 0) * (Number(x.qty) || 1))) || 0)
+          : s,
+      0
+    );
 
     const createdOrderIds = [];
     itemsList.forEach((it) => {
+      const itemSellerId = it.sellerId || activeOrder.sellerId || null;
+      const itemSellerStoreName = it.sellerStoreName || activeOrder.sellerStoreName || null;
+      const lineBase = Math.max(0, Math.round(Number(it.total ?? (Number(it.price || 0) * (Number(it.qty) || 1))) || 0));
+      const fallbackFee = itemSellerId
+        ? calculateSellerAdminFeeBreakdown(lineBase, { actualGatewayFee: actualGwCost > 0 ? actualGwCost : null })
+        : { adminFee: 0, estimatedGatewayFee: 0, estimatedOwnerProfit: 0, sellerPayoutAmount: 0 };
+
+      const shareRatio = sellerItemsSum > 0 ? lineBase / sellerItemsSum : 1;
+      const itemAdminFee = !itemSellerId
+        ? 0
+        : itemsList.length === 1
+        ? totalBuyerServiceFee
+        : Math.max(0, Math.round(totalBuyerServiceFee * shareRatio) || fallbackFee.adminFee);
+      const itemGwFee =
+        actualGwCost > 0
+          ? Math.round((lineBase / (baseItemsSum || 1)) * actualGwCost)
+          : fallbackFee.estimatedGatewayFee;
+      const itemOwnerProfit = !itemSellerId
+        ? 0
+        : itemsList.length === 1
+        ? netOwnerProfitTotal
+        : Math.max(0, Math.round(netOwnerProfitTotal * shareRatio));
+      const itemSellerPayout = itemSellerId
+        ? (it.sellerPayoutAmount != null && Number(it.sellerPayoutAmount) > 0 ? Number(it.sellerPayoutAmount) : lineBase)
+        : 0;
+
+      const itemTotalPaid =
+        itemsList.length === 1
+          ? payableAmount
+          : lineBase + itemAdminFee;
+
       const created = createTransaction({
         id: itemsList.length === 1 ? activeOrder.id : undefined,
         productId: it.productId || it.id || null,
+        sellerId: itemSellerId,
+        sellerStoreName: itemSellerStoreName,
         productName: it.name || activeOrder.productName || 'Produk Digital',
         productDuration: it.duration || activeOrder.productDuration || 'Reguler',
         productCategory: it.category || 'Akun Premium',
         price: it.price || baseAmount,
         qty: it.qty || 1,
-        total: payableAmount,
+        total: itemTotalPaid,
+        adminFee: itemAdminFee,
+        gatewayFeeEstimate: itemGwFee,
+        ownerProfit: itemOwnerProfit,
+        sellerPayoutAmount: itemSellerPayout,
         userId: activeOrder.userId || authUser?.id || null,
         userEmail: activeOrder.userEmail || authUser?.email || null,
         customerName: activeOrder.customerName || 'Pelanggan',
@@ -414,6 +512,15 @@ export default function QrisPaymentPage({
                   {formatRupiah(payableAmount)}
                 </strong>
               </div>
+              {actualTotalServiceFee > 0 && (
+                <div className="qris-invoice-row">
+                  <span className="qris-inv-lbl">Rincian Tagihan:</span>
+                  <span className="qris-inv-val" style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
+                    Produk {formatRupiah(baseProductTotal)} + Biaya Layanan Gateway{' '}
+                    {formatRupiah(actualTotalServiceFee)}
+                  </span>
+                </div>
+              )}
               <div className="qris-invoice-row">
                 <span className="qris-inv-lbl">Status Pembayaran:</span>
                 <span className="qris-status-pill-paid">
@@ -537,7 +644,7 @@ export default function QrisPaymentPage({
                 {isGenerating ? (
                   <div className="qris-qr-loading">
                     <i className="fa-solid fa-spinner fa-spin text-cyan"></i>
-                    <span>Menghubungi JansPayment Gateway...</span>
+                    <span>Memuat...</span>
                   </div>
                 ) : isExpired ? (
                   <div className="qris-qr-expired" style={{ padding: '36px 16px', textAlign: 'center', color: '#f87171' }}>
@@ -605,9 +712,14 @@ export default function QrisPaymentPage({
                   {formatRupiah(payableAmount)}
                 </strong>
               </div>
-              {jansData?.uniqueCode > 0 && (
+              {actualTotalServiceFee > 0 && (
+                <div style={{ fontSize: '0.74rem', color: '#10b981', marginTop: '5px', fontWeight: 600 }}>
+                  <i className="fa-solid fa-store"></i> Harga Produk {formatRupiah(baseProductTotal)} + Biaya Layanan Gateway {formatRupiah(actualTotalServiceFee)}
+                </div>
+              )}
+              {jansData?.amount > 0 && (
                 <div style={{ fontSize: '0.74rem', color: '#38bdf8', marginTop: '6px', fontWeight: 600 }}>
-                  <i className="fa-solid fa-circle-info"></i> Termasuk kode unik (+Rp {jansData.uniqueCode}) agar sistem mendeteksi pembayaran dalam 0 detik
+                  <i className="fa-solid fa-circle-info"></i> Nominal presisi untuk verifikasi otomatis payment gateway dalam 0 detik
                 </div>
               )}
               <div className="qris-status-subtle pending" style={{ marginTop: '8px' }}>

@@ -53,9 +53,9 @@ export default function QuickSettingMenu({ onSwitchTab, activeTab = 'store', aut
         )}
       </div>
       <div className="floating-pill-text">
-        <span className="floating-pill-title">Transaksi</span>
+        <span className="floating-pill-title">Pesanan</span>
         <span className="floating-pill-sub">
-          {notificationCount > 0 ? `${notificationCount} Baru` : 'Cek Pesanan'}
+          {notificationCount > 0 ? `${notificationCount} Baru` : 'Proses Pesanan'}
         </span>
       </div>
     </button>

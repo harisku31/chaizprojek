@@ -7958,3 +7958,138 @@ body.admin-body {
     grid-template-columns: 1fr !important;
   }
 }
+
+/* ============================================================
+   ADMIN SELLER TOKO: FITUR KHUSUS AKUN & RESET PASSWORD (123456)
+   ============================================================ */
+.admin-pw-reset-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.admin-pw-reset-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.14), rgba(59, 130, 246, 0.08));
+  border: 1px solid rgba(56, 189, 248, 0.32);
+}
+
+.admin-pw-reset-hero-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: rgba(14, 165, 233, 0.22);
+  color: #38bdf8;
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.admin-pw-reset-hero-text h3 {
+  margin: 0 0 4px;
+  font-size: 1rem;
+  color: #f8fafc;
+}
+
+.admin-pw-reset-hero-text p {
+  margin: 0;
+  font-size: 0.84rem;
+  color: #cbd5e1;
+  line-height: 1.5;
+}
+
+.admin-pw-reset-hero-text code,
+.admin-temp-pw-code,
+.admin-last-pw-chip {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #38bdf8;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-weight: 800;
+}
+
+.admin-temp-pw-code {
+  font-size: 0.96rem;
+  letter-spacing: 2px;
+}
+
+.admin-last-pw-chip {
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.admin-pw-reset-success-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  color: #ecfdf5;
+}
+
+.admin-pw-reset-success-banner p {
+  margin: 4px 0 0;
+  font-size: 0.84rem;
+  color: #cbd5e1;
+}
+
+.admin-pw-reset-section-title {
+  margin: 6px 0 4px;
+  font-size: 0.94rem;
+  color: #e2e8f0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.order-fee-profit-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.order-profit-mini-chip {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  background: rgba(14, 165, 233, 0.14);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+
+.order-seller-settle-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 0.69rem;
+  font-weight: 700;
+}
+
+.order-seller-settle-chip.is-settled {
+  background: rgba(16, 185, 129, 0.14);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.32);
+}
+
+.order-seller-settle-chip.is-pending {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.32);
+}
+
+

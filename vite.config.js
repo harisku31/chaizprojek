@@ -42,14 +42,24 @@ export default defineConfig(({ mode }) => {
               });
               req.on('end', async () => {
                 try {
+                  if (!apiKey) {
+                    res.writeHead(503, { 'Content-Type': 'application/json' });
+                    res.end(
+                      JSON.stringify({
+                        error: 'GEMINI_API_KEY belum disetel di file .env lokal.',
+                        code: 'NO_API_KEY'
+                      })
+                    );
+                    return;
+                  }
                   const { contents, systemInstruction, generationConfig } = JSON.parse(body || '{}');
                   const models = [
+                    'gemini-3.5-flash-lite',
                     'gemini-3.6-flash',
                     'gemini-3.7-flash',
-                    'gemini-3.5-flash-lite',
                     'gemini-flash-latest',
-                    'gemini-3.8-flash',
                     'gemini-flash-lite-latest',
+                    'gemini-3.8-flash',
                     'gemma-4-31b-it',
                     'gemma-4-26b-a4b-it'
                   ];
@@ -97,7 +107,7 @@ export default defineConfig(({ mode }) => {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify(modelPayload),
-                        signal: AbortSignal.timeout(5000)
+                        signal: AbortSignal.timeout(9000)
                       });
 
                       if (response.ok) {
@@ -141,8 +151,22 @@ export default defineConfig(({ mode }) => {
               res.writeHead(405, { 'Content-Type': 'application/json' });
               res.end(JSON.stringify({ error: 'Method Not Allowed' }));
             } else {
-              if (req.url === '/admin' || req.url === '/admin/') {
+              const pathname = parsedUrl.pathname;
+              if (pathname === '/admin' || pathname === '/admin/') {
                 req.url = '/admin.html';
+              } else if (
+                pathname === '/seller' ||
+                pathname === '/seller/' ||
+                pathname === '/daftar-seller' ||
+                pathname === '/toko-saya'
+              ) {
+                req.url = '/seller.html';
+              } else if (
+                pathname === '/chat' ||
+                pathname === '/chat/' ||
+                pathname === '/chatme'
+              ) {
+                req.url = '/chat.html';
               }
               next();
             }
@@ -173,7 +197,9 @@ export default defineConfig(({ mode }) => {
       rollupOptions: {
         input: {
           main: resolve(__dirname, 'index.html'),
-          admin: resolve(__dirname, 'admin.html')
+          admin: resolve(__dirname, 'admin.html'),
+          seller: resolve(__dirname, 'seller.html'),
+          chat: resolve(__dirname, 'chat.html')
         }
       }
     },

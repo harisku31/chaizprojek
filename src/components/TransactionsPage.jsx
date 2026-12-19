@@ -10,7 +10,10 @@ import {
   getRecentOrderIds
 } from '../utils/transactions';
 import { subscribeUserSocket } from '../utils/socketClient';
+import { fetchUserChatSummaries } from '../utils/sqlApi';
+import { getAllCombinedRatingEntries, listenToProductRatings, syncProductRatingsFromCloud } from '../utils/sellerRatings';
 import TransactionModal from './TransactionModal';
+import TransactionChatModal from './TransactionChatModal';
 import RatingModal from './RatingModal';
 import { playUserSuccessSound, playUserRejectSound } from '../utils/audioNotification';
 
@@ -20,13 +23,50 @@ export default function TransactionsPage({
   authUser,
   onOpenLogin,
   autoOpenTrxId = null,
-  onClearAutoOpenTrxId
+  onClearAutoOpenTrxId,
+  autoOpenChatTrxId = null,
+  onClearAutoOpenChatTrxId,
+  chatSummaries: externalChatSummaries = null,
+  onRefreshChatSummaries,
+  onOpenSellerProduct
 }) {
   const [transactions, setTransactions] = useState([]);
   const [activeFilter, setActiveFilter] = useState('all'); // 'all' | 'processing' | 'completed'
   const [selectedTrxDetail, setSelectedTrxDetail] = useState(null);
+  const [selectedTrxChat, setSelectedTrxChat] = useState(null);
   const [selectedTrxRating, setSelectedTrxRating] = useState(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [localChatSummaries, setLocalChatSummaries] = useState({});
+  const [ratingsTick, setRatingsTick] = useState(0);
+
+  const combinedRatings = useMemo(() => {
+    void ratingsTick;
+    return getAllCombinedRatingEntries();
+  }, [ratingsTick]);
+
+  useEffect(() => {
+    syncProductRatingsFromCloud().then(() => setRatingsTick((t) => t + 1)).catch(() => {});
+    const unsubRatings = listenToProductRatings(() => setRatingsTick((t) => t + 1));
+    return () => unsubRatings?.();
+  }, []);
+
+  const chatSummaries = externalChatSummaries || localChatSummaries;
+
+  const refreshLocalChatSummaries = async (trxList = transactions) => {
+    if (!authUser) return;
+    if (typeof onRefreshChatSummaries === 'function') {
+      onRefreshChatSummaries();
+    }
+    const orderIds = (trxList || []).map((t) => t?.id).filter(Boolean);
+    const res = await fetchUserChatSummaries({
+      userKey: authUser.id || getUserKey(authUser),
+      email: authUser.email || null,
+      orderIds
+    });
+    if (res && res.summaries) {
+      setLocalChatSummaries(res.summaries);
+    }
+  };
 
   // Auto-open modal jika diarahkan langsung dari popup notifikasi admin
   useEffect(() => {
@@ -38,6 +78,18 @@ export default function TransactionsPage({
       }
     }
   }, [autoOpenTrxId, transactions]);
+
+  // Auto-open chat modal jika diarahkan dari notifikasi chat baru
+  useEffect(() => {
+    if (autoOpenChatTrxId && transactions.length > 0) {
+      const target = transactions.find((t) => t.id === autoOpenChatTrxId);
+      if (target) {
+        setSelectedTrxDetail(null);
+        setSelectedTrxChat(target);
+        onClearAutoOpenChatTrxId?.();
+      }
+    }
+  }, [autoOpenChatTrxId, transactions]);
 
   const loadData = () => {
     if (!authUser) {
@@ -84,12 +136,15 @@ export default function TransactionsPage({
         const userOrders = fresh.filter((t) => isOrderOwnedByUser(t, authUser));
         setTransactions(userOrders);
         markTransactionsAsRead(authUser);
+        refreshLocalChatSummaries(userOrders);
         setSelectedTrxDetail((curr) => {
           if (!curr) return null;
           return userOrders.find((t) => t.id === curr.id) || curr;
         });
       }
     });
+
+    refreshLocalChatSummaries();
 
     // 3. Realtime Cloud Listener khusus node privat user ini di Firebase
     const unsubscribeCloud = listenToUserTransactions(authUser, (cloudList) => {
@@ -232,9 +287,23 @@ export default function TransactionsPage({
               return curr;
             });
           }
+        },
+        onChatMessage: () => {
+          refreshLocalChatSummaries();
+        },
+        onChatRead: () => {
+          refreshLocalChatSummaries();
+        },
+        onChatCleaned: () => {
+          refreshLocalChatSummaries();
         }
       }
     );
+
+    const handleLocalChatEvent = () => {
+      refreshLocalChatSummaries();
+    };
+    window.addEventListener('chaiz_chat_updated', handleLocalChatEvent);
 
     return () => {
       if (unsubscribeCloud) unsubscribeCloud();
@@ -242,6 +311,7 @@ export default function TransactionsPage({
       clearInterval(pollInterval);
       if (bc) bc.close();
       window.removeEventListener('chaiz_trx_updated', handleCustomTrx);
+      window.removeEventListener('chaiz_chat_updated', handleLocalChatEvent);
     };
   }, [authUser?.id, authUser?.email]);
 
@@ -567,7 +637,14 @@ export default function TransactionsPage({
               {filteredTransactions.map((trx) => {
                 const isCompleted = trx.status === 'completed';
                 const isRejected = trx.status === 'rejected';
-                const hasRated = !!trx.rating;
+                const isPaid =
+                  Boolean(trx.isGatewayPaid) ||
+                  String(trx.paymentStatus || '').toLowerCase().includes('lunas');
+                const matchedRatingRecord = combinedRatings.find((r) => r && r.orderId && String(r.orderId) === String(trx.id));
+                const activeRating = trx.rating || (matchedRatingRecord ? { stars: matchedRatingRecord.stars, comment: matchedRatingRecord.comment } : null);
+                const hasRated = Boolean(activeRating);
+                const chatMeta = chatSummaries?.[trx.id] || null;
+                const unreadChatCount = Number(chatMeta?.unreadCount) || 0;
                 const formattedDate = new Date(trx.createdAt).toLocaleDateString('id-ID', {
                   day: 'numeric',
                   month: 'short',
@@ -580,6 +657,11 @@ export default function TransactionsPage({
                   <div
                     key={trx.id}
                     className={`trx-card-item ${isCompleted ? 'card-completed' : isRejected ? 'card-rejected' : 'card-processing'}`}
+                    onClick={(e) => {
+                      if (e.target.closest('button, a')) return;
+                      setSelectedTrxDetail(trx);
+                    }}
+                    style={{ cursor: 'pointer' }}
                   >
                     <div className="trx-card-header">
                       <div className="trx-card-left">
@@ -676,7 +758,24 @@ export default function TransactionsPage({
 
                     {/* Action Buttons: 
                         - Tombol 1: Lihat Detail
-                        - Tombol 2: Rating (jika berhasil terkirim) */}
+                        - Tombol 2: Chat Admin (setiap transaksi)
+                        - Tombol 3: Rating (jika berhasil terkirim) */}
+                    {unreadChatCount > 0 && chatMeta?.lastMessage && (
+                      <div
+                        className="trx-chat-reply-alert"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedTrxChat(trx);
+                        }}
+                      >
+                        <i className="fa-solid fa-comment-dots"></i>
+                        <span>
+                          <strong>{unreadChatCount} Balasan Admin Baru:</strong> "{chatMeta.lastMessage}"
+                        </span>
+                        <span className="trx-chat-reply-link">Balas</span>
+                      </div>
+                    )}
+
                     <div className="trx-card-actions">
                       {/* Tombol 1: Lihat Detail */}
                       <button
@@ -687,16 +786,34 @@ export default function TransactionsPage({
                         <i className="fa-solid fa-eye"></i> Lihat Detail Akun
                       </button>
 
-                      {/* Tombol 2: Rating (HANYA MUNCUL JIKA STATUS SELESAI / BERHASIL TERKIRIM) */}
-                      {isCompleted && (
+                      {/* Tombol 2: Chat dengan Admin (Tersedia di setiap transaksi) */}
+                      <button
+                        type="button"
+                        className={`btn btn-trx-chat ${unreadChatCount > 0 ? 'has-unread' : ''}`}
+                        onClick={() => setSelectedTrxChat(trx)}
+                      >
+                        <i className="fa-solid fa-comments"></i>
+                        <span>Chat Admin</span>
+                        {unreadChatCount > 0 && (
+                          <span className="trx-btn-badge">{unreadChatCount}</span>
+                        )}
+                      </button>
+
+                      {/* Tombol 3: Beri Rating Bintang 1-5 & Komentar (Permanen & Realtime) */}
+                      {!isRejected && (
                         <button
                           type="button"
                           className={`btn ${hasRated ? 'btn-rated' : 'btn-primary btn-trx-rating'}`}
                           onClick={() => {
                             if (hasRated) {
                               onShowToast?.(
-                                `Anda sudah memberikan ${trx.rating.stars} bintang untuk pesanan ini!`,
+                                `Ulasan permanen Anda (${activeRating.stars} ⭐): "${activeRating.comment}"`,
                                 'fa-star text-warning'
+                              );
+                            } else if (!isCompleted && !isPaid) {
+                              onShowToast?.(
+                                'Selesaikan pembayaran atau tunggu pesanan selesai diproses terlebih dahulu untuk memberi rating!',
+                                'fa-clock text-warning'
                               );
                             } else {
                               setSelectedTrxRating(trx);
@@ -704,7 +821,18 @@ export default function TransactionsPage({
                           }}
                         >
                           <i className="fa-solid fa-star"></i>{' '}
-                          {hasRated ? `Sudah Dirating (${trx.rating.stars} ⭐)` : 'Beri Rating'}
+                          {hasRated ? `Sudah Dirating (${activeRating.stars} ⭐)` : 'Beri Rating'}
+                        </button>
+                      )}
+
+                      {Boolean(trx.sellerId || trx.sellerStoreName) && onOpenSellerProduct && trx.productId && (
+                        <button
+                          type="button"
+                          className="btn btn-outline"
+                          onClick={() => onOpenSellerProduct(trx.productId)}
+                          title="Buka halaman produk seller & lihat rating/komentar"
+                        >
+                          <i className="fa-solid fa-store"></i> Lihat Produk Seller
                         </button>
                       )}
                     </div>
@@ -735,6 +863,31 @@ export default function TransactionsPage({
         onClose={() => setSelectedTrxDetail(null)}
         transaction={selectedTrxDetail}
         onOpenRatingModal={(t) => setSelectedTrxRating(t)}
+        onOpenChat={(t) => {
+          setSelectedTrxDetail(null);
+          setSelectedTrxChat(t);
+        }}
+        chatSummary={selectedTrxDetail ? chatSummaries?.[selectedTrxDetail.id] || null : null}
+        onShowToast={onShowToast}
+      />
+
+      {/* Modal Live Chat Transaksi dengan Admin */}
+      <TransactionChatModal
+        isOpen={!!selectedTrxChat}
+        onClose={() => setSelectedTrxChat(null)}
+        onBackToDetail={(t) => {
+          setSelectedTrxChat(null);
+          setSelectedTrxDetail(t);
+        }}
+        transaction={selectedTrxChat}
+        authUser={authUser}
+        onMessagesRead={(oid) => {
+          setLocalChatSummaries((prev) => {
+            if (!prev[oid]) return prev;
+            return { ...prev, [oid]: { ...prev[oid], unreadCount: 0 } };
+          });
+          onRefreshChatSummaries?.();
+        }}
         onShowToast={onShowToast}
       />
 

@@ -6,7 +6,8 @@ export default function MobileBottomNav({
   cartCount,
   onOpenCart,
   authUser,
-  onOpenLogin
+  onOpenLogin,
+  unreadChatCount = 0
 }) {
   return (
     <nav className="itemku-bottom-nav" aria-label="Navigasi Bawah">
@@ -35,22 +36,19 @@ export default function MobileBottomNav({
         <span className="bottom-nav-label">Top Up</span>
       </button>
 
-      {/* 3. Transaksi */}
+      {/* 3. Pesanan */}
       <button
         type="button"
         className={`bottom-nav-item ${activeTab === 'transaksi' ? 'active' : ''}`}
-        onClick={() => {
-          if (!authUser) {
-            onOpenLogin();
-          } else {
-            onSwitchTab('transaksi');
-          }
-        }}
+        onClick={() => onSwitchTab('transaksi')}
       >
         <div className="bottom-nav-icon">
           <i className="fa-solid fa-receipt"></i>
+          {unreadChatCount > 0 && (
+            <span className="bottom-nav-cart-badge">{unreadChatCount}</span>
+          )}
         </div>
-        <span className="bottom-nav-label">Transaksi</span>
+        <span className="bottom-nav-label">Pesanan</span>
       </button>
 
       {/* 4. Keranjang Belanja */}

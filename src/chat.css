@@ -1,0 +1,778 @@
+/* ==========================================================================
+   CHAIZSTORE CHATME (/chat) — WHATSAPP-STYLE DEDICATED MESSENGER
+   ========================================================================== */
+.chatme-portal-body {
+  margin: 0;
+  overflow: hidden;
+}
+
+.chatme-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  background: #f1f5f9;
+  color: #0f172a;
+  font-family: 'Inter', sans-serif;
+}
+
+.chatme-shell[data-theme="dark"] {
+  background: #0b1120;
+  color: #f1f5f9;
+}
+
+/* Top Bar */
+.chatme-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 18px;
+  background: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
+  gap: 12px;
+  flex-shrink: 0;
+  z-index: 20;
+}
+
+.chatme-shell[data-theme="dark"] .chatme-topbar {
+  background: #0f172a;
+  border-bottom-color: rgba(148, 163, 184, 0.16);
+}
+
+.chatme-brand-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: inherit;
+}
+
+.chatme-logo-img {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  object-fit: cover;
+}
+
+.chatme-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.chatme-title-row strong {
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+.chatme-brand-text small {
+  display: block;
+  font-size: 0.72rem;
+  color: #64748b;
+}
+
+.chatme-shell[data-theme="dark"] .chatme-brand-text small {
+  color: #94a3b8;
+}
+
+.chatme-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.chatme-role-pill.is-orange {
+  background: rgba(249, 115, 22, 0.14);
+  color: #ea580c;
+  border: 1px solid rgba(249, 115, 22, 0.35);
+}
+
+.chatme-role-pill.is-blue {
+  background: rgba(79, 70, 229, 0.12);
+  color: #4f46e5;
+  border: 1px solid rgba(79, 70, 229, 0.28);
+}
+
+.chatme-shell[data-theme="dark"] .chatme-role-pill.is-orange {
+  color: #fb923c;
+}
+
+.chatme-shell[data-theme="dark"] .chatme-role-pill.is-blue {
+  color: #a5b4fc;
+}
+
+.chatme-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chatme-top-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 13px;
+  border-radius: 10px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.chatme-top-btn:hover {
+  background: #e2e8f0;
+}
+
+.chatme-top-btn.is-seller-link {
+  background: linear-gradient(135deg, #f97316, #ea580c);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.chatme-shell[data-theme="dark"] .chatme-top-btn {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+/* Split Workspace */
+.chatme-workspace {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 340px 1fr;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Sidebar */
+.chatme-sidebar {
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  border-right: 1px solid #e2e8f0;
+  min-height: 0;
+}
+
+.chatme-shell[data-theme="dark"] .chatme-sidebar {
+  background: #111827;
+  border-right-color: rgba(148, 163, 184, 0.14);
+}
+
+.chatme-sidebar-head {
+  padding: 12px 14px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.chatme-shell[data-theme="dark"] .chatme-sidebar-head {
+  border-bottom-color: rgba(148, 163, 184, 0.12);
+}
+
+.chatme-search-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #f1f5f9;
+}
+
+.chatme-shell[data-theme="dark"] .chatme-search-box {
+  background: #1e293b;
+}
+
+.chatme-search-box i {
+  color: #64748b;
+  font-size: 0.85rem;
+}
+
+.chatme-search-box input {
+  flex: 1;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font-size: 0.86rem;
+}
+
+.chatme-contact-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.chatme-contact-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  margin-bottom: 3px;
+  transition: background 0.15s ease;
+}
+
+.chatme-contact-item:hover {
+  background: #f1f5f9;
+}
+
+.chatme-shell[data-theme="dark"] .chatme-contact-item:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.chatme-contact-item.active {
+  background: rgba(79, 70, 229, 0.11);
+}
+
+.chatme-shell.theme-seller-orange .chatme-contact-item.active {
+  background: rgba(249, 115, 22, 0.13);
+}
+
+.chatme-avatar {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.05rem;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.chatme-avatar.is-sm {
+  width: 38px;
+  height: 38px;
+  font-size: 0.95rem;
+}
+
+.chatme-avatar.is-cs {
+  background: linear-gradient(135deg, #0ea5e9, #10b981);
+}
+
+.chatme-avatar.is-dev {
+  background: linear-gradient(135deg, #2563eb, #4f46e5);
+}
+
+.chatme-avatar.is-dev.is-logo {
+  background: #ffffff;
+  border: 1.5px solid #e2e8f0;
+  overflow: hidden;
+  padding: 2px;
+}
+
+.chatme-shell[data-theme="dark"] .chatme-avatar.is-dev.is-logo {
+  background: #0f172a;
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.chatme-avatar-img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+
+.chatme-avatar.is-seller {
+  background: linear-gradient(135deg, #f97316, #ea580c);
+}
+
+.chatme-avatar.is-buyer {
+  background: linear-gradient(135deg, #10b981, #059669);
+}
+
+.chatme-online-dot {
+  position: absolute;
+  bottom: 1px;
+  right: 1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #22c55e;
+  border: 2px solid #ffffff;
+}
+
+.chatme-contact-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.chatme-contact-top,
+.chatme-contact-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.chatme-contact-name {
+  font-size: 0.9rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chatme-contact-time {
+  font-size: 0.72rem;
+  color: #64748b;
+  flex-shrink: 0;
+}
+
+.chatme-contact-preview {
+  font-size: 0.79rem;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chatme-shell[data-theme="dark"] .chatme-contact-preview {
+  color: #94a3b8;
+}
+
+.chatme-pin-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  margin-right: 4px;
+  border-radius: 5px;
+  background: rgba(14, 165, 233, 0.14);
+  color: #0284c7;
+  font-size: 0.67rem;
+  font-weight: 800;
+}
+
+.chatme-unread-pill {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #10b981;
+  color: #ffffff;
+  font-size: 0.7rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.chatme-shell.theme-seller-orange .chatme-unread-pill {
+  background: #f97316;
+}
+
+.chatme-section-divider {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 6px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748b;
+}
+
+.chatme-empty-peers {
+  padding: 20px 16px;
+  text-align: center;
+  color: #94a3b8;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.chatme-empty-peers i {
+  font-size: 1.6rem;
+  margin-bottom: 8px;
+  display: block;
+  opacity: 0.6;
+}
+
+/* Main Right Chat Pane */
+.chatme-main-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #e9eff7;
+}
+
+.chatme-shell[data-theme="dark"] .chatme-main-pane {
+  background: #0b1120;
+}
+
+.chatme-welcome-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 32px;
+}
+
+.chatme-welcome-icon {
+  width: 72px;
+  height: 72px;
+  border-radius: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2rem;
+  color: #ffffff;
+  margin-bottom: 16px;
+}
+
+.chatme-welcome-icon.is-orange {
+  background: linear-gradient(135deg, #ff6b00, #ea580c);
+  box-shadow: 0 12px 30px rgba(249, 115, 22, 0.35);
+}
+
+.chatme-welcome-icon.is-blue {
+  background: linear-gradient(135deg, #4f46e5, #2563eb);
+  box-shadow: 0 12px 30px rgba(79, 70, 229, 0.32);
+}
+
+.chatme-welcome-state h2 {
+  margin: 0 0 8px;
+  font-size: 1.35rem;
+}
+
+.chatme-welcome-state p {
+  max-width: 440px;
+  margin: 0 0 18px;
+  color: #64748b;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.chatme-welcome-chips {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.chatme-welcome-chips button {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  padding: 10px 16px;
+  border-radius: 12px;
+  font-weight: 700;
+  font-size: 0.85rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.chatme-shell[data-theme="dark"] .chatme-welcome-chips button {
+  background: #1e293b;
+  border-color: #334155;
+  color: #f8fafc;
+}
+
+/* Conversation Room */
+.chatme-room {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.chatme-room-header {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 18px;
+  background: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
+  flex-shrink: 0;
+}
+
+.chatme-shell[data-theme="dark"] .chatme-room-header {
+  background: #0f172a;
+  border-bottom-color: rgba(148, 163, 184, 0.14);
+}
+
+.chatme-mobile-back {
+  display: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 1.1rem;
+  cursor: pointer;
+  padding: 6px;
+}
+
+.chatme-room-head-info strong {
+  display: block;
+  font-size: 0.96rem;
+}
+
+.chatme-room-head-info span {
+  font-size: 0.76rem;
+  color: #64748b;
+}
+
+.chatme-messages-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chatme-room-loading,
+.chatme-room-empty {
+  margin: auto;
+  text-align: center;
+  color: #64748b;
+  font-size: 0.88rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.chatme-date-divider {
+  display: flex;
+  justify-content: center;
+  margin: 10px 0;
+}
+
+.chatme-date-divider span {
+  background: rgba(15, 23, 42, 0.08);
+  color: #475569;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 4px 12px;
+  border-radius: 999px;
+}
+
+.chatme-shell[data-theme="dark"] .chatme-date-divider span {
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+}
+
+.chatme-bubble-row {
+  display: flex;
+  width: 100%;
+}
+
+.chatme-bubble-row.is-mine {
+  justify-content: flex-end;
+}
+
+.chatme-bubble-row.is-peer {
+  justify-content: flex-start;
+}
+
+.chatme-bubble {
+  max-width: min(74%, 560px);
+  padding: 9px 13px;
+  border-radius: 14px;
+  font-size: 0.89rem;
+  line-height: 1.48;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.07);
+  word-wrap: break-word;
+}
+
+.chatme-bubble.is-peer {
+  background: #ffffff;
+  color: #0f172a;
+  border-top-left-radius: 4px;
+}
+
+.chatme-shell[data-theme="dark"] .chatme-bubble.is-peer {
+  background: #1e293b;
+  color: #f1f5f9;
+}
+
+.chatme-bubble.is-mine {
+  background: linear-gradient(135deg, #4f46e5, #2563eb);
+  color: #ffffff;
+  border-top-right-radius: 4px;
+}
+
+.chatme-shell.theme-seller-orange .chatme-bubble.is-mine {
+  background: linear-gradient(135deg, #f97316, #ea580c);
+}
+
+.chatme-bubble-text {
+  white-space: pre-wrap;
+}
+
+.chatme-bubble-text.chatme-md {
+  white-space: normal;
+}
+
+.chatme-bubble-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  font-size: 0.68rem;
+  margin-top: 4px;
+  opacity: 0.78;
+}
+
+.chatme-bubble-meta .is-read {
+  color: #bae6fd;
+}
+
+.chatme-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 12px 18px;
+  background: #ffffff;
+  border-top: 1px solid #e2e8f0;
+  flex-shrink: 0;
+}
+
+.chatme-shell[data-theme="dark"] .chatme-composer {
+  background: #0f172a;
+  border-top-color: rgba(148, 163, 184, 0.14);
+}
+
+.chatme-composer-input {
+  flex: 1;
+  resize: none;
+  max-height: 120px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-family: inherit;
+  font-size: 0.9rem;
+  outline: none;
+  background: #f8fafc;
+  color: #0f172a;
+}
+
+.chatme-shell[data-theme="dark"] .chatme-composer-input {
+  background: #1e293b;
+  border-color: #334155;
+  color: #f8fafc;
+}
+
+.chatme-send-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: none;
+  color: #ffffff;
+  font-size: 1rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.chatme-send-btn.is-orange {
+  background: linear-gradient(135deg, #ff6b00, #ea580c);
+}
+
+.chatme-send-btn.is-blue {
+  background: linear-gradient(135deg, #4f46e5, #2563eb);
+}
+
+.chatme-send-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (max-width: 768px) {
+  .chatme-workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .chatme-workspace.has-active-room .chatme-sidebar {
+    display: none;
+  }
+
+  .chatme-workspace:not(.has-active-room) .chatme-main-pane {
+    display: none;
+  }
+
+  .chatme-mobile-back {
+    display: inline-flex;
+  }
+
+  .chatme-top-btn span {
+    display: none;
+  }
+
+  .chatme-bubble {
+    max-width: 86%;
+  }
+}
+
+.chatme-security-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  background: rgba(14, 165, 233, 0.1);
+  border: 1px solid rgba(14, 165, 233, 0.25);
+  color: #0369a1;
+}
+
+.chatme-shell[data-theme="dark"] .chatme-security-banner {
+  background: rgba(14, 165, 233, 0.14);
+  color: #7dd3fc;
+}
+
+.chatme-security-alert {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  background: rgba(239, 68, 68, 0.14);
+  border-top: 1px solid rgba(239, 68, 68, 0.35);
+  color: #991b1b;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.chatme-shell[data-theme="dark"] .chatme-security-alert {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fecaca;
+}
+
+.chatme-security-alert-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.chatme-security-alert button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 2px;
+}

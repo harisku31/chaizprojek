@@ -1,5 +1,8 @@
 import React from 'react';
 import { formatRupiah } from '../utils/format';
+import { getProductRatingSummary } from '../utils/sellerRatings';
+import { getSellerProcessBadgeInfo } from '../utils/sellerStores';
+import ProductThumbnailImg from './ProductThumbnailImg';
 
 export default function ProductCard({
   product,
@@ -12,6 +15,10 @@ export default function ProductCard({
   const isOutOfStock = !isUnreleased && product.stock === 0;
   const hasMultiplePrices = product.durations && product.durations.length > 1;
   const sellerName = product.sellerStoreName || 'ChaizStore Official';
+  const ratingSummary = product.ratingSummary || getProductRatingSummary(product.id);
+  const hasReviews = (ratingSummary?.totalReviews || 0) > 0;
+  const ratingValue = hasReviews ? ratingSummary.average.toFixed(1) : '0.0';
+  const isLowRating = hasReviews && ratingSummary.average < 3.0;
 
   const cleanSubnote = product.priceNote
     ? String(product.priceNote)
@@ -110,27 +117,52 @@ export default function ProductCard({
 
       {/* Top Media / Thumbnail */}
       <div className="itemku-card-thumb-wrap">
-        {product.image ? (
-          <img
-            src={`/${product.image}`}
-            alt={product.name}
-            className="itemku-card-thumb-img"
-            loading="lazy"
-          />
-        ) : (
-          <div
-            className={`itemku-card-thumb-fallback ${isUnreleased ? 'is-sealed-thumb' : ''}`}
-            style={{ color: product.iconColor || '#0066FF' }}
-          >
-            <i className={product.icon || 'fa-solid fa-box'}></i>
-          </div>
-        )}
+        <ProductThumbnailImg
+          image={product.image}
+          driveFileId={product.driveFileId}
+          alt={product.name}
+          className="itemku-card-thumb-img"
+          fallback={
+            <div
+              className={`itemku-card-thumb-fallback ${isUnreleased ? 'is-sealed-thumb' : ''}`}
+              style={{ color: product.iconColor || '#0066FF' }}
+            >
+              <i className={product.icon || 'fa-solid fa-box'}></i>
+            </div>
+          }
+        />
 
         {/* Badges on Thumbnail */}
         <div className="itemku-card-top-badges">
-          <span className={`itemku-badge-instant ${isOutOfStock ? 'is-muted' : ''}`}>
-            <i className="fa-solid fa-bolt"></i> {isUnreleased ? 'Segel' : isOutOfStock ? 'Kosong' : 'Instan'}
-          </span>
+          {(() => {
+            if (isUnreleased) {
+              return (
+                <span className="itemku-badge-instant">
+                  <i className="fa-solid fa-lock"></i> Segel
+                </span>
+              );
+            }
+            if (isOutOfStock) {
+              return (
+                <span className="itemku-badge-instant is-muted">
+                  <i className="fa-solid fa-bolt"></i> Kosong
+                </span>
+              );
+            }
+            if (product.isSellerProduct) {
+              const proc = getSellerProcessBadgeInfo(product.category, product.deliveryMode);
+              return (
+                <span className="itemku-badge-instant">
+                  <i className={proc.icon}></i> {proc.label}
+                </span>
+              );
+            }
+            return (
+              <span className="itemku-badge-instant">
+                <i className="fa-solid fa-bolt"></i> Instan
+              </span>
+            );
+          })()}
           {discountPercent && (
             <span className="itemku-badge-discount">-{discountPercent}%</span>
           )}
@@ -138,7 +170,7 @@ export default function ProductCard({
 
         {/* Category Pill */}
         <span className="itemku-badge-category">
-          {(product.category || 'PRODUK').toUpperCase()}
+          {(product.categoryLabel || product.category || 'PRODUK').toUpperCase()}
         </span>
       </div>
 
@@ -153,10 +185,33 @@ export default function ProductCard({
         <div className="itemku-card-seller">
           <div className="seller-name-row">
             <span className="seller-name" title={sellerName}>{sellerName}</span>
-            <i className="fa-solid fa-circle-check text-blue" title="Verified Store"></i>
+            {(() => {
+              const isBlueStore =
+                !product.isSellerProduct ||
+                Boolean(product.isBlueVerified) ||
+                String(product.sellerVerifiedBadge || '').toLowerCase() === 'blue';
+              return (
+                <i
+                  className={`fa-solid fa-circle-check ${isBlueStore ? 'seller-check-blue' : 'seller-check-green'}`}
+                  title={
+                    isBlueStore
+                      ? 'Terverifikasi Resmi / Admin (Centang Biru)'
+                      : 'Seller Profil Aktif (Centang Hijau)'
+                  }
+                ></i>
+              );
+            })()}
           </div>
-          <span className="seller-rating-compact">
-            <i className="fa-solid fa-star text-warning"></i> 4.9
+          <span
+            className={`seller-rating-compact ${isLowRating ? 'is-low-rating' : ''}`}
+            title={
+              hasReviews
+                ? `Rating ${ratingValue}/5 dari ${ratingSummary.totalReviews} ulasan (Bagus: ${ratingSummary.goodCount}, Kurang: ${ratingSummary.badCount})`
+                : 'Belum ada ulasan pembeli'
+            }
+          >
+            <i className={`fa-solid fa-star ${isLowRating ? 'text-danger' : 'text-warning'}`}></i>{' '}
+            {hasReviews ? `${ratingValue} (${ratingSummary.totalReviews})` : 'Baru'}
           </span>
         </div>
 

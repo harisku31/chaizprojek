@@ -2,6 +2,13 @@
   "rewrites": [
     { "source": "/admin", "destination": "/admin.html" },
     { "source": "/admin/", "destination": "/admin.html" },
+    { "source": "/seller", "destination": "/seller.html" },
+    { "source": "/seller/", "destination": "/seller.html" },
+    { "source": "/daftar-seller", "destination": "/seller.html" },
+    { "source": "/toko-saya", "destination": "/seller.html" },
+    { "source": "/chat", "destination": "/chat.html" },
+    { "source": "/chat/", "destination": "/chat.html" },
+    { "source": "/chatme", "destination": "/chat.html" },
     { "source": "/health", "destination": "/api/health" },
     { "source": "/api/admin/:action", "destination": "/api/admin?action=:action" }
   ],

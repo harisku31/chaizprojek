@@ -1,12 +1,27 @@
-// Format Rupiah Helper
+// Format Rupiah Helper (selalu memakai awalan Rp + titik ribuan, mis. 3000 -> "Rp 3.000")
 export function formatRupiah(number) {
-  if (number === null || number === undefined) return "Rp 0";
-  return new Intl.NumberFormat("id-ID", {
-    style: "currency",
-    currency: "IDR",
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0
-  }).format(number);
+  if (number === null || number === undefined || number === '') return 'Rp 0';
+  const num = Number(number);
+  if (!Number.isFinite(num)) return 'Rp 0';
+  const rounded = Math.round(num);
+  const absFormatted = Math.abs(rounded).toLocaleString('id-ID');
+  return rounded < 0 ? `-Rp ${absFormatted}` : `Rp ${absFormatted}`;
+}
+
+// Ambil angka bulat murni dari input nominal bertitik (mis. "3.000" -> 3000)
+export function parseRupiahDigits(rawValue) {
+  const digits = String(rawValue ?? '').replace(/\D/g, '');
+  if (!digits) return 0;
+  return parseInt(digits, 10) || 0;
+}
+
+// Format angka input secara live dengan pemisah titik ribuan (mis. "3000" -> "3.000")
+export function formatRupiahInput(rawValue) {
+  const digits = String(rawValue ?? '').replace(/\D/g, '');
+  if (!digits) return '';
+  const num = parseInt(digits, 10);
+  if (!Number.isFinite(num) || num === 0) return '';
+  return num.toLocaleString('id-ID');
 }
 
 // Simple & Safe Markdown Parser for CS AI responses
@@ -105,37 +120,61 @@ export async function copyToClipboard(text) {
   }
 }
 
-// Kompresi foto bukti transfer via Canvas agar super ringan (~25-45KB), cepat di-upload dan aman di localStorage
+// Kompresi foto bukti transfer / identitas via Canvas agar ringan (~25-75KB), cepat di-upload, dan aman di localStorage
 export function compressImageFile(file, maxWidth = 720, maxHeight = 960, quality = 0.62) {
   return new Promise((resolve) => {
     try {
+      // Guard jika pemanggil mengirim (file, maxDim, qualityFloat) dengan 3 argumen
+      let resolvedMaxH = maxHeight;
+      let resolvedQuality = quality;
+      if (typeof maxHeight === 'number' && maxHeight > 0 && maxHeight <= 1 && arguments.length === 3) {
+        resolvedQuality = maxHeight;
+        resolvedMaxH = maxWidth || 900;
+      }
+      resolvedMaxH = Math.max(64, Number(resolvedMaxH) || 960);
+      const resolvedMaxW = Math.max(64, Number(maxWidth) || 720);
+      const safeQuality = Math.min(0.95, Math.max(0.3, Number(resolvedQuality) || 0.68));
+
       const reader = new FileReader();
       reader.onload = (readerEvent) => {
+        const rawDataUrl = readerEvent.target?.result;
         const image = new Image();
         image.onload = () => {
-          let width = image.width;
-          let height = image.height;
-
-          if (width > maxWidth) {
-            height = Math.round((height * maxWidth) / width);
-            width = maxWidth;
+          let width = Number(image.naturalWidth || image.width) || 0;
+          let height = Number(image.naturalHeight || image.height) || 0;
+          if (width < 1 || height < 1) {
+            resolve(rawDataUrl || null);
+            return;
           }
-          if (height > maxHeight) {
-            width = Math.round((width * maxHeight) / height);
-            height = maxHeight;
+
+          if (width > resolvedMaxW) {
+            height = Math.max(1, Math.round((height * resolvedMaxW) / width));
+            width = resolvedMaxW;
+          }
+          if (height > resolvedMaxH) {
+            width = Math.max(1, Math.round((width * resolvedMaxH) / height));
+            height = resolvedMaxH;
           }
 
           const canvas = document.createElement('canvas');
-          canvas.width = width;
-          canvas.height = height;
+          canvas.width = Math.max(1, Math.round(width));
+          canvas.height = Math.max(1, Math.round(height));
           const ctx = canvas.getContext('2d');
-          ctx.drawImage(image, 0, 0, width, height);
+          if (!ctx) {
+            resolve(rawDataUrl || null);
+            return;
+          }
+          ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
 
-          const compressedDataUrl = canvas.toDataURL('image/jpeg', quality);
+          const compressedDataUrl = canvas.toDataURL('image/jpeg', safeQuality);
+          if (!compressedDataUrl || compressedDataUrl === 'data:,' || compressedDataUrl.length < 32) {
+            resolve(rawDataUrl || null);
+            return;
+          }
           resolve(compressedDataUrl);
         };
-        image.onerror = () => resolve(readerEvent.target.result);
-        image.src = readerEvent.target.result;
+        image.onerror = () => resolve(rawDataUrl || null);
+        image.src = rawDataUrl;
       };
       reader.onerror = () => resolve(null);
       reader.readAsDataURL(file);
@@ -204,10 +243,57 @@ export async function copyImageBlobToClipboard(file) {
           resolve(false);
         }
       };
-      img.onerror = () => resolve(false);
+      reader.onerror = () => resolve(false);
       img.src = URL.createObjectURL(file);
     });
   } catch {
     return false;
   }
+}
+
+/**
+ * Ekstrak Google Drive File ID dari URL Drive jika tersedia.
+ */
+export function extractGdriveFileId(rawUrl) {
+  const val = String(rawUrl || '').trim();
+  if (!val) return '';
+  const queryMatch = val.match(/[?&]id=([A-Za-z0-9_-]{8,120})/);
+  if (queryMatch) return queryMatch[1];
+  const pathMatch = val.match(/\/d\/([A-Za-z0-9_-]{8,120})/);
+  if (pathMatch) return pathMatch[1];
+  const proxyMatch = val.match(/\/api\/media\/gdrive\/([A-Za-z0-9_-]{8,120})/);
+  if (proxyMatch) return proxyMatch[1];
+  return '';
+}
+
+/**
+ * Menormalkan path/URL gambar produk (lokal public asset vs URL eksternal / Google Drive).
+ */
+export function resolveProductImageSrc(image, driveFileId = '') {
+  const raw = String(image || '').trim();
+  if (raw) {
+    if (
+      raw.startsWith('data:') ||
+      raw.startsWith('http://') ||
+      raw.startsWith('https://') ||
+      raw.startsWith('blob:') ||
+      raw.startsWith('/')
+    ) {
+      return raw;
+    }
+    return `/${raw}`;
+  }
+  const fid = String(driveFileId || '').trim();
+  if (fid) {
+    return `https://drive.google.com/thumbnail?id=${encodeURIComponent(fid)}&sz=w1000`;
+  }
+  return '';
+}
+
+/**
+ * URL proxy lokal fallback jika browser memblokir load langsung dari domain Google Drive.
+ */
+export function getGdriveProxyFallbackSrc(image, driveFileId = '') {
+  const fid = String(driveFileId || extractGdriveFileId(image) || '').trim();
+  return fid ? `/api/media/gdrive/${encodeURIComponent(fid)}` : '';
 }

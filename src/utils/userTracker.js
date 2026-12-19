@@ -15,6 +15,7 @@ import {
   fetchAllUsersFromSql,
   saveUserToSql,
   banUserInSql,
+  updateUserVerifiedBadgeInSql,
   deleteUserFromSql,
   fetchAllVisitsFromSql,
   saveVisitToSql,
@@ -444,6 +445,81 @@ export function unbanUser(userOrId) {
 
   broadcastAdminUpdate('USER_UNBANNED', { userId: finalId, email: finalEmail, name: user?.name });
   return true;
+}
+
+/**
+ * Grant or revoke Official Blue Checkmark (Centang Biru Khusus / Terverifikasi Resmi)
+ */
+export async function setUserOfficialVerified(userOrId, isBlue = true) {
+  if (!userOrId) return null;
+  const targetId = typeof userOrId === 'string' ? userOrId : (userOrId.id || userOrId.userId || '');
+  const targetEmail = (
+    typeof userOrId === 'string'
+      ? (userOrId.includes('@') ? userOrId : '')
+      : (userOrId.email || '')
+  ).toLowerCase().trim();
+
+  const nextBlue = Boolean(isBlue);
+  const nextBadge = nextBlue ? 'blue' : 'green';
+  const users = getRegisteredUsers();
+  let matched = users.find((u) => {
+    if (targetId && (u.id === targetId || u.userId === targetId)) return true;
+    if (targetEmail && u.email && u.email.toLowerCase().trim() === targetEmail) return true;
+    return false;
+  });
+
+  const finalId = matched?.id || targetId;
+  const finalEmail = (matched?.email || targetEmail).toLowerCase().trim();
+  const finalName = matched?.name || userOrId?.name || finalEmail || 'Pengguna';
+
+  if (matched) {
+    matched.isOfficialVerified = nextBlue;
+    matched.verifiedBadge = nextBadge;
+    saveRegisteredUsers(users);
+  }
+
+  // Update active auth session on same browser if matching
+  try {
+    const rawAuth = localStorage.getItem('chaiz_auth_user');
+    if (rawAuth) {
+      const authObj = JSON.parse(rawAuth);
+      const authEmail = (authObj.email || '').toLowerCase().trim();
+      const authId = authObj.id || authObj.userId || '';
+      if ((finalId && authId === finalId) || (finalEmail && authEmail === finalEmail)) {
+        authObj.isOfficialVerified = nextBlue;
+        authObj.verifiedBadge = nextBadge;
+        localStorage.setItem('chaiz_auth_user', JSON.stringify(authObj));
+      }
+    }
+  } catch (e) {}
+
+  let sqlUpdated = null;
+  try {
+    if (finalId) {
+      sqlUpdated = await updateUserVerifiedBadgeInSql(finalId, nextBlue);
+      updateInFirebase(`${FIREBASE_PATH_USERS}/${finalId}`, {
+        isOfficialVerified: nextBlue,
+        verifiedBadge: nextBadge
+      }).catch(() => {});
+    }
+  } catch (e) {}
+
+  recordUserActivity(
+    { id: finalId, email: finalEmail, name: finalName },
+    nextBlue ? 'BADGE_VERIFIED' : 'BADGE_REVOKED',
+    nextBlue
+      ? 'Admin memberikan Lencana Centang Biru Resmi (Terverifikasi Khusus)'
+      : 'Admin mengembalikan Lencana ke Centang Hijau Standar'
+  );
+
+  broadcastAdminUpdate('USER_VERIFY_BADGE', {
+    userId: finalId,
+    email: finalEmail,
+    isOfficialVerified: nextBlue,
+    verifiedBadge: nextBadge
+  });
+
+  return sqlUpdated || matched || { id: finalId, isOfficialVerified: nextBlue, verifiedBadge: nextBadge };
 }
 
 // =========================================================================
@@ -1254,6 +1330,8 @@ export async function recordUserLogin(user) {
       username: user.username || prev.username || null,
       usernameLower: user.usernameLower || prev.usernameLower || null,
       usernameVerified: Boolean(user.usernameVerified || prev.usernameVerified),
+      isOfficialVerified: Boolean(user.isOfficialVerified || prev.isOfficialVerified || prev.verifiedBadge === 'blue'),
+      verifiedBadge: (user.isOfficialVerified || prev.isOfficialVerified || prev.verifiedBadge === 'blue') ? 'blue' : 'green',
       whatsapp: user.whatsapp || prev.whatsapp || null,
       chaizMoney: prev.chaizMoney != null ? Number(prev.chaizMoney) : (Number(user.chaizMoney) || 0),
       sessionStatus: 'logged_in', // Status Sesi: Masih Login
@@ -1277,6 +1355,8 @@ export async function recordUserLogin(user) {
       username: user.username || base.username || null,
       usernameLower: user.usernameLower || base.usernameLower || null,
       usernameVerified: Boolean(user.usernameVerified || base.usernameVerified),
+      isOfficialVerified: Boolean(user.isOfficialVerified || base.isOfficialVerified || base.verifiedBadge === 'blue'),
+      verifiedBadge: (user.isOfficialVerified || base.isOfficialVerified || base.verifiedBadge === 'blue') ? 'blue' : 'green',
       whatsapp: user.whatsapp || base.whatsapp || null,
       chaizMoney: base.chaizMoney != null ? Number(base.chaizMoney) : (Number(user.chaizMoney) || 0),
       sessionStatus: 'logged_in', // Status Sesi: Masih Login

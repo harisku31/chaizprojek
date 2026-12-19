@@ -521,6 +521,8 @@ export function listenToAllTransactions(callback) {
  */
 export function createTransaction({
   productId = null,
+  sellerId = null,
+  sellerStoreName = null,
   productName,
   productDuration = 'Reguler',
   productCategory = 'Akun Premium',
@@ -544,7 +546,11 @@ export function createTransaction({
   voucherCode = null,
   voucherDiscount = 0,
   voucherName = null,
-  voucherDescription = null
+  voucherDescription = null,
+  adminFee = 0,
+  gatewayFeeEstimate = 0,
+  ownerProfit = 0,
+  sellerPayoutAmount = 0
 }) {
   const cleanEmail = (userEmail || (customerEmail && customerEmail !== '-' ? customerEmail : null) || '').toLowerCase().trim() || null;
   const computedUserKey =
@@ -563,6 +569,8 @@ export function createTransaction({
   const newTrx = {
     id: newId,
     productId: productId || null,
+    sellerId: sellerId || null,
+    sellerStoreName: sellerStoreName || null,
     userId: computedUserKey || null,
     userKey: computedUserKey || null,
     userEmail: cleanEmail,
@@ -577,6 +585,11 @@ export function createTransaction({
     price,
     qty,
     total: total !== undefined && total !== null ? total : price * qty,
+    adminFee: Number(adminFee) || 0,
+    gatewayFeeEstimate: Number(gatewayFeeEstimate) || 0,
+    ownerProfit: Number(ownerProfit) || 0,
+    sellerPayoutAmount: sellerId ? (Number(sellerPayoutAmount) || (Number(price || 0) * (Number(qty) || 1))) : 0,
+    sellerSettled: false,
     paymentMethod,
     voucherCode: voucherCode ? String(voucherCode).trim().toUpperCase() : null,
     voucherDiscount: Number(voucherDiscount) || 0,
@@ -787,6 +800,8 @@ export async function fulfillTransaction(id, credentials = {}, adminNote = '', f
     userId: userKey || existing?.userId || null,
     userKey: userKey || existing?.userKey || null,
     status: 'completed',
+    paymentStatus: 'Lunas',
+    isGatewayPaid: true,
     deliveryMethod,
     productDuration: extraMeta.duration || credentials?.duration || existing?.productDuration || 'Reguler',
     warrantyPeriod: extraMeta.warranty || credentials?.warranty || existing?.warrantyPeriod || 'Garansi Penuh',
@@ -1052,11 +1067,33 @@ export function rateTransaction(id, stars, comment, authUser = null) {
 
     updateInFirebase(`${FIREBASE_PATH_TRX}/${id}`, { rating: ratedTrx.rating });
 
-    // Sinkronkan ulasan rating ke SQL database jika aktif
+    // Sinkronkan ulasan rating ke SQL database & engine rating produk 2 kelas
     updateTransactionInSql({
       id,
       rating: ratedTrx.rating
     }).catch(() => {});
+
+    try {
+      import('./sellerRatings.js')
+        .then(({ submitProductRating }) => {
+          submitProductRating({
+            productId: ratedTrx.productId || ratedTrx.productName || ratedTrx.id,
+            productName: ratedTrx.productName,
+            sellerId: ratedTrx.sellerId || null,
+            sellerStoreName: ratedTrx.sellerStoreName || null,
+            orderId: ratedTrx.id,
+            user: authUser || {
+              id: ratedTrx.userId,
+              name: ratedTrx.customerName,
+              username: ratedTrx.customerUsername,
+              email: ratedTrx.customerEmail
+            },
+            stars: ratedTrx.rating.stars,
+            comment: ratedTrx.rating.comment
+          }).catch(() => {});
+        })
+        .catch(() => {});
+    } catch {}
 
     const reviewNow = new Date();
     const reviewDateTime = formatIndonesianDateTime(reviewNow);

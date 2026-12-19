@@ -91,7 +91,7 @@ export async function generateChaizDynamicQris(amount) {
  * Mengembalikan payment_id, nominal unik presisi, dan string QRIS resmi.
  */
 export async function createJansPaymentQris({ amount, orderId, note }) {
-  const cleanAmount = Math.max(1000, Math.round(Number(amount) || 1000));
+  const cleanAmount = Math.max(1, Math.round(Number(amount) || 1));
   const ref = orderId || `CHZ-${Date.now().toString().slice(-6)}`;
   const orderNote = note || `Pesanan #${ref} ChaizStore`;
 

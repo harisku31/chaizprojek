@@ -20,6 +20,7 @@ import {
   clearAllActivityLogs,
   banUser,
   unbanUser,
+  setUserOfficialVerified,
   isUserBanned,
   sendNoticeToUser,
   respondToUserNotice,
@@ -54,9 +55,34 @@ import {
   saveDeposits,
   approveDeposit,
   rejectDeposit,
+  paySellerSalary,
   syncDepositsFromCloud,
   listenToDeposits
 } from '../utils/deposits';
+import {
+  getAllRegisteredStoresList,
+  getAllStoresForAdminList,
+  getAllSellerProductsLocal,
+  syncSellerStoresFromCloud,
+  upsertStoreLocal,
+  listenToSellerUpdates,
+  reviewUserStore,
+  adminModerateSellerProduct,
+  adminDeleteSellerProduct,
+  deductSellerWallet,
+  getSellerWithdrawalsLocal,
+  syncSellerWithdrawalsFromCloud,
+  listenToSellerWithdrawals,
+  submitSellerWithdrawal,
+  processSellerWithdrawal
+} from '../utils/sellerStores';
+import {
+  getLocalPasswordResetRequests,
+  syncPasswordResetRequestsFromCloud,
+  executeAdminPasswordReset,
+  rejectAdminPasswordReset,
+  listenToPasswordResetUpdates
+} from '../utils/passwordReset';
 import { compressImageFile, formatRupiah } from '../utils/format';
 import { playAdminOrderSound, playUserSuccessSound, isSoundEnabled, setSoundEnabled, unlockAudio, isAudioContextUnlocked } from '../utils/audioNotification';
 import { subscribeAdminSocket, isSocketConnected } from '../utils/socketClient';
@@ -65,7 +91,8 @@ import {
   adminLoginViaSql,
   verifyAdminSessionViaSql,
   changeAdminPasswordViaSql,
-  adminLogoutViaSql
+  adminLogoutViaSql,
+  fetchAdminChatThreads
 } from '../utils/sqlApi';
 import {
   getStoredVouchers,
@@ -93,6 +120,9 @@ import {
 } from '../utils/backupManager';
 import AdminAnalyticsTab from './AdminAnalyticsTab';
 import AdminBackupTab from './AdminBackupTab';
+import AdminChatTab from './AdminChatTab';
+import AdminDepositSellerPanel from './AdminDepositSellerPanel';
+import AdminSellerTokoTab from './AdminSellerTokoTab';
 
 // Helper: Bersihkan nomor HP untuk format WhatsApp internasional (62xxxx)
 const cleanPhoneNumber = (phone) => {
@@ -346,8 +376,48 @@ export default function AdminApp() {
   const [isFulfilling, setIsFulfilling] = useState(false);
   const [isRefreshingOrders, setIsRefreshingOrders] = useState(false);
 
-  // Deposito Dompet State (Menu 5)
+  // Live Chat Transaksi State (WhatsApp-Style)
+  const [chatThreads, setChatThreads] = useState([]);
+  const [totalChatUnread, setTotalChatUnread] = useState(0);
+  const [expiredChatMessagesCount, setExpiredChatMessagesCount] = useState(0);
+  const [chatSettings, setChatSettings] = useState({
+    autoCleanEnabled: true,
+    retentionDays: 3,
+    lastCleanedAt: null,
+    lastCleanedCount: 0
+  });
+  const [selectedChatOrderId, setSelectedChatOrderId] = useState(null);
+  const activeAdminTabRef = React.useRef(activeAdminTab);
+  const selectedChatOrderIdRef = React.useRef(selectedChatOrderId);
+
+  useEffect(() => {
+    activeAdminTabRef.current = activeAdminTab;
+  }, [activeAdminTab]);
+
+  useEffect(() => {
+    selectedChatOrderIdRef.current = selectedChatOrderId;
+  }, [selectedChatOrderId]);
+
+  const refreshChatThreads = async () => {
+    const res = await fetchAdminChatThreads();
+    if (res && res.success) {
+      setChatThreads(Array.isArray(res.threads) ? res.threads : []);
+      setTotalChatUnread(Number(res.totalUnread) || 0);
+      setExpiredChatMessagesCount(Number(res.expiredMessagesCount) || 0);
+      if (res.settings) {
+        setChatSettings(res.settings);
+      }
+    }
+  };
+
+  // Deposito Dompet & Seller Toko State (Menu 5 & Menu Seller Toko)
   const [depositsList, setDepositsList] = useState(() => getDeposits());
+  const [depositSubView, setDepositSubView] = useState('deposits'); // 'deposits' | 'seller'
+  const [sellerStoresList, setSellerStoresList] = useState(() => getAllRegisteredStoresList());
+  const [allSellerStoresList, setAllSellerStoresList] = useState(() => getAllStoresForAdminList());
+  const [allSellerProductsList, setAllSellerProductsList] = useState(() => getAllSellerProductsLocal());
+  const [sellerWithdrawalsList, setSellerWithdrawalsList] = useState(() => getSellerWithdrawalsLocal());
+  const [passwordResetRequests, setPasswordResetRequests] = useState(() => getLocalPasswordResetRequests());
   const [depositFilter, setDepositFilter] = useState('all'); // 'all' | 'pending' | 'approved' | 'rejected'
   const [depositSearch, setDepositSearch] = useState('');
   const [selectedDepositForCredit, setSelectedDepositForCredit] = useState(null);
@@ -547,6 +617,9 @@ export default function AdminApp() {
     syncPermanentVisitsFromCloud().then((visits) => {
       if (visits && visits.length > 0) setPermanentVisits(visits);
     });
+
+    // 4B. Muat daftar chat transaksi dari SQLite
+    refreshChatThreads();
 
     // 5. Validasi token sesi admin dengan server database SQL
     if (adminSession && adminSession.token) {
@@ -854,6 +927,17 @@ export default function AdminApp() {
           handleLiveVouchersUpdate(freshVouchers);
         }
       });
+      syncSellerStoresFromCloud()
+        .then(() => {
+          setSellerStoresList(getAllRegisteredStoresList());
+          setAllSellerStoresList(getAllStoresForAdminList());
+        })
+        .catch(() => {});
+      syncSellerWithdrawalsFromCloud()
+        .then((wds) => {
+          if (Array.isArray(wds)) setSellerWithdrawalsList(wds);
+        })
+        .catch(() => {});
     }, 25000);
 
     // Realtime streaming Gudang Voucher dari Firebase + BroadcastChannel + CustomEvent
@@ -888,6 +972,35 @@ export default function AdminApp() {
       if (Array.isArray(liveUsers) && liveUsers.length > 0) {
         setRegisteredUsers(liveUsers);
       }
+    });
+
+    // Realtime streaming daftar Toko Seller Terdaftar & Pengajuan Pencairan
+    const syncSellerAndWithdrawals = () => {
+      syncSellerStoresFromCloud()
+        .then(() => {
+          setSellerStoresList(getAllRegisteredStoresList());
+          setAllSellerStoresList(getAllStoresForAdminList());
+          setAllSellerProductsList(getAllSellerProductsLocal());
+        })
+        .catch(() => {});
+      syncSellerWithdrawalsFromCloud()
+        .then((wds) => {
+          if (Array.isArray(wds)) setSellerWithdrawalsList(wds);
+        })
+        .catch(() => {});
+    };
+
+    syncSellerAndWithdrawals();
+    const unsubscribeSellers = listenToSellerUpdates(() => {
+      setSellerStoresList(getAllRegisteredStoresList());
+      setAllSellerStoresList(getAllStoresForAdminList());
+      setAllSellerProductsList(getAllSellerProductsLocal());
+    });
+    const unsubscribeSellerWithdrawals = listenToSellerWithdrawals((list) => {
+      if (Array.isArray(list)) setSellerWithdrawalsList(list);
+    });
+    const unsubscribePasswordResets = listenToPasswordResetUpdates(() => {
+      setPasswordResetRequests(getLocalPasswordResetRequests());
     });
 
     // Realtime streaming riwayat aktivitas dari Firebase RTDB
@@ -981,6 +1094,94 @@ export default function AdminApp() {
           saveStoredVouchers(list, { broadcast: false });
           handleLiveVouchersUpdate(list);
         }
+      },
+      onChatMessage: (payload) => {
+        refreshChatThreads();
+        const msg = payload?.message;
+        const oid = payload?.orderId;
+        if (msg && msg.senderRole === 'customer') {
+          const isViewingSameThread =
+            activeAdminTabRef.current === 'chat' && selectedChatOrderIdRef.current === oid;
+          if (!isViewingSameThread) {
+            playAdminOrderSound();
+            showToast(
+              `💬 Pesan baru dari ${msg.senderName || 'Pelanggan'} (#${oid}): "${String(msg.message || '').slice(0, 55)}"`,
+              'fa-comments text-success',
+              'success'
+            );
+          }
+        }
+      },
+      onChatRead: () => {
+        refreshChatThreads();
+      },
+      onChatCleaned: () => {
+        refreshChatThreads();
+      },
+      onChatSettingsUpdated: (settings) => {
+        if (settings) setChatSettings(settings);
+      },
+      onSellerStoreUpdated: (store) => {
+        if (store && typeof store === 'object') {
+          upsertStoreLocal(store);
+          setSellerStoresList(getAllRegisteredStoresList());
+          setAllSellerStoresList(getAllStoresForAdminList());
+        }
+        syncSellerStoresFromCloud()
+          .then(() => {
+            setSellerStoresList(getAllRegisteredStoresList());
+            setAllSellerStoresList(getAllStoresForAdminList());
+            setAllSellerProductsList(getAllSellerProductsLocal());
+          })
+          .catch(() => {
+            setSellerStoresList(getAllRegisteredStoresList());
+            setAllSellerStoresList(getAllStoresForAdminList());
+            setAllSellerProductsList(getAllSellerProductsLocal());
+          });
+        if (store && store.status === 'pending') {
+          playAdminOrderSound();
+          showToast(`🏪 Pendaftaran Seller Baru: "${store.storeName}" menunggu dibaca & di-ACC!`, 'fa-store text-warning', 'info');
+        }
+      },
+      onSellerWithdrawalUpdated: (wd) => {
+        syncSellerWithdrawalsFromCloud()
+          .then((list) => {
+            if (Array.isArray(list)) setSellerWithdrawalsList(list);
+          })
+          .catch(() => {
+            setSellerWithdrawalsList(getSellerWithdrawalsLocal());
+          });
+        if (wd && wd.status === 'pending') {
+          playAdminOrderSound();
+          showToast(`🏦 Ajuan Pencairan Uang Seller: ${wd.sellerStoreName} (Rp ${Number(wd.amount || 0).toLocaleString('id-ID')} via ${wd.methodLabel})!`, 'fa-money-bill-transfer text-cyan', 'info');
+        }
+      },
+      onSellerWalletUpdated: () => {
+        syncRegisteredUsersFromCloud()
+          .then((fresh) => {
+            if (Array.isArray(fresh)) setRegisteredUsers(fresh);
+          })
+          .catch(() => {});
+      },
+      onPasswordResetIncoming: (reqObj) => {
+        if (!reqObj?.id) return;
+        setPasswordResetRequests((prev) => {
+          const filtered = prev.filter((r) => r && r.id !== reqObj.id);
+          return [reqObj, ...filtered];
+        });
+        playAdminOrderSound();
+        showToast(
+          `🔑 Ajuan Lupa Password masuk: @${reqObj.username} (${reqObj.accountName})! Cek Seller Toko -> Reset Password.`,
+          'fa-key text-warning',
+          'info'
+        );
+      },
+      onPasswordResetUpdated: () => {
+        syncPasswordResetRequestsFromCloud(adminSession?.token || '')
+          .then((list) => {
+            if (Array.isArray(list)) setPasswordResetRequests(list);
+          })
+          .catch(() => setPasswordResetRequests(getLocalPasswordResetRequests()));
       }
     });
 
@@ -989,6 +1190,9 @@ export default function AdminApp() {
       window.removeEventListener('chaiz_server_status', handleServerStatus);
       if (unsubscribeAllTrx) unsubscribeAllTrx();
       if (unsubscribeUsers) unsubscribeUsers();
+      if (unsubscribeSellers) unsubscribeSellers();
+      if (unsubscribeSellerWithdrawals) unsubscribeSellerWithdrawals();
+      if (unsubscribePasswordResets) unsubscribePasswordResets();
       if (unsubscribeActivities) unsubscribeActivities();
       if (unsubscribeVisits) unsubscribeVisits();
       if (unsubscribeVouchers) unsubscribeVouchers();
@@ -1037,7 +1241,7 @@ export default function AdminApp() {
     }
   }, [ordersList]);
 
-  // Sinkronkan voucher atau backup terbaru saat tab dibuka
+  // Sinkronkan voucher, backup, atau chat terbaru saat tab dibuka
   useEffect(() => {
     if (activeAdminTab === 'vouchers') {
       syncVouchersFromCloud()
@@ -1051,6 +1255,31 @@ export default function AdminApp() {
           if (Array.isArray(fresh)) setBackupsList(fresh);
         })
         .catch(() => {});
+    } else if (activeAdminTab === 'chat') {
+      refreshChatThreads();
+    } else if (activeAdminTab === 'deposits' || activeAdminTab === 'sellers') {
+      syncDepositsFromCloud()
+        .then((fresh) => {
+          if (Array.isArray(fresh)) setDepositsList(fresh);
+        })
+        .catch(() => {});
+      syncRegisteredUsersFromCloud()
+        .then((fresh) => {
+          if (Array.isArray(fresh)) setRegisteredUsers(fresh);
+        })
+        .catch(() => {});
+      syncSellerStoresFromCloud()
+        .then(() => {
+          setSellerStoresList(getAllRegisteredStoresList());
+          setAllSellerStoresList(getAllStoresForAdminList());
+          setAllSellerProductsList(getAllSellerProductsLocal());
+        })
+        .catch(() => {});
+      syncSellerWithdrawalsFromCloud()
+        .then((wds) => {
+          if (Array.isArray(wds)) setSellerWithdrawalsList(wds);
+        })
+        .catch(() => {});
     }
   }, [activeAdminTab]);
 
@@ -1062,6 +1291,23 @@ export default function AdminApp() {
       })
       .catch(() => {});
   }, []);
+
+  // Sinkronkan toko seller & pencairan segera setelah admin masuk/terautentikasi
+  useEffect(() => {
+    if (!adminSession) return;
+    syncSellerStoresFromCloud()
+      .then(() => {
+        setSellerStoresList(getAllRegisteredStoresList());
+        setAllSellerStoresList(getAllStoresForAdminList());
+        setAllSellerProductsList(getAllSellerProductsLocal());
+      })
+      .catch(() => {});
+    syncSellerWithdrawalsFromCloud()
+      .then((wds) => {
+        if (Array.isArray(wds)) setSellerWithdrawalsList(wds);
+      })
+      .catch(() => {});
+  }, [adminSession]);
 
   // Subscribe to real-time product database & stock changes
   useEffect(() => {
@@ -1371,7 +1617,7 @@ export default function AdminApp() {
       const res = await approveDeposit(
         selectedDepositForCredit.id,
         nominal,
-        credentials?.adminName || 'Admin ChaizStore'
+        adminSession?.adminName || adminSession?.username || 'Admin ChaizStore'
       );
 
       if (res.success) {
@@ -1409,7 +1655,7 @@ export default function AdminApp() {
       const res = await rejectDeposit(
         selectedDepositForReject.id,
         depositRejectReason,
-        credentials?.adminName || 'Admin ChaizStore'
+        adminSession?.adminName || adminSession?.username || 'Admin ChaizStore'
       );
 
       if (res.success) {
@@ -1424,6 +1670,272 @@ export default function AdminApp() {
     } finally {
       setIsProcessingDeposit(false);
     }
+  };
+
+  // Helper lookup toko seller berdasarkan userId atau email
+  const sellerStoreByAccountMap = useMemo(() => {
+    const byId = new Map();
+    const byEmail = new Map();
+    (Array.isArray(sellerStoresList) ? sellerStoresList : []).forEach((st) => {
+      if (!st || !st.storeName) return;
+      if (st.id) byId.set(String(st.id), st);
+      if (st.ownerEmail) byEmail.set(String(st.ownerEmail).toLowerCase().trim(), st);
+    });
+    return { byId, byEmail };
+  }, [sellerStoresList]);
+
+  const findSellerStoreForDeposit = (dep) => {
+    if (!dep) return null;
+    if (dep.sellerStoreId && sellerStoreByAccountMap.byId.has(String(dep.sellerStoreId))) {
+      return sellerStoreByAccountMap.byId.get(String(dep.sellerStoreId));
+    }
+    if (dep.userId && sellerStoreByAccountMap.byId.has(String(dep.userId))) {
+      return sellerStoreByAccountMap.byId.get(String(dep.userId));
+    }
+    const email = String(dep.userEmail || '').toLowerCase().trim();
+    if (email && sellerStoreByAccountMap.byEmail.has(email)) {
+      return sellerStoreByAccountMap.byEmail.get(email);
+    }
+    return null;
+  };
+
+  const zeroBalanceSellersCount = useMemo(() => {
+    return (Array.isArray(sellerStoresList) ? sellerStoresList : []).filter((st) => {
+      if (!st) return false;
+      const stEmail = String(st.ownerEmail || '').toLowerCase().trim();
+      const matched = (registeredUsers || []).find(
+        (u) =>
+          (st.id && (u.id === st.id || u.userId === st.id)) ||
+          (stEmail && u.email && String(u.email).toLowerCase().trim() === stEmail)
+      );
+      return (matched?.chaizMoney != null ? Number(matched.chaizMoney) || 0 : 0) === 0;
+    }).length;
+  }, [sellerStoresList, registeredUsers]);
+
+  const handleExecutePaySellerSalary = async ({ sellerStore, userRecord, amount, salaryNote }) => {
+    try {
+      const res = await paySellerSalary({
+        sellerStore,
+        userRecord,
+        amount,
+        salaryNote,
+        adminName: adminSession?.adminName || adminSession?.username || 'Admin ChaizStore'
+      });
+
+      if (res.success) {
+        setDepositsList(getDeposits());
+        setRegisteredUsers(getRegisteredUsers());
+        setSellerStoresList(getAllRegisteredStoresList());
+        setAllSellerStoresList(getAllStoresForAdminList());
+        playAdminOrderSound();
+        showToast(
+          `💸 Gaji Seller Toko "${res.store?.storeName || 'Seller'}" Rp ${Number(amount).toLocaleString('id-ID')} berhasil masuk ke Dompet (Saldo baru: Rp ${Number(res.newBalance || 0).toLocaleString('id-ID')})!`,
+          'fa-circle-check text-success',
+          'success'
+        );
+        return true;
+      }
+      showToast(res.message || 'Gagal membayarkan gaji Seller Toko.', 'fa-triangle-exclamation', 'warning');
+      return false;
+    } catch (err) {
+      showToast(err.message || 'Terjadi kesalahan saat membayar gaji Seller.', 'fa-circle-xmark', 'error');
+      return false;
+    }
+  };
+
+  useEffect(() => {
+    if (!adminSession?.token) return;
+    syncPasswordResetRequestsFromCloud(adminSession.token)
+      .then((list) => {
+        if (Array.isArray(list)) setPasswordResetRequests(list);
+      })
+      .catch(() => {});
+  }, [adminSession?.token]);
+
+  const handleExecuteAdminPasswordReset = async ({ request = null, user = null, tempPassword = '123456' }) => {
+    const res = await executeAdminPasswordReset({
+      adminToken: adminSession?.token || '',
+      request,
+      user,
+      adminName: adminSession?.username || 'Admin ChaizStore',
+      tempPassword
+    });
+    if (res?.success) {
+      setPasswordResetRequests(getLocalPasswordResetRequests());
+      setRegisteredUsers(getRegisteredUsers());
+      playUserSuccessSound();
+      showToast(
+        `🔐 Password @${res.request?.username || request?.username || user?.username} di-reset ke ${res.tempPassword} & terkirim ke Seller!`,
+        'fa-key text-success',
+        'success'
+      );
+    } else {
+      showToast(res?.message || 'Gagal mereset password akun.', 'fa-triangle-exclamation', 'warning');
+    }
+    return res;
+  };
+
+  const handleRejectAdminPasswordReset = async (requestId) => {
+    const res = await rejectAdminPasswordReset({
+      adminToken: adminSession?.token || '',
+      requestId,
+      reason: 'Pengajuan reset password ditolak Admin.'
+    });
+    if (res?.success) {
+      setPasswordResetRequests(getLocalPasswordResetRequests());
+      showToast('Pengajuan reset password ditolak.', 'fa-circle-xmark', 'warning');
+    }
+  };
+
+  const handleReviewSellerStore = async (storeId, action, reason = '') => {
+    const res = await reviewUserStore(
+      storeId,
+      action,
+      reason,
+      adminSession?.adminName || adminSession?.username || 'Admin ChaizStore'
+    );
+    if (res.success) {
+      setSellerStoresList(getAllRegisteredStoresList());
+      setAllSellerStoresList(getAllStoresForAdminList());
+      setAllSellerProductsList(getAllSellerProductsLocal());
+      playAdminOrderSound();
+      const labelMap = {
+        approve: `✅ Toko Seller "${res.store?.storeName}" disetujui & resmi aktif!`,
+        reopen: `✅ Toko Seller "${res.store?.storeName}" dibuka kembali untuk berjualan!`,
+        suspend: `⛔ Penjualan Toko "${res.store?.storeName}" diblokir sementara oleh Admin.`,
+        review_hold: `🔎 Toko "${res.store?.storeName}" ditangguhkan sementara untuk ditinjau Admin.`,
+        reject: `⚠️ Pendaftaran Toko "${res.store?.storeName}" ditolak.`
+      };
+      const isOkAction = action === 'approve' || action === 'reopen';
+      showToast(
+        labelMap[action] || labelMap.reject,
+        isOkAction ? 'fa-circle-check text-success' : 'fa-shield-halved text-warning',
+        isOkAction ? 'success' : 'warning'
+      );
+      return true;
+    }
+    showToast(res.message || 'Gagal memproses review toko seller.', 'fa-triangle-exclamation', 'error');
+    return false;
+  };
+
+  const handleModerateSellerProduct = async (productId, action, note = '') => {
+    const res = await adminModerateSellerProduct(productId, {
+      action,
+      note,
+      adminToken: adminSession?.token || '',
+      adminName: adminSession?.adminName || adminSession?.username || 'Admin ChaizStore'
+    });
+    if (res?.success) {
+      setAllSellerProductsList(getAllSellerProductsLocal());
+      const prodTitle = res.product?.name || 'Produk Seller';
+      const toastMap = {
+        block: `⛔ Produk "${prodTitle}" diblokir sementara oleh Admin.`,
+        review: `🔎 Produk "${prodTitle}" ditandai Sedang Ditinjau Admin.`,
+        activate: `✅ Produk "${prodTitle}" diaktifkan kembali untuk berjualan.`
+      };
+      showToast(
+        toastMap[action] || `Status "${prodTitle}" diperbarui.`,
+        action === 'activate' ? 'fa-circle-check text-success' : 'fa-shield-halved text-warning',
+        action === 'activate' ? 'success' : 'warning'
+      );
+      return true;
+    }
+    showToast(res?.message || 'Gagal memoderasi produk seller.', 'fa-triangle-exclamation', 'error');
+    return false;
+  };
+
+  const handleAdminDeleteSellerProduct = async (product) => {
+    if (!product?.id) return false;
+    const res = await adminDeleteSellerProduct(product.id, {
+      adminToken: adminSession?.token || ''
+    });
+    if (res?.success) {
+      setAllSellerProductsList(getAllSellerProductsLocal());
+      showToast(`🗑️ Produk "${product.name}" berhasil dihapus permanen oleh Admin.`, 'fa-trash text-warning', 'warning');
+      return true;
+    }
+    showToast(res?.message || 'Gagal menghapus produk seller.', 'fa-triangle-exclamation', 'error');
+    return false;
+  };
+
+  const handleDeductSellerWallet = async ({ sellerStore, userRecord, amount, reason }) => {
+    const res = await deductSellerWallet({
+      sellerStore,
+      userRecord,
+      amount,
+      reason,
+      adminName: adminSession?.adminName || adminSession?.username || 'Admin ChaizStore'
+    });
+    if (res.success) {
+      setRegisteredUsers(getRegisteredUsers());
+      setSellerStoresList(getAllRegisteredStoresList());
+      setAllSellerStoresList(getAllStoresForAdminList());
+      showToast(
+        `📉 Saldo Dompet "${res.store?.storeName}" dikurangi Rp ${Number(amount).toLocaleString('id-ID')} (Sisa saldo: Rp ${Number(res.newBalance || 0).toLocaleString('id-ID')}).`,
+        'fa-wallet text-warning',
+        'warning'
+      );
+      return true;
+    }
+    showToast(res.message || 'Gagal mengurangi saldo seller.', 'fa-triangle-exclamation', 'error');
+    return false;
+  };
+
+  const handleAdminSubmitWithdrawal = async ({
+    sellerStore,
+    userRecord,
+    amount,
+    methodId,
+    destinationNumber,
+    destinationName,
+    note
+  }) => {
+    const res = await submitSellerWithdrawal({
+      sellerStore,
+      userRecord,
+      amount,
+      methodId,
+      destinationNumber,
+      destinationName,
+      note
+    });
+    if (res.success) {
+      setSellerWithdrawalsList(getSellerWithdrawalsLocal());
+      showToast(
+        `🏦 Ajuan pencairan Rp ${Number(amount).toLocaleString('id-ID')} via ${res.withdrawal?.methodLabel} berhasil dibuat.`,
+        'fa-money-bill-transfer text-cyan',
+        'success'
+      );
+      return true;
+    }
+    showToast(res.message || 'Gagal mengajukan pencairan uang.', 'fa-triangle-exclamation', 'warning');
+    return false;
+  };
+
+  const handleProcessSellerWithdrawal = async ({ withdrawalId, action, reason }) => {
+    const res = await processSellerWithdrawal({
+      withdrawalId,
+      action,
+      reason,
+      adminName: adminSession?.adminName || adminSession?.username || 'Admin ChaizStore'
+    });
+    if (res.success) {
+      setSellerWithdrawalsList(getSellerWithdrawalsLocal());
+      setRegisteredUsers(getRegisteredUsers());
+      setSellerStoresList(getAllRegisteredStoresList());
+      setAllSellerStoresList(getAllStoresForAdminList());
+      playAdminOrderSound();
+      showToast(
+        action === 'approve'
+          ? `💸 Pencairan dana Rp ${Number(res.withdrawal?.amount || 0).toLocaleString('id-ID')} via ${res.withdrawal?.methodLabel} telah disetujui & saldo dipotong!`
+          : `⚠️ Ajuan pencairan #${String(withdrawalId).slice(-8)} ditolak.`,
+        action === 'approve' ? 'fa-circle-check text-success' : 'fa-circle-xmark text-warning',
+        action === 'approve' ? 'success' : 'warning'
+      );
+      return true;
+    }
+    showToast(res.message || 'Gagal memproses pencairan uang.', 'fa-triangle-exclamation', 'error');
+    return false;
   };
 
   const handleOpenFulfillModal = (order) => {
@@ -2470,6 +2982,33 @@ export default function AdminApp() {
     }
   };
 
+  // Toggle Centang Biru Resmi (Admin Special Verified) vs Centang Hijau Standar
+  const handleToggleOfficialVerify = async (user) => {
+    if (!user) return;
+    const currentlyBlue = Boolean(user.isOfficialVerified || user.verifiedBadge === 'blue');
+    const nextBlue = !currentlyBlue;
+    const updated = await setUserOfficialVerified(user, nextBlue);
+    reloadAllData();
+    if (selectedUserDetail && (selectedUserDetail.id === user.id || selectedUserDetail.userId === user.userId)) {
+      setSelectedUserDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              isOfficialVerified: nextBlue,
+              verifiedBadge: nextBlue ? 'blue' : 'green',
+              ...(updated || {})
+            }
+          : null
+      );
+    }
+    showToast(
+      nextBlue
+        ? `💙 Akun ${user.name || user.email} kini memiliki Lencana Centang Biru Resmi!`
+        : `💚 Lencana akun ${user.name || user.email} dikembalikan ke Centang Hijau standar.`,
+      nextBlue ? 'fa-circle-check text-cyan' : 'fa-circle-check text-success'
+    );
+  };
+
   // Open Notice Modal for Visitor or User
   const handleOpenNoticeModal = (visitor) => {
     setNoticeTargetVisitor(visitor);
@@ -2812,6 +3351,11 @@ export default function AdminApp() {
   // VIEW 2: DASHBOARD UTAMA ADMIN (CLEAN MODERN SaaS BACKOFFICE)
   // =========================================================================
   const activeVouchersCount = vouchersList.filter((v) => !v.isUsed && v.isActive !== false).length;
+  const pendingSellersCount = (allSellerStoresList || []).filter((s) => s && s.status === 'pending').length;
+  const pendingWithdrawalsCount = (sellerWithdrawalsList || []).filter((w) => w && w.status === 'pending').length;
+  const pendingPasswordResetsCount = (passwordResetRequests || []).filter((r) => r && r.status === 'pending').length;
+  const pendingSellerAlertsTotal = pendingSellersCount + pendingWithdrawalsCount + pendingPasswordResetsCount;
+
   const adminNavSections = [
     {
       heading: 'Overview',
@@ -2835,11 +3379,25 @@ export default function AdminApp() {
           alert: pendingOrdersCount > 0
         },
         {
+          id: 'chat',
+          label: 'Chat Pelanggan',
+          icon: 'fa-solid fa-comments',
+          count: totalChatUnread > 0 ? totalChatUnread : null,
+          alert: totalChatUnread > 0
+        },
+        {
           id: 'deposits',
           label: 'Deposit Dompet',
           icon: 'fa-solid fa-money-bill-transfer',
           count: pendingDepositsCount > 0 ? `${pendingDepositsCount} Baru` : depositsList.length,
           alert: pendingDepositsCount > 0
+        },
+        {
+          id: 'sellers',
+          label: 'Seller Toko',
+          icon: 'fa-solid fa-store',
+          count: pendingSellerAlertsTotal > 0 ? `${pendingSellerAlertsTotal} Baru` : allSellerStoresList.length,
+          alert: pendingSellerAlertsTotal > 0
         },
         {
           id: 'gudang',
@@ -2973,7 +3531,9 @@ export default function AdminApp() {
 
       <div className="sidebar-footer-dock">
         <div className="sidebar-admin-card">
-          <span className="sidebar-admin-avatar">{adminInitialChar}</span>
+          <span className="sidebar-admin-avatar">
+            <img src="/chaizz.png" alt="Admin ChaizStore" className="admin-logo-avatar-img" />
+          </span>
           <div className="sidebar-admin-info">
             <strong>{adminSession?.username || 'Administrator'}</strong>
             <span>Administrator</span>
@@ -3201,7 +3761,9 @@ export default function AdminApp() {
 
             <div className="mobile-sheet-header">
               <div className="mobile-sheet-user">
-                <span className="mobile-sheet-avatar">{adminInitialChar}</span>
+                <span className="mobile-sheet-avatar">
+                  <img src="/chaizz.png" alt="Admin ChaizStore" className="admin-logo-avatar-img" />
+                </span>
                 <div>
                   <strong>{adminSession?.username || 'Administrator'}</strong>
                   <span>ChaizStore Admin &bull; {isServerOnline ? 'Node 0ms' : 'Cloud Live'}</span>
@@ -4384,8 +4946,22 @@ export default function AdminApp() {
                                   <span className={`avatar-status-badge ${online ? 'status-online' : 'status-offline'}`}></span>
                                 </div>
                                 <div className="user-name-box">
-                                  <strong>{u.name || 'Pengguna'}</strong>
-                                  <span className="user-id-sub">ID: {String(u.id || u.userId || '').slice(-6) || '-'}</span>
+                                  <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                                    <span>{u.name || 'Pengguna'}</span>
+                                    <i
+                                      className={`fa-solid fa-circle-check verified-check-icon ${
+                                        u.isOfficialVerified || u.verifiedBadge === 'blue' ? 'is-blue' : 'is-green'
+                                      }`}
+                                      title={
+                                        u.isOfficialVerified || u.verifiedBadge === 'blue'
+                                          ? 'Centang Biru (Terverifikasi Khusus / Admin)'
+                                          : 'Centang Hijau (Profil Standar)'
+                                      }
+                                    ></i>
+                                  </strong>
+                                  <span className="user-id-sub">
+                                    {u.username ? `@${u.username} • ` : ''}ID: {String(u.id || u.userId || '').slice(-6) || '-'}
+                                  </span>
                                 </div>
                               </div>
                             </td>
@@ -4537,6 +5113,22 @@ export default function AdminApp() {
                                   <i className="fa-solid fa-eye"></i>
                                 </button>
 
+                                {/* Toggle Centang Biru Resmi */}
+                                <button
+                                  type="button"
+                                  className={`btn-tbl-action btn-verify-blue ${
+                                    u.isOfficialVerified || u.verifiedBadge === 'blue' ? 'is-active' : ''
+                                  }`}
+                                  onClick={() => handleToggleOfficialVerify(u)}
+                                  title={
+                                    u.isOfficialVerified || u.verifiedBadge === 'blue'
+                                      ? 'Cabut Centang Biru (Kembalikan ke Centang Hijau)'
+                                      : 'Beri Centang Biru Khusus (Terverifikasi Admin)'
+                                  }
+                                >
+                                  <i className="fa-solid fa-circle-check"></i>
+                                </button>
+
                                 {/* Hapus Data */}
                                 <button
                                   type="button"
@@ -4594,7 +5186,14 @@ export default function AdminApp() {
                               <span className={`avatar-status-badge ${online ? 'status-online' : 'status-offline'}`}></span>
                             </div>
                             <div className="mcard-user-meta">
-                              <strong>{u.name || 'Pengguna'}</strong>
+                              <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                                <span>{u.name || 'Pengguna'}</span>
+                                <i
+                                  className={`fa-solid fa-circle-check verified-check-icon ${
+                                    u.isOfficialVerified || u.verifiedBadge === 'blue' ? 'is-blue' : 'is-green'
+                                  }`}
+                                ></i>
+                              </strong>
                               <span>{u.email || '-'}</span>
                             </div>
                           </div>
@@ -4663,6 +5262,19 @@ export default function AdminApp() {
                           <button type="button" className="mbtn mbtn-primary" onClick={() => setSelectedUserDetail(u)}>
                             <i className="fa-solid fa-eye"></i>
                             <span>Detail</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            className={`mbtn mbtn-verify-blue ${
+                              u.isOfficialVerified || u.verifiedBadge === 'blue' ? 'is-active' : ''
+                            }`}
+                            onClick={() => handleToggleOfficialVerify(u)}
+                          >
+                            <i className="fa-solid fa-circle-check"></i>
+                            <span>
+                              {u.isOfficialVerified || u.verifiedBadge === 'blue' ? 'Centang Biru' : 'Beri Biru'}
+                            </span>
                           </button>
 
                           <button
@@ -5602,6 +6214,23 @@ export default function AdminApp() {
                                     <strong className="order-total-price">
                                       Rp {displayPrice.toLocaleString('id-ID')}
                                     </strong>
+                                    {(Number(order.adminFee) > 0 || order.sellerId) && (
+                                      <div className="order-fee-profit-meta">
+                                        {Number(order.adminFee) > 0 && (
+                                          <span className="order-profit-mini-chip">
+                                            Admin +Rp {Number(order.adminFee).toLocaleString('id-ID')} (Laba Owner ~Rp {Number(order.ownerProfit || 0).toLocaleString('id-ID')})
+                                          </span>
+                                        )}
+                                        {order.sellerId && (
+                                          <span className={`order-seller-settle-chip ${order.sellerSettled ? 'is-settled' : 'is-pending'}`}>
+                                            <i className={`fa-solid ${order.sellerSettled ? 'fa-circle-check' : 'fa-clock'}`}></i>{' '}
+                                            Dompet {order.sellerStoreName || 'Seller'}: Rp{' '}
+                                            {Number(order.sellerPayoutAmount || order.price || 0).toLocaleString('id-ID')}{' '}
+                                            {order.sellerSettled ? '(Masuk)' : '(Menunggu Lunas)'}
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
                                     {vInfo.hasVoucher ? (
                                       <div className="order-voucher-tag-wrap">
                                         <button
@@ -5782,6 +6411,24 @@ export default function AdminApp() {
                                 >
                                   <i className="fa-solid fa-paper-plane"></i>
                                 </button>
+                                {(() => {
+                                  const tChat = chatThreads.find((t) => t && t.orderId === order.id);
+                                  const tUnread = Number(tChat?.unreadByAdmin) || 0;
+                                  return (
+                                    <button
+                                      type="button"
+                                      className={`btn-admin-order-action-chat ${tUnread > 0 ? 'has-unread' : ''}`}
+                                      onClick={() => {
+                                        setSelectedChatOrderId(order.id);
+                                        selectAdminTab('chat');
+                                      }}
+                                      title="Buka Chat Pelanggan untuk transaksi ini"
+                                    >
+                                      <i className="fa-solid fa-comments"></i>
+                                      {tUnread > 0 && <span className="order-chat-unread-dot">{tUnread}</span>}
+                                    </button>
+                                  );
+                                })()}
                                 {order.adminProofUrl && (
                                   <button
                                     type="button"
@@ -5880,6 +6527,21 @@ export default function AdminApp() {
                               <i className="fa-solid fa-wallet"></i> {order.paymentMethod || 'QRIS Instant'}
                             </span>
                           </div>
+                          {(Number(order.adminFee) > 0 || order.sellerId) && (
+                            <div className="order-fee-profit-meta" style={{ marginTop: '6px' }}>
+                              {Number(order.adminFee) > 0 && (
+                                <span className="order-profit-mini-chip">
+                                  Laba Owner ~Rp {Number(order.ownerProfit || 0).toLocaleString('id-ID')} (Admin +Rp {Number(order.adminFee).toLocaleString('id-ID')})
+                                </span>
+                              )}
+                              {order.sellerId && (
+                                <span className={`order-seller-settle-chip ${order.sellerSettled ? 'is-settled' : 'is-pending'}`}>
+                                  Dompet Seller Rp {Number(order.sellerPayoutAmount || order.price || 0).toLocaleString('id-ID')}{' '}
+                                  {order.sellerSettled ? '✓' : '(Menunggu Lunas)'}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
 
                         <div className="mcard-meta-chips">
@@ -5960,6 +6622,25 @@ export default function AdminApp() {
                             <i className="fa-solid fa-paper-plane"></i>
                             <span>Kirim / Proses Akun</span>
                           </button>
+                          {(() => {
+                            const tChat = chatThreads.find((t) => t && t.orderId === order.id);
+                            const tUnread = Number(tChat?.unreadByAdmin) || 0;
+                            return (
+                              <button
+                                type="button"
+                                className="mbtn mbtn-success mbtn-compact"
+                                onClick={() => {
+                                  setSelectedChatOrderId(order.id);
+                                  selectAdminTab('chat');
+                                }}
+                                title="Chat Pelanggan"
+                                style={{ position: 'relative' }}
+                              >
+                                <i className="fa-solid fa-comments"></i>
+                                {tUnread > 0 && <span className="order-chat-unread-dot">{tUnread}</span>}
+                              </button>
+                            );
+                          })()}
                           {order.adminProofUrl && (
                             <button
                               type="button"
@@ -5982,6 +6663,26 @@ export default function AdminApp() {
         )}
 
         {/* ===================================================================
+            MENU 4B: CHAT TRANSAKSI PELANGGAN (WHATSAPP WEB + AUTO-BERSIH 3 HARI)
+            =================================================================== */}
+        {activeAdminTab === 'chat' && (
+          <AdminChatTab
+            ordersList={ordersList}
+            registeredUsers={registeredUsers}
+            adminSession={adminSession}
+            chatThreads={chatThreads}
+            chatSettings={chatSettings}
+            expiredMessagesCount={expiredChatMessagesCount}
+            selectedOrderId={selectedChatOrderId}
+            onSelectOrderId={setSelectedChatOrderId}
+            onRefreshThreads={refreshChatThreads}
+            onOpenOrderFulfill={(order) => handleOpenFulfillModal(order)}
+            onShowToast={showToast}
+            isServerOnline={isServerOnline}
+          />
+        )}
+
+        {/* ===================================================================
             MENU 5: PESANAN DEPOSIT DOMPET (VERIFIKASI QRIS & TOP UP INSTAN)
             =================================================================== */}
         {activeAdminTab === 'deposits' && (
@@ -5999,21 +6700,73 @@ export default function AdminApp() {
               <div className="admin-quick-actions orders-quick-actions-bar">
                 <button
                   type="button"
+                  className={`admin-action-btn action-seller-feature ${depositSubView === 'seller' ? 'is-active' : ''}`}
+                  onClick={() => setDepositSubView((prev) => (prev === 'seller' ? 'deposits' : 'seller'))}
+                  title="Buka fitur khusus Seller Toko, pantau saldo Rp 0, dan bayar gaji Seller"
+                >
+                  <i className="fa-solid fa-store"></i>
+                  <span>Fitur Seller ({sellerStoresList.length})</span>
+                  {zeroBalanceSellersCount > 0 && (
+                    <span className="seller-btn-zero-pill" title={`${zeroBalanceSellersCount} seller masih bersaldo Rp 0`}>
+                      {zeroBalanceSellersCount} Rp 0
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
                   className="admin-action-btn action-refresh-orders"
                   onClick={() => {
                     syncDepositsFromCloud().then((fresh) => {
                       if (fresh) setDepositsList(fresh);
                     });
+                    syncRegisteredUsersFromCloud().then((fresh) => {
+                      if (fresh) setRegisteredUsers(fresh);
+                    });
+                    syncSellerStoresFromCloud()
+                      .then(() => {
+                        setSellerStoresList(getAllRegisteredStoresList());
+                        setAllSellerStoresList(getAllStoresForAdminList());
+                      })
+                      .catch(() => {});
+                    syncSellerWithdrawalsFromCloud()
+                      .then((wds) => {
+                        if (Array.isArray(wds)) setSellerWithdrawalsList(wds);
+                      })
+                      .catch(() => {});
                     setDepositsList(getDeposits());
-                    showToast('Data pesanan deposit dimuat ulang!', 'fa-arrows-rotate', 'info');
+                    setSellerStoresList(getAllRegisteredStoresList());
+                    setAllSellerStoresList(getAllStoresForAdminList());
+                    showToast('Data deposit, saldo Rp 0 & daftar seller dimuat ulang!', 'fa-arrows-rotate', 'info');
                   }}
-                  title="Muat ulang data pengajuan deposit"
+                  title="Muat ulang data pengajuan deposit & seller"
                 >
                   <i className="fa-solid fa-arrows-rotate"></i>
                   <span>Refresh Depo</span>
                 </button>
               </div>
             </section>
+
+            {depositSubView === 'seller' ? (
+              <AdminDepositSellerPanel
+                sellerStores={sellerStoresList}
+                pendingSellersCount={pendingSellersCount}
+                totalAdminStoresCount={allSellerStoresList.length}
+                onOpenSellerTokoTab={() => setActiveAdminTab('sellers')}
+                registeredUsers={registeredUsers}
+                depositsList={depositsList}
+                onPaySellerSalary={handleExecutePaySellerSalary}
+                onBackToDeposits={() => setDepositSubView('deposits')}
+                onJumpToDepositSearch={(query) => {
+                  setDepositSearch(query || '');
+                  setDepositFilter('all');
+                  setDepositSubView('deposits');
+                }}
+                formatFullDateTime={formatDepositFullDateTime}
+                formatTimeAgo={formatTimeAgo}
+              />
+            ) : (
+              <>
 
             {/* Live Depo Alert Box (Menampilkan Notifikasi Depo Terkini) */}
             {depositsList.length > 0 && (
@@ -6034,7 +6787,13 @@ export default function AdminApp() {
                         (dep.userId && (u.id === dep.userId || u.userId === dep.userId)) ||
                         (dep.userEmail && u.email && u.email.toLowerCase() === dep.userEmail.toLowerCase())
                     );
-                    const userBal = matchedUser?.chaizMoney != null ? Number(matchedUser.chaizMoney) : 0;
+                    const userBal =
+                      matchedUser?.chaizMoney != null
+                        ? Number(matchedUser.chaizMoney) || 0
+                        : dep.balanceSnapshot != null
+                        ? Number(dep.balanceSnapshot) || 0
+                        : 0;
+                    const matchedSellerStore = findSellerStoreForDeposit(dep);
                     const avatar = matchedUser?.picture || matchedUser?.photoURL || dep.userAvatar;
                     const dt = formatDepositFullDateTime(dep.createdAt);
                     const isUrgent = dep.status === 'pending';
@@ -6059,6 +6818,11 @@ export default function AdminApp() {
                             <div className="depo-card-info">
                               <strong className="depo-card-name">{dep.userName || matchedUser?.name || 'Pengguna'}</strong>
                               <span className="depo-card-email">{dep.userEmail || matchedUser?.email || '-'}</span>
+                              {matchedSellerStore && (
+                                <span className="depo-seller-inline-badge">
+                                  <i className="fa-solid fa-store"></i> {matchedSellerStore.storeName}
+                                </span>
+                              )}
                             </div>
                           </div>
                           <span className={`deposit-badge ${dep.status}`} style={{ fontSize: '0.68rem', padding: '2px 8px' }}>
@@ -6073,7 +6837,9 @@ export default function AdminApp() {
                           </div>
                           <div className="depo-card-balance">
                             <span className="depo-card-balance-label">Saldo Akun Saat Ini:</span>
-                            <strong className="depo-card-balance-val">Rp {userBal.toLocaleString('id-ID')}</strong>
+                            <strong className={`depo-card-balance-val ${userBal === 0 ? 'is-zero' : ''}`}>
+                              Rp {userBal.toLocaleString('id-ID')}
+                            </strong>
                           </div>
                         </div>
 
@@ -6252,7 +7018,21 @@ export default function AdminApp() {
                             (dep.userId && (u.id === dep.userId || u.userId === dep.userId)) ||
                             (dep.userEmail && u.email && u.email.toLowerCase() === dep.userEmail.toLowerCase())
                         );
-                        const userCurrentChaizMoney = matchedUser?.chaizMoney != null ? Number(matchedUser.chaizMoney) : 0;
+                        const userCurrentChaizMoney =
+                          matchedUser?.chaizMoney != null
+                            ? Number(matchedUser.chaizMoney) || 0
+                            : dep.balanceSnapshot != null
+                            ? Number(dep.balanceSnapshot) || 0
+                            : 0;
+                        const matchedSellerStore = findSellerStoreForDeposit(dep);
+                        const isSaleCreditDep =
+                          dep.depositType === 'seller_sale' ||
+                          dep.gateway === 'auto_qris_sale' ||
+                          dep.gateway === 'seller_sale_settled';
+                        const isSalaryDep =
+                          dep.depositType === 'seller_salary' ||
+                          dep.gateway === 'seller_salary' ||
+                          dep.paymentMethod === 'Gaji Seller Toko';
                         const userAvatar = matchedUser?.picture || matchedUser?.photoURL || dep.userAvatar;
                         const dt = formatDepositFullDateTime(dep.createdAt);
 
@@ -6312,8 +7092,16 @@ export default function AdminApp() {
                                       <i className="fa-brands fa-whatsapp"></i> {dep.userPhone}
                                     </a>
                                   )}
-                                  {/* Saldo Dompet Akun Saat Ini */}
-                                  <div className="user-current-chaizmoney-badge" title="Jumlah Saldo Dompet yang dimiliki akun ini saat ini">
+                                  {matchedSellerStore && (
+                                    <span className="depo-seller-inline-badge" title={`Seller Toko: ${matchedSellerStore.storeName}`}>
+                                      <i className="fa-solid fa-store"></i> Seller: {matchedSellerStore.storeName}
+                                    </span>
+                                  )}
+                                  {/* Saldo Dompet Akun Saat Ini (otomatis tampil termasuk Rp 0) */}
+                                  <div
+                                    className={`user-current-chaizmoney-badge ${userCurrentChaizMoney === 0 ? 'is-zero' : ''}`}
+                                    title="Jumlah Saldo Dompet yang dimiliki akun ini saat ini"
+                                  >
                                     <i className="fa-solid fa-wallet text-cyan"></i>
                                     <span className="badge-label">Saldo Akun:</span>
                                     <strong>Rp {userCurrentChaizMoney.toLocaleString('id-ID')}</strong>
@@ -6328,7 +7116,15 @@ export default function AdminApp() {
                                 <strong style={{ fontSize: '1.08rem', color: 'var(--admin-cyan-light, #22d3ee)', fontWeight: 800 }}>
                                   + Rp {Number(dep.amount || 0).toLocaleString('id-ID')}
                                 </strong>
-                                {dep.gateway === 'janspayment' ? (
+                                {isSaleCreditDep ? (
+                                  <span className="depo-gateway-pill gateway-salary" style={{ background: 'rgba(16, 185, 129, 0.16)', color: '#34d399', borderColor: 'rgba(16, 185, 129, 0.35)' }}>
+                                    <i className="fa-solid fa-coins"></i> Penjualan Lunas (Auto)
+                                  </span>
+                                ) : isSalaryDep ? (
+                                  <span className="depo-gateway-pill gateway-salary">
+                                    <i className="fa-solid fa-hand-holding-dollar"></i> Gaji Seller Toko
+                                  </span>
+                                ) : dep.gateway === 'janspayment' ? (
                                   <span className="depo-gateway-pill gateway-janspay">
                                     <i className="fa-solid fa-bolt text-warning"></i> JansPayment QRIS
                                   </span>
@@ -6347,7 +7143,25 @@ export default function AdminApp() {
 
                             {/* Bukti Foto / QRIS Gateway */}
                             <td>
-                              {dep.proofUrl ? (
+                              {isSaleCreditDep || dep.proofUrl === 'SELLER_SALE_SETTLED' ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                  <span style={{ fontSize: '0.74rem', color: 'var(--dash-emerald, #34d399)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                    <i className="fa-solid fa-store"></i> {dep.sellerStoreName || matchedSellerStore?.storeName || 'Toko Seller'}
+                                  </span>
+                                  <span style={{ fontSize: '0.68rem', color: 'var(--dash-text-muted, #94a3b8)' }}>
+                                    Masuk Otomatis QRIS/Lunas
+                                  </span>
+                                </div>
+                              ) : isSalaryDep || dep.proofUrl === 'SELLER_SALARY_PAYOUT' ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                  <span style={{ fontSize: '0.74rem', color: 'var(--dash-emerald, #34d399)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                    <i className="fa-solid fa-store"></i> {dep.sellerStoreName || matchedSellerStore?.storeName || 'Toko Seller'}
+                                  </span>
+                                  <span style={{ fontSize: '0.68rem', color: 'var(--dash-text-muted, #94a3b8)' }}>
+                                    Gaji Seller Dompet
+                                  </span>
+                                </div>
+                              ) : dep.proofUrl ? (
                                 <button
                                   type="button"
                                   className="proof-thumb-btn"
@@ -6441,7 +7255,17 @@ export default function AdminApp() {
                         (dep.userId && (u.id === dep.userId || u.userId === dep.userId)) ||
                         (dep.userEmail && u.email && u.email.toLowerCase() === dep.userEmail.toLowerCase())
                     );
-                    const userCurrentChaizMoney = matchedUser?.chaizMoney != null ? Number(matchedUser.chaizMoney) : 0;
+                    const userCurrentChaizMoney =
+                      matchedUser?.chaizMoney != null
+                        ? Number(matchedUser.chaizMoney) || 0
+                        : dep.balanceSnapshot != null
+                        ? Number(dep.balanceSnapshot) || 0
+                        : 0;
+                    const matchedSellerStore = findSellerStoreForDeposit(dep);
+                    const isSalaryDep =
+                      dep.depositType === 'seller_salary' ||
+                      dep.gateway === 'seller_salary' ||
+                      dep.paymentMethod === 'Gaji Seller Toko';
                     const userAvatar = matchedUser?.picture || matchedUser?.photoURL || dep.userAvatar;
                     const dt = formatDepositFullDateTime(dep.createdAt);
 
@@ -6471,6 +7295,11 @@ export default function AdminApp() {
                           <div className="mcard-user-meta">
                             <strong>{dep.userName || matchedUser?.name || 'Pengguna'}</strong>
                             <span>{dep.userEmail || matchedUser?.email || '-'}</span>
+                            {matchedSellerStore && (
+                              <span className="depo-seller-inline-badge">
+                                <i className="fa-solid fa-store"></i> Seller: {matchedSellerStore.storeName}
+                              </span>
+                            )}
                           </div>
                         </div>
 
@@ -6478,12 +7307,12 @@ export default function AdminApp() {
                           <div className="mcard-price-row">
                             <span className="mcard-price-val">+ Rp {Number(dep.amount || 0).toLocaleString('id-ID')}</span>
                             <span className="mcard-chip">
-                              <i className={`fa-solid ${dep.gateway === 'janspayment' ? 'fa-bolt text-warning' : 'fa-qrcode'}`}></i>
-                              {dep.gateway === 'janspayment' ? 'JansPay QRIS' : 'QRIS Manual'}
+                              <i className={`fa-solid ${isSalaryDep ? 'fa-hand-holding-dollar text-success' : dep.gateway === 'janspayment' ? 'fa-bolt text-warning' : 'fa-qrcode'}`}></i>
+                              {isSalaryDep ? 'Gaji Seller' : dep.gateway === 'janspayment' ? 'JansPay QRIS' : 'QRIS Manual'}
                             </span>
                           </div>
                           <div className="mcard-meta-chips">
-                            <span className="mcard-chip">
+                            <span className={`mcard-chip ${userCurrentChaizMoney === 0 ? 'is-zero-wallet' : ''}`}>
                               <i className="fa-solid fa-wallet"></i> Saldo Akun: Rp {userCurrentChaizMoney.toLocaleString('id-ID')}
                             </span>
                             {dep.userPhone && (
@@ -6544,7 +7373,49 @@ export default function AdminApp() {
                 </>
               )}
             </section>
+              </>
+            )}
           </div>
+        )}
+
+        {/* ===================================================================
+            MENU KHUSUS: SELLER TOKO (PENDING ACC, BAYAR GAJI, KURANGI SALDO & PENCAIRAN)
+            =================================================================== */}
+        {activeAdminTab === 'sellers' && (
+          <AdminSellerTokoTab
+            allStores={allSellerStoresList}
+            allSellerProducts={allSellerProductsList}
+            registeredUsers={registeredUsers}
+            depositsList={depositsList}
+            withdrawalsList={sellerWithdrawalsList}
+            passwordResetRequests={passwordResetRequests}
+            adminToken={adminSession?.token || ''}
+            onReviewStore={handleReviewSellerStore}
+            onModerateProduct={handleModerateSellerProduct}
+            onDeleteProduct={handleAdminDeleteSellerProduct}
+            onPaySalary={handleExecutePaySellerSalary}
+            onDeductWallet={handleDeductSellerWallet}
+            onSubmitWithdrawal={handleAdminSubmitWithdrawal}
+            onProcessWithdrawal={handleProcessSellerWithdrawal}
+            onExecutePasswordReset={handleExecuteAdminPasswordReset}
+            onRejectPasswordReset={handleRejectAdminPasswordReset}
+            onRefreshAll={() => {
+              syncSellerStoresFromCloud().then(() => {
+                setSellerStoresList(getAllRegisteredStoresList());
+                setAllSellerStoresList(getAllStoresForAdminList());
+                setAllSellerProductsList(getAllSellerProductsLocal());
+              });
+              syncSellerWithdrawalsFromCloud().then((wds) => Array.isArray(wds) && setSellerWithdrawalsList(wds));
+              syncPasswordResetRequestsFromCloud(adminSession?.token || '').then((prs) => {
+                if (Array.isArray(prs)) setPasswordResetRequests(prs);
+              });
+              syncRegisteredUsersFromCloud().then((u) => Array.isArray(u) && setRegisteredUsers(u));
+              syncDepositsFromCloud().then((d) => Array.isArray(d) && setDepositsList(d));
+              showToast('Data Seller Toko, pending & pencairan dimuat ulang!', 'fa-arrows-rotate', 'info');
+            }}
+            formatFullDateTime={formatDepositFullDateTime}
+            formatTimeAgo={formatTimeAgo}
+          />
         )}
 
         {/* ===================================================================
@@ -7170,6 +8041,16 @@ export default function AdminApp() {
 
         <button
           type="button"
+          className={`mobile-dock-btn ${activeAdminTab === 'chat' ? 'active' : ''}`}
+          onClick={() => selectAdminTab('chat')}
+        >
+          <i className="fa-solid fa-comments"></i>
+          <span>Chat</span>
+          {totalChatUnread > 0 && <strong className="mobile-dock-badge">{totalChatUnread}</strong>}
+        </button>
+
+        <button
+          type="button"
           className={`mobile-dock-btn ${activeAdminTab === 'deposits' ? 'active' : ''}`}
           onClick={() => selectAdminTab('deposits')}
         >
@@ -7695,14 +8576,40 @@ export default function AdminApp() {
                   <div className="modal-user-avatar-initial">{(selectedUserDetail.name || 'U').charAt(0).toUpperCase()}</div>
                 )}
                 <div className="modal-user-summary-text">
-                  <h4>{selectedUserDetail.name}</h4>
-                  <span className="modal-email">{selectedUserDetail.email}</span>
+                  <h4 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                    <span>{selectedUserDetail.name}</span>
+                    <i
+                      className={`fa-solid fa-circle-check verified-check-icon ${
+                        selectedUserDetail.isOfficialVerified || selectedUserDetail.verifiedBadge === 'blue'
+                          ? 'is-blue'
+                          : 'is-green'
+                      }`}
+                    ></i>
+                  </h4>
+                  <span className="modal-email">
+                    {selectedUserDetail.username ? `@${selectedUserDetail.username} • ` : ''}
+                    {selectedUserDetail.email}
+                  </span>
                   <div className="modal-badge-row">
                     <span className={`presence-badge ${isUserOnline(selectedUserDetail) ? 'presence-online' : 'presence-offline'}`}>
                       {isUserOnline(selectedUserDetail) ? 'Sedang Online' : 'Offline'}
                     </span>
                     <span className={`session-badge ${selectedUserDetail.sessionStatus === 'logged_out' ? 'session-logged-out' : 'session-logged-in'}`}>
                       {selectedUserDetail.sessionStatus === 'logged_out' ? 'Log Out' : 'Masih Login'}
+                    </span>
+                    <span
+                      className={`verified-tier-pill ${
+                        selectedUserDetail.isOfficialVerified || selectedUserDetail.verifiedBadge === 'blue'
+                          ? 'is-blue'
+                          : 'is-green'
+                      }`}
+                    >
+                      <i className="fa-solid fa-circle-check"></i>
+                      <span>
+                        {selectedUserDetail.isOfficialVerified || selectedUserDetail.verifiedBadge === 'blue'
+                          ? 'Centang Biru (Resmi)'
+                          : 'Centang Hijau (Standar)'}
+                      </span>
                     </span>
                   </div>
                 </div>
@@ -7757,6 +8664,19 @@ export default function AdminApp() {
             </div>
 
             <div className="admin-modal-footer">
+              <button
+                type="button"
+                className={`btn-modal-save btn-verify-blue-modal ${
+                  selectedUserDetail.isOfficialVerified || selectedUserDetail.verifiedBadge === 'blue' ? 'is-active' : ''
+                }`}
+                onClick={() => handleToggleOfficialVerify(selectedUserDetail)}
+              >
+                <i className="fa-solid fa-circle-check"></i>{' '}
+                {selectedUserDetail.isOfficialVerified || selectedUserDetail.verifiedBadge === 'blue'
+                  ? 'Kembalikan ke Centang Hijau'
+                  : 'Beri Centang Biru Resmi'}
+              </button>
+
               {selectedUserDetail.banStatus?.isBanned ? (
                 <button
                   type="button"
