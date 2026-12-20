@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 export const STOP_BULLYING_POSTER_URL = '/stop-bullying-poster.jpg?v=20261220';
 
 /**
- * Jendela notifikasi Stop Bullying & Anti-Perundungan yang tampil
+ * Jendela notifikasi pengumuman Kucing Hilang (Caca) yang tampil
  * setelah animasi intro logo selesai saat memasuki website.
  */
 export default function StopBullyingNoticeModal({ isOpen, onClose }) {
@@ -43,7 +43,7 @@ export default function StopBullyingNoticeModal({ isOpen, onClose }) {
           type="button"
           className="stop-bullying-close-btn"
           onClick={onClose}
-          aria-label="Tutup pemberitahuan Stop Bullying"
+          aria-label="Tutup pengumuman kucing hilang Caca"
           title="Tutup"
         >
           <i className="fa-solid fa-xmark"></i>
@@ -51,16 +51,16 @@ export default function StopBullyingNoticeModal({ isOpen, onClose }) {
 
         <div className="stop-bullying-header">
           <div className="stop-bullying-badge-row">
-            <span className="stop-bullying-badge">
-              <i className="fa-solid fa-hand"></i> STOP BULLYING &amp; ANTI-PERUNDUNGAN
+            <span className="stop-bullying-badge is-lost-cat">
+              <i className="fa-solid fa-paw"></i> PENGUMUMAN KUCING HILANG • CACA
             </span>
           </div>
 
           <h3 id="stopBullyingTitle" className="stop-bullying-title">
-            Stop Bullying &amp; Anti-Perundungan
+            Kucing Hilang — Namanya Caca
           </h3>
           <p className="stop-bullying-sub">
-            Mari bersama menolak segala bentuk perundungan &amp; saling menghargai sesama
+            Mohon bantuannya apabila melihat atau menemukan kucing kesayangan kami
           </p>
         </div>
 
@@ -69,7 +69,7 @@ export default function StopBullyingNoticeModal({ isOpen, onClose }) {
             <div className="stop-bullying-poster-wrap stop-bullying-poster-tall">
               <img
                 src={STOP_BULLYING_POSTER_URL}
-                alt="Poster Pengumuman"
+                alt="Poster Kucing Hilang Caca"
                 className="stop-bullying-poster-img"
                 onError={() => setPosterError(true)}
               />
@@ -78,13 +78,18 @@ export default function StopBullyingNoticeModal({ isOpen, onClose }) {
 
           <div className="stop-bullying-message-box">
             <p className="stop-bullying-condolence">
-              <strong>Bullying</strong> dengan tujuan tidak jelas hanya merugikan pihak-pihak serta orang-orang yang tidak berdosa, menjadikan sesama sebagai bahan perundungan, dan merusak kesehatan mental.
+              <strong>Ciri-Ciri Caca:</strong> Menggunakan kalung tanpa lonceng, ukuran tubuh besar, kondisi takut / galak, dan berstatus <strong>sudah disterilkan</strong>.
             </p>
-            <div className="stop-bullying-pledge">
-              <i className="fa-solid fa-triangle-exclamation"></i>
-              <span>
-                <strong>#StopBullying:</strong> Tidak ada tujuan baik maupun keuntungan apa pun dari tindakan bullying — perbuatan tersebut hanya merugikan orang lain dan akan menjadi bahan permasalahan yang menjerat pelakunya di kemudian hari.
-              </span>
+            <div className="stop-bullying-pledge is-lost-cat">
+              <i className="fa-solid fa-gift"></i>
+              <div>
+                <span>
+                  <strong>Hadiah / Reward:</strong> Bagi yang menemukan akan mendapatkan hadiah / reward. Hubungi kami di{' '}
+                  <a href="tel:081809730331" className="lost-cat-phone-link">081809730331</a>
+                  {' / '}
+                  <a href="tel:081912211433" className="lost-cat-phone-link">081912211433</a>.
+                </span>
+              </div>
             </div>
           </div>
         </div>
@@ -95,7 +100,7 @@ export default function StopBullyingNoticeModal({ isOpen, onClose }) {
             className="stop-bullying-continue-btn"
             onClick={onClose}
           >
-            <i className="fa-solid fa-heart"></i>
+            <i className="fa-solid fa-paw"></i>
             <span>Saya Mengerti &amp; Masuk ke Toko</span>
             <i className="fa-solid fa-arrow-right"></i>
           </button>

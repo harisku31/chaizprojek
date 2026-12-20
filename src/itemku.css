@@ -9958,6 +9958,39 @@ body {
   border: 1px solid #64748b !important;
 }
 
+.stop-bullying-badge.is-lost-cat {
+  background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%) !important;
+  color: #ffffff !important;
+}
+
+.stop-bullying-pledge.is-lost-cat {
+  background: rgba(234, 179, 8, 0.14);
+  border-left-color: #eab308;
+}
+
+.stop-bullying-pledge.is-lost-cat i {
+  color: #d97706;
+}
+
+.lost-cat-phone-link {
+  color: #dc2626;
+  font-weight: 800;
+  text-decoration: underline;
+}
+
+[data-theme="dark"] .stop-bullying-pledge.is-lost-cat {
+  background: rgba(234, 179, 8, 0.12) !important;
+  border-left-color: #facc15 !important;
+}
+
+[data-theme="dark"] .stop-bullying-pledge.is-lost-cat i {
+  color: #facc15 !important;
+}
+
+[data-theme="dark"] .lost-cat-phone-link {
+  color: #fca5a5 !important;
+}
+
 /* ==========================================================================
    USERNAME VERIFICATION & PASSWORD AUTH ON #PROFILE
    ========================================================================== */
