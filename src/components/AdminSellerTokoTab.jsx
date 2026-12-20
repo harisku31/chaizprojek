@@ -1678,6 +1678,7 @@ export default function AdminSellerTokoTab({
         const cleanWaDigits = String(store.phone || '').replace(/\D/g, '');
         const isStoreClosed = store.status !== 'open';
         const isStoreUnderReview = isStoreClosed && /tinjau/i.test(store.rejectionReason || '');
+        const reviewProdsList = storeProducts.filter((p) => p && p.status === 'under_review');
         const inspectedProd = inspectedProductDetailId
           ? storeProducts.find((p) => p && p.id === inspectedProductDetailId) || null
           : null;
@@ -1686,16 +1687,28 @@ export default function AdminSellerTokoTab({
           if (storeModBusy) return;
           setStoreModBusy(true);
           try {
-            await onReviewStore?.(
-              store.id,
-              action,
-              action === 'reopen'
-                ? ''
-                : moderationReasonInput.trim() ||
-                  (action === 'suspend'
-                    ? 'Penjualan toko diblokir sementara oleh Admin.'
-                    : 'Toko & daftar produk sedang ditinjau sementara oleh Admin.')
-            );
+            let reasonText = '';
+            if (action === 'suspend') {
+              reasonText = moderationReasonInput.trim() || 'Penjualan toko diblokir sementara oleh Admin.';
+            } else if (action === 'review_hold') {
+              const typed = moderationReasonInput.trim();
+              reasonText = typed
+                ? (/tinjau/i.test(typed) ? typed : `Ditinjau Admin: ${typed}`)
+                : 'Toko & daftar produk sedang ditinjau sementara oleh Admin.';
+            }
+            await onReviewStore?.(store.id, action, reasonText);
+          } finally {
+            setStoreModBusy(false);
+          }
+        };
+
+        const handleActivateAllReviewProducts = async () => {
+          if (storeModBusy || workingProductId || reviewProdsList.length === 0) return;
+          setStoreModBusy(true);
+          try {
+            for (const p of reviewProdsList) {
+              await onModerateProduct?.(p.id, 'activate', '');
+            }
           } finally {
             setStoreModBusy(false);
           }
@@ -1858,11 +1871,22 @@ export default function AdminSellerTokoTab({
 
                 {/* Daftar Produk Jualan Seller */}
                 <section className="reader-section-card">
-                  <div className="reader-section-title" style={{ justifyContent: 'space-between' }}>
+                  <div className="reader-section-title" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <i className="fa-solid fa-boxes-stacked"></i>
                       <span>Daftar Produk yang Dijual ({storeProducts.length})</span>
                     </div>
+                    {reviewProdsList.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn-admin-mod is-activate"
+                        disabled={storeModBusy || Boolean(workingProductId)}
+                        onClick={handleActivateAllReviewProducts}
+                      >
+                        <i className="fa-solid fa-check-double"></i>
+                        <span>Aktifkan Semua Ditinjau ({reviewProdsList.length})</span>
+                      </button>
+                    )}
                   </div>
 
                   {storeProducts.length === 0 ? (

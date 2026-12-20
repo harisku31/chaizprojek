@@ -1126,18 +1126,16 @@ export default function AdminApp() {
           upsertStoreLocal(store);
           setSellerStoresList(getAllRegisteredStoresList());
           setAllSellerStoresList(getAllStoresForAdminList());
+          setAllSellerProductsList(getAllSellerProductsLocal());
+        } else {
+          syncSellerStoresFromCloud()
+            .then(() => {
+              setSellerStoresList(getAllRegisteredStoresList());
+              setAllSellerStoresList(getAllStoresForAdminList());
+              setAllSellerProductsList(getAllSellerProductsLocal());
+            })
+            .catch(() => {});
         }
-        syncSellerStoresFromCloud()
-          .then(() => {
-            setSellerStoresList(getAllRegisteredStoresList());
-            setAllSellerStoresList(getAllStoresForAdminList());
-            setAllSellerProductsList(getAllSellerProductsLocal());
-          })
-          .catch(() => {
-            setSellerStoresList(getAllRegisteredStoresList());
-            setAllSellerStoresList(getAllStoresForAdminList());
-            setAllSellerProductsList(getAllSellerProductsLocal());
-          });
         if (store && store.status === 'pending') {
           playAdminOrderSound();
           showToast(`🏪 Pendaftaran Seller Baru: "${store.storeName}" menunggu dibaca & di-ACC!`, 'fa-store text-warning', 'info');

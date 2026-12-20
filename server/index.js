@@ -65,6 +65,7 @@ import {
   getUserChatSummaries,
   deleteTransactionChatThread,
   getAllSellerStores,
+  getSellerStoreByIdOrEmail,
   saveSellerStore,
   deleteSellerStore,
   reviewSellerStoreInDb,
@@ -1625,21 +1626,30 @@ app.delete('/api/seller-stores/:id', (req, res) => {
   }
 });
 
-// Admin Review Pendaftaran Seller Toko (Approve / Reject)
+// Admin Review Pendaftaran Seller Toko (Approve / Reject / Suspend / Reopen)
 app.patch('/api/seller-stores/:id/review', (req, res) => {
   try {
     const storeId = req.params.id;
     const { action, reason, adminName, storeData } = req.body || {};
-    if (storeData && storeData.storeName) {
+    if (storeData && storeData.storeName && !getSellerStoreByIdOrEmail(storeId, storeData.ownerEmail)) {
       saveSellerStore({ ...storeData, id: storeId });
     }
     const result = reviewSellerStoreInDb({ storeId, action, reason, adminName });
     if (!result.success) {
       return res.status(400).json({ success: false, error: result.error });
     }
+    if (action === 'approve' || action === 'reopen') {
+      const storeProds = getAllSellerProducts().filter((p) => p && p.sellerId === result.store.id);
+      storeProds.forEach((p) => {
+        if (p.status === 'active') {
+          io.to('admin-room').emit('seller:product_updated', p);
+          io.emit('seller:product_updated', p);
+        }
+      });
+    }
     io.to('admin-room').emit('seller:store_updated', result.store);
     io.emit('seller:store_updated', result.store);
-    console.log(`🏪 [Seller Review]: ${result.store.storeName} -> ${result.store.status}`);
+    console.log(`🏪 [Seller Review]: ${result.store.storeName} -> ${result.store.status} (${action})`);
     res.json({ success: true, data: result.store });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -2115,7 +2125,11 @@ app.post('/api/seller-products', (req, res) => {
 
 app.patch('/api/seller-products/:id', (req, res) => {
   try {
-    const updated = updateSellerProductInDb(req.params.id, req.body || {});
+    const token = extractAdminToken(req);
+    const adminSess = token ? verifyAdminSessionToken(token) : null;
+    const updated = updateSellerProductInDb(req.params.id, req.body || {}, {
+      isAdminAction: Boolean(adminSess)
+    });
     if (!updated) {
       return res.status(404).json({ success: false, error: 'Produk seller tidak ditemukan' });
     }
@@ -2131,7 +2145,10 @@ app.post('/api/admin/seller-products/:id/moderate', (req, res) => {
   const adminSess = requireAdminSession(req, res);
   if (!adminSess) return;
   try {
-    const { action = 'review', note = '' } = req.body || {};
+    const { action = 'review', note = '', productData = null } = req.body || {};
+    if (!getSellerProductById(req.params.id) && productData && productData.sellerId && productData.name) {
+      saveSellerProductInDb({ ...productData, id: req.params.id });
+    }
     const updated = moderateSellerProductInDb(req.params.id, {
       action,
       note,

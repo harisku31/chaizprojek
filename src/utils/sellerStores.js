@@ -391,7 +391,16 @@ function mergeStoreEntryByTimestamp(existingStore, incomingStore, storeId, prefe
   const existingTime = new Date(existingStore.updatedAt || existingStore.createdAt || 0).getTime() || 0;
   const incomingTime = new Date(incomingStore.updatedAt || incomingStore.createdAt || 0).getTime() || 0;
   if (incomingTime > existingTime || (preferIncomingOnTie && incomingTime === existingTime)) {
-    return { ...existingStore, ...incomingStore, id: resolvedId };
+    const merged = { ...existingStore, ...incomingStore, id: resolvedId };
+    if (incomingStore.status === 'open' && incomingStore.rejectionReason === undefined) {
+      merged.rejectionReason = '';
+    }
+    if (incomingStore.status === 'active') {
+      if (incomingStore.moderationNote === undefined) merged.moderationNote = '';
+      if (incomingStore.moderatedBy === undefined) merged.moderatedBy = '';
+      if (incomingStore.moderatedAt === undefined) merged.moderatedAt = '';
+    }
+    return merged;
   }
   return existingStore;
 }
@@ -1116,24 +1125,30 @@ export async function adminModerateSellerProduct(
   { action = 'review', note = '', adminToken = '', adminName = 'Admin ChaizStore' } = {}
 ) {
   if (!productId) return { success: false, message: 'ID produk tidak ditemukan.' };
-  let sqlUpdated = null;
-
-  if (adminToken) {
-    try {
-      const sqlRes = await moderateSellerProductInSql(productId, adminToken, { action, note });
-      if (sqlRes?.success && sqlRes?.data) {
-        sqlUpdated = sqlRes.data;
-      } else if (sqlRes && sqlRes.success === false && sqlRes.status >= 400 && sqlRes.status < 500) {
-        return { success: false, message: sqlRes.error || 'Gagal memoderasi produk.' };
-      }
-    } catch (_) {}
-  }
 
   const nowIso = new Date().toISOString();
   const allProds = getAllSellerProductsLocal();
   const idx = allProds.findIndex((p) => p && p.id === productId);
-  const baseProd = allProds[idx] || sqlUpdated;
-  if (!baseProd) {
+  const baseProd = allProds[idx] || null;
+  let sqlUpdated = null;
+
+  if (adminToken) {
+    try {
+      const sqlRes = await moderateSellerProductInSql(productId, adminToken, {
+        action,
+        note,
+        productData: baseProd ? stripOversizedDataUris(baseProd, 8000) : null
+      });
+      if (sqlRes?.success && sqlRes?.data) {
+        sqlUpdated = sqlRes.data;
+      } else if (sqlRes && sqlRes.success === false && (sqlRes.status === 401 || sqlRes.status === 403)) {
+        return { success: false, message: sqlRes.error || 'Sesi admin tidak valid atau kedaluwarsa.' };
+      }
+    } catch (_) {}
+  }
+
+  const targetBase = sqlUpdated || baseProd;
+  if (!targetBase) {
     return { success: false, message: 'Produk seller tidak ditemukan.' };
   }
 
@@ -1147,14 +1162,22 @@ export async function adminModerateSellerProduct(
     nextNote = '';
   }
 
-  const finalProduct = sqlUpdated || {
-    ...baseProd,
-    status: nextStatus,
-    moderationNote: nextNote,
-    moderatedBy: nextStatus === 'active' ? '' : adminName,
-    moderatedAt: nextStatus === 'active' ? '' : nowIso,
-    updatedAt: nowIso
-  };
+  const finalProduct = sqlUpdated
+    ? {
+        ...sqlUpdated,
+        status: nextStatus === 'active' ? 'active' : sqlUpdated.status,
+        moderationNote: nextStatus === 'active' ? '' : (sqlUpdated.moderationNote || ''),
+        moderatedBy: nextStatus === 'active' ? '' : (sqlUpdated.moderatedBy || ''),
+        moderatedAt: nextStatus === 'active' ? '' : (sqlUpdated.moderatedAt || '')
+      }
+    : {
+        ...targetBase,
+        status: nextStatus,
+        moderationNote: nextNote,
+        moderatedBy: nextStatus === 'active' ? '' : adminName,
+        moderatedAt: nextStatus === 'active' ? '' : nowIso,
+        updatedAt: nowIso
+      };
 
   if (idx !== -1) {
     allProds[idx] = finalProduct;
@@ -1166,14 +1189,7 @@ export async function adminModerateSellerProduct(
   syncChannel?.postMessage({ type: 'PRODUCT_UPDATED', product: finalProduct });
 
   await Promise.allSettled([
-    !sqlUpdated ? updateSellerProductInSql(productId, finalProduct).catch(() => {}) : Promise.resolve(),
-    updateInFirebase(`seller_products/${productId}`, {
-      status: finalProduct.status,
-      moderationNote: finalProduct.moderationNote || '',
-      moderatedBy: finalProduct.moderatedBy || '',
-      moderatedAt: finalProduct.moderatedAt || '',
-      updatedAt: finalProduct.updatedAt || nowIso
-    }).catch(() => {})
+    writeToFirebase(`seller_products/${productId}`, stripOversizedDataUris(finalProduct, 8000)).catch(() => {})
   ]);
 
   return { success: true, product: finalProduct };
@@ -1304,7 +1320,7 @@ export async function reviewUserStore(storeId, action, reason = '', adminName = 
   const nextStatus = isApproveOrReopen ? 'open' : isSuspendOrReview ? 'closed' : 'rejected';
   const nextVerified = isApproveOrReopen || isSuspendOrReview;
   const nextReason = isApproveOrReopen
-    ? null
+    ? ''
     : action === 'suspend'
     ? (reason || 'Penjualan toko diblokir sementara / dalam peninjauan oleh Admin.')
     : action === 'review_hold'
@@ -1321,23 +1337,50 @@ export async function reviewUserStore(storeId, action, reason = '', adminName = 
       reviewedBy: adminName,
       updatedAt: nowIso
     };
+  } else {
+    updated = {
+      ...updated,
+      rejectionReason: isApproveOrReopen ? '' : (updated.rejectionReason || nextReason)
+    };
   }
 
   stores[storeId] = updated;
   saveAllStoresLocal(stores);
   syncChannel?.postMessage({ type: 'STORE_UPDATED', store: updated, userId: storeId });
 
+  if (isApproveOrReopen) {
+    const prods = getAllSellerProductsLocal();
+    let changedProds = false;
+    const updatedForFb = [];
+    const nextProds = prods.map((p) => {
+      if (p && p.sellerId === storeId && p.status === 'under_review') {
+        changedProds = true;
+        const cleanP = { ...p, status: 'active', moderationNote: '', moderatedBy: '', moderatedAt: '', updatedAt: nowIso };
+        updatedForFb.push(cleanP);
+        return cleanP;
+      }
+      return p;
+    });
+    if (changedProds) {
+      saveAllSellerProductsLocal(nextProds);
+      updatedForFb.forEach((p) => {
+        syncChannel?.postMessage({ type: 'PRODUCT_UPDATED', product: p });
+        writeToFirebase(`seller_products/${p.id}`, stripOversizedDataUris(p, 8000)).catch(() => {});
+      });
+    }
+  }
+
   try {
-    await updateInFirebase(`user_stores/${storeId}`, updated);
+    await updateInFirebase(`user_stores/${storeId}`, stripOversizedDataUris(updated));
   } catch (e) {}
 
   try {
     recordUserActivity(
       { id: storeId, email: updated.ownerEmail, name: updated.ownerName },
-      isApprove ? 'SELLER_APPROVED' : 'SELLER_REJECTED',
-      isApprove
-        ? `Admin menyetujui Toko Seller "${updated.storeName}"`
-        : `Admin menolak pendaftaran Toko "${updated.storeName}": ${updated.rejectionReason}`
+      isApproveOrReopen ? 'SELLER_APPROVED' : 'SELLER_REJECTED',
+      isApproveOrReopen
+        ? `Admin mengaktifkan Toko Seller "${updated.storeName}"`
+        : `Admin memoderasi/menolak Toko "${updated.storeName}": ${updated.rejectionReason}`
     );
   } catch (e) {}
 
@@ -1845,11 +1888,31 @@ export function listenToSellerUpdates(callback) {
         saveAllSellerProductsLocal(list);
         callback?.({ type: 'SOCKET_PRODUCT_DELETED', productId: id });
       };
+      const onStoreUpd = (store) => {
+        if (!store || typeof store !== 'object') return;
+        const storeKey = store.id || store.userId;
+        if (!storeKey) return;
+        upsertStoreLocal(store);
+        callback?.({ type: 'SOCKET_STORE_UPDATED', store });
+      };
+      const onStoreDel = ({ id } = {}) => {
+        if (!id) return;
+        const stores = getAllStoresLocal();
+        if (stores[id]) {
+          delete stores[id];
+          saveAllStoresLocal(stores);
+          callback?.({ type: 'SOCKET_STORE_DELETED', storeId: id });
+        }
+      };
       socket.on('seller:product_updated', onProdUpd);
       socket.on('seller:product_deleted', onProdDel);
+      socket.on('seller:store_updated', onStoreUpd);
+      socket.on('seller:store_deleted', onStoreDel);
       listeners.push(() => {
         socket.off('seller:product_updated', onProdUpd);
         socket.off('seller:product_deleted', onProdDel);
+        socket.off('seller:store_updated', onStoreUpd);
+        socket.off('seller:store_deleted', onStoreDel);
       });
     }
   } catch (e) {}

@@ -1076,6 +1076,10 @@ async function fetchSqlJsonDetailed(path, options = {}, timeoutMs = 15000) {
         isSqlAvailable = true;
         return data;
       }
+      if (res.status === 404) {
+        lastErrorPayload = { ...(data && typeof data === 'object' ? data : {}), success: false, status: 404 };
+        continue;
+      }
       if (data && typeof data === 'object' && (data.error || data.code)) {
         lastErrorPayload = { ...data, success: false, status: res.status };
         if (res.status >= 400 && res.status < 500) {
@@ -1159,13 +1163,13 @@ export async function deleteSellerProductInSql(productId) {
   }, 10000);
 }
 
-export async function moderateSellerProductInSql(productId, adminToken, { action = 'review', note = '' } = {}) {
+export async function moderateSellerProductInSql(productId, adminToken, { action = 'review', note = '', productData = null } = {}) {
   if (!productId) return { success: false, error: 'Product ID wajib diisi.' };
-  if (!adminToken) return { success: false, error: 'Token sesi admin tidak ditemukan.' };
+  if (!adminToken) return { success: false, status: 401, error: 'Token sesi admin tidak ditemukan.' };
   return fetchSqlJsonDetailed(`/api/admin/seller-products/${encodeURIComponent(productId)}/moderate`, {
     method: 'POST',
     headers: { 'Authorization': `Bearer ${adminToken}` },
-    body: JSON.stringify({ action, note })
+    body: JSON.stringify({ action, note, productData })
   }, 10000);
 }
 

@@ -2289,6 +2289,7 @@ function formatSellerStoreRow(r) {
     ...r,
     identityPhotoUrl: sanitizePhotoUrl(r.identityPhotoUrl),
     isVerified: Boolean(r.isVerified),
+    rejectionReason: r.rejectionReason || '',
     rating: Number(r.rating) || 5.0,
     totalReviews: Number(r.totalReviews) || 0,
     totalSales: Number(r.totalSales) || 0
@@ -2322,6 +2323,9 @@ export function saveSellerStore(s) {
   const existing = getSellerStoreByIdOrEmail(id, s.ownerEmail);
   const merged = existing ? { ...existing, ...s, id } : { ...s, id };
   const resolvedStatus = merged.status || 'pending';
+  if (resolvedStatus === 'open' && s.rejectionReason === undefined) {
+    merged.rejectionReason = '';
+  }
   const resolvedVerified =
     merged.isVerified !== undefined
       ? Boolean(merged.isVerified)
@@ -2471,7 +2475,7 @@ export function reviewSellerStoreInDb({
   if (action === 'approve' || action === 'reopen') {
     nextStatus = 'open';
     nextVerified = true;
-    nextReason = null;
+    nextReason = '';
   } else if (action === 'suspend') {
     nextStatus = 'closed';
     nextVerified = true;
@@ -2491,6 +2495,16 @@ export function reviewSellerStoreInDb({
     reviewedBy: adminName,
     updatedAt: nowIso
   });
+
+  if (action === 'approve' || action === 'reopen') {
+    const cleanOwnerEmail = String(updated?.ownerEmail || existing.ownerEmail || '').toLowerCase().trim();
+    db.prepare(`
+      UPDATE seller_products
+      SET status = 'active', moderationNote = '', moderatedBy = '', moderatedAt = '', updatedAt = ?
+      WHERE status = 'under_review'
+        AND (sellerId = ? OR (? != '' AND LOWER(TRIM(COALESCE(sellerEmail, ''))) = ?))
+    `).run(nowIso, updated?.id || existing.id, cleanOwnerEmail, cleanOwnerEmail);
+  }
 
   return { success: true, store: updated };
 }
