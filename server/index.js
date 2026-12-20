@@ -2305,7 +2305,8 @@ app.post('/api/seller/orders/:id/process', (req, res) => {
       mode: body.mode || 'manual',
       credentials: body.credentials || {},
       sellerNote: body.sellerNote || '',
-      rejectReason: body.rejectReason || ''
+      rejectReason: body.rejectReason || '',
+      adminProofUrl: body.adminProofUrl || null
     });
 
     if (!result?.success) {

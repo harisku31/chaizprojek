@@ -615,6 +615,7 @@ try {
   ensureTrxCol('sellerSettledAt', 'TEXT');
   ensureTrxCol('sellerSettlementDepositId', 'TEXT');
   ensureTrxCol('processedBy', 'TEXT');
+  ensureTrxCol('adminProofUrl', 'TEXT');
 } catch (migErr) {
   console.warn('⚠️ [Migration Warning]:', migErr.message);
 }
@@ -690,6 +691,7 @@ export function saveTransaction(trx) {
       sellerId, sellerStoreName,
       adminFee, gatewayFeeEstimate, ownerProfit, sellerPayoutAmount,
       sellerSettled, sellerSettledAt, sellerSettlementDepositId,
+      processedBy, adminProofUrl,
       createdAt, updatedAt
     ) VALUES (
       ?, ?, ?, ?, ?, ?, ?,
@@ -702,6 +704,7 @@ export function saveTransaction(trx) {
       ?, ?,
       ?, ?, ?, ?,
       ?, ?, ?,
+      ?, ?,
       ?, ?
     )
     ON CONFLICT(id) DO UPDATE SET
@@ -752,6 +755,8 @@ export function saveTransaction(trx) {
       sellerSettled = CASE WHEN COALESCE(transactions.sellerSettled, 0) = 1 THEN 1 ELSE excluded.sellerSettled END,
       sellerSettledAt = COALESCE(transactions.sellerSettledAt, excluded.sellerSettledAt),
       sellerSettlementDepositId = COALESCE(transactions.sellerSettlementDepositId, excluded.sellerSettlementDepositId),
+      processedBy = COALESCE(excluded.processedBy, transactions.processedBy),
+      adminProofUrl = COALESCE(excluded.adminProofUrl, transactions.adminProofUrl),
       updatedAt = excluded.updatedAt
   `);
 
@@ -806,6 +811,8 @@ export function saveTransaction(trx) {
     trx.sellerSettled ? 1 : 0,
     trx.sellerSettledAt || null,
     trx.sellerSettlementDepositId || null,
+    trx.processedBy || null,
+    trx.adminProofUrl || null,
     trx.createdAt || now,
     now
   );
@@ -864,7 +871,9 @@ function formatTrxRow(row) {
     sellerPayoutAmount: Number(row.sellerPayoutAmount) || 0,
     sellerSettled: Boolean(row.sellerSettled),
     sellerSettledAt: row.sellerSettledAt || null,
-    sellerSettlementDepositId: row.sellerSettlementDepositId || null
+    sellerSettlementDepositId: row.sellerSettlementDepositId || null,
+    processedBy: row.processedBy || null,
+    adminProofUrl: row.adminProofUrl || null
   };
 }
 
@@ -3684,7 +3693,8 @@ export function processSellerOrderInDb({
   mode = 'manual',
   credentials = {},
   sellerNote = '',
-  rejectReason = ''
+  rejectReason = '',
+  adminProofUrl = null
 } = {}) {
   if (!orderId || !sellerId) {
     return { success: false, error: 'Order ID dan Seller ID wajib diisi.' };
@@ -3827,6 +3837,7 @@ export function processSellerOrderInDb({
       ? `Pesanan diproses INSTAN oleh toko ${storeLabel}. Silakan cek data pesanan Anda!`
       : `Pesanan telah diproses oleh toko ${storeLabel}. Terima kasih sudah berbelanja!`);
 
+  const cleanProofUrl = sanitizePhotoUrl(adminProofUrl);
   const updatedTrx = updateTransaction(orderId, {
     status: 'completed',
     paymentStatus: 'Lunas',
@@ -3834,6 +3845,7 @@ export function processSellerOrderInDb({
     deliveryMethod,
     credentials: nextCredentials,
     adminNote: finalNote,
+    ...(cleanProofUrl ? { adminProofUrl: cleanProofUrl } : {}),
     processedBy: storeLabel,
     processedAt: nowIso,
     isRead: false

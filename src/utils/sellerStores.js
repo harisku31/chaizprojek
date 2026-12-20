@@ -20,6 +20,8 @@ import {
   processSellerWithdrawalInSql,
   saveUserToSql,
   fetchAllSellerProductsFromSql,
+  fetchSellerIncomingOrdersFromSql,
+  processSellerOrderInSql,
   saveSellerProductInSql,
   updateSellerProductInSql,
   deleteSellerProductInSql,
@@ -1937,4 +1939,101 @@ export function listenToSellerUpdates(callback) {
   return () => {
     listeners.forEach((unsub) => unsub && unsub());
   };
+}
+
+/**
+ * Ambil daftar pesanan masuk khusus seller dengan gabungan backend API + Firebase RTDB
+ * agar sinkron di localhost maupun deployment Vercel.
+ */
+export async function fetchSellerIncomingOrdersMerged(sellerId, storeName = '') {
+  const cleanId = String(sellerId || '').trim();
+  const cleanStore = String(storeName || '').trim().toLowerCase();
+  if (!cleanId && !cleanStore) return [];
+
+  const matchedIds = new Set();
+  if (cleanId) matchedIds.add(cleanId);
+  try {
+    const storesMap = getAllStoresLocal();
+    Object.values(storesMap || {}).forEach((st) => {
+      if (!st) return;
+      if (cleanId && (st.id === cleanId || st.userId === cleanId || st.ownerEmail === cleanId)) {
+        if (st.id) matchedIds.add(st.id);
+        if (st.userId) matchedIds.add(st.userId);
+      } else if (cleanStore && String(st.storeName || '').trim().toLowerCase() === cleanStore) {
+        if (st.id) matchedIds.add(st.id);
+      }
+    });
+  } catch {}
+
+  const [sqlList, fbRaw] = await Promise.all([
+    fetchSellerIncomingOrdersFromSql(cleanId, storeName).catch(() => null),
+    readFromFirebase('transactions').catch(() => null)
+  ]);
+
+  const mergedMap = new Map();
+  const pushIfOwned = (trx) => {
+    if (!trx || !trx.id) return;
+    const owned =
+      (trx.sellerId && matchedIds.has(String(trx.sellerId).trim())) ||
+      (cleanStore && String(trx.sellerStoreName || '').trim().toLowerCase() === cleanStore);
+    if (!owned) return;
+    const prev = mergedMap.get(trx.id);
+    if (!prev) {
+      mergedMap.set(trx.id, trx);
+      return;
+    }
+    const prevTime = new Date(prev.updatedAt || prev.processedAt || prev.createdAt || 0).getTime() || 0;
+    const nextTime = new Date(trx.updatedAt || trx.processedAt || trx.createdAt || 0).getTime() || 0;
+    if (nextTime >= prevTime) {
+      mergedMap.set(trx.id, { ...prev, ...trx });
+    }
+  };
+
+  if (fbRaw && typeof fbRaw === 'object') {
+    const fbArr = Array.isArray(fbRaw) ? fbRaw : Object.values(fbRaw);
+    fbArr.forEach(pushIfOwned);
+  }
+  if (Array.isArray(sqlList)) {
+    sqlList.forEach(pushIfOwned);
+  }
+
+  return Array.from(mergedMap.values()).sort(
+    (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+  );
+}
+
+/**
+ * Proses pesanan masuk seller (Instan / Manual / Joki / Tolak) lewat backend & sinkronkan ke Firebase + cache lokal.
+ */
+export async function processSellerOrderSynced(orderId, payload = {}) {
+  const res = await processSellerOrderInSql(orderId, payload);
+  if (!res?.success) return res;
+
+  const updatedTrx = res.transaction || res.data;
+  if (updatedTrx?.id) {
+    const tasks = [updateInFirebase(`transactions/${updatedTrx.id}`, updatedTrx).catch(() => {})];
+    const uKey = updatedTrx.userKey || updatedTrx.userId;
+    if (uKey) {
+      tasks.push(
+        updateInFirebase(`user_transactions/${String(uKey).toLowerCase().trim()}/${updatedTrx.id}`, updatedTrx).catch(() => {})
+      );
+    }
+    Promise.allSettled(tasks).catch(() => {});
+  }
+
+  if (res.updatedProduct?.id) {
+    const nextProds = getAllSellerProductsLocal().filter((p) => p && p.id !== res.updatedProduct.id);
+    nextProds.unshift(res.updatedProduct);
+    saveAllSellerProductsLocal(nextProds);
+    updateInFirebase(
+      `seller_products/${res.updatedProduct.id}`,
+      stripOversizedDataUris(res.updatedProduct, 8000)
+    ).catch(() => {});
+  }
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('chaiz_trx_updated'));
+  }
+
+  return res;
 }

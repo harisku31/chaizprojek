@@ -3,6 +3,7 @@ import {
   SELLER_POLICIES_CHAPTERS,
   WITHDRAWAL_METHODS,
   getWithdrawalMethodInfo,
+  fetchSellerIncomingOrdersMerged,
   getUserStore,
   getSellerProducts,
   getUserSellerWithdrawals,
@@ -44,11 +45,9 @@ import {
 import SellerProductFormModal from './SellerProductFormModal';
 import SellerRestockModal from './SellerRestockModal';
 import SellerProductCardItem from './SellerProductCardItem';
-import SellerOrderProcessModal from './SellerOrderProcessModal';
-import { fetchSellerIncomingOrdersFromSql } from '../utils/sqlApi';
+import SellerIncomingOrdersPanel from './SellerIncomingOrdersPanel';
 import { subscribeSellerOrdersSocket } from '../utils/socketClient';
-import { formatCustomerUsernameDisplay, getChatPortalUrl } from '../utils/directChats';
-import { getSellerProcessBadgeInfo, normalizeSellerProductCategory } from '../utils/sellerStores';
+import { getChatPortalUrl } from '../utils/directChats';
 
 const WARRANTY_SUGGESTIONS = [
   'Garansi ganti akun baru 1x24 jam jika bermasalah (non-human error)',
@@ -154,8 +153,6 @@ export default function SellerStorePage({
 
   // Incoming Orders (Pesanan Masuk Seller)
   const [incomingOrders, setIncomingOrders] = useState([]);
-  const [orderFilter, setOrderFilter] = useState('all'); // 'all' | 'pending' | 'completed' | 'rejected'
-  const [orderToProcess, setOrderToProcess] = useState(null);
   const [isLoadingOrders, setIsLoadingOrders] = useState(false);
 
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
@@ -193,7 +190,7 @@ export default function SellerStorePage({
     setUserOrdersAll(userTrx);
 
     if (foundStore?.id || authUser?.id) {
-      fetchSellerIncomingOrdersFromSql(foundStore?.id || authUser.id, foundStore?.storeName || '')
+      fetchSellerIncomingOrdersMerged(foundStore?.id || authUser.id, foundStore?.storeName || '')
         .then((list) => {
           if (Array.isArray(list)) setIncomingOrders(list);
         })
@@ -1475,7 +1472,7 @@ export default function SellerStorePage({
                 onClick={() => {
                   setSellerSubTab('orders');
                   setIsLoadingOrders(true);
-                  fetchSellerIncomingOrdersFromSql(userStore?.id || authUser?.id, userStore?.storeName || '')
+                  fetchSellerIncomingOrdersMerged(userStore?.id || authUser?.id, userStore?.storeName || '')
                     .then((list) => {
                       if (Array.isArray(list)) setIncomingOrders(list);
                     })
@@ -1518,144 +1515,24 @@ export default function SellerStorePage({
             </div>
 
             {sellerSubTab === 'orders' ? (
-              <div className="seller-payout-panel">
-                <div className="panel-head" style={{ flexWrap: 'wrap', gap: '10px' }}>
-                  <h3>
-                    <i className="fa-solid fa-inbox text-warning"></i> Pesanan Masuk Toko ({incomingOrders.length})
-                  </h3>
-                  <div className="seller-order-filter-pills">
-                    {[
-                      { id: 'all', label: `Semua (${incomingOrders.length})` },
-                      { id: 'pending', label: `Perlu Diproses (${incomingOrders.filter((o) => o.status !== 'completed' && o.status !== 'rejected').length})` },
-                      { id: 'completed', label: `Selesai (${incomingOrders.filter((o) => o.status === 'completed').length})` },
-                      { id: 'rejected', label: `Ditolak (${incomingOrders.filter((o) => o.status === 'rejected').length})` }
-                    ].map((f) => (
-                      <button
-                        key={f.id}
-                        type="button"
-                        className={`seller-order-filter-btn ${orderFilter === f.id ? 'active' : ''}`}
-                        onClick={() => setOrderFilter(f.id)}
-                      >
-                        {f.label}
-                      </button>
-                    ))}
-                    <a href={getChatPortalUrl()} className="btn-inline-withdraw" style={{ background: 'linear-gradient(135deg, #ff6b00, #ea580c)', textDecoration: 'none' }}>
-                      <i className="fa-solid fa-comments"></i> Buka ChatMe
-                    </a>
-                  </div>
-                </div>
-
-                {isLoadingOrders && incomingOrders.length === 0 ? (
-                  <div className="panel-empty">
-                    <i className="fa-solid fa-spinner fa-spin"></i>
-                    <p>Memuat pesanan masuk...</p>
-                  </div>
-                ) : (() => {
-                  const filtered = incomingOrders.filter((o) => {
-                    if (orderFilter === 'pending') return o.status !== 'completed' && o.status !== 'rejected';
-                    if (orderFilter === 'completed') return o.status === 'completed';
-                    if (orderFilter === 'rejected') return o.status === 'rejected';
-                    return true;
-                  });
-                  if (filtered.length === 0) {
-                    return (
-                      <div className="panel-empty">
-                        <i className="fa-solid fa-box-open"></i>
-                        <p>Belum ada pesanan masuk pada filter ini. Saat pelanggan membeli produk toko Anda, pesanan otomatis muncul di sini.</p>
-                      </div>
-                    );
-                  }
-                  return (
-                    <div className="seller-wd-list">
-                      {filtered.map((ord) => {
-                        const matchedProd = sellerProducts.find((p) => p.id === ord.productId) || null;
-                        const normCat = normalizeSellerProductCategory(matchedProd?.category || ord.productCategory);
-                        const procBadge = getSellerProcessBadgeInfo(normCat, matchedProd?.deliveryMode || ord.deliveryMode);
-                        const readyStockCnt = Array.isArray(matchedProd?.stockItems) ? matchedProd.stockItems.length : 0;
-                        const isPaid = Boolean(ord.isGatewayPaid) || String(ord.paymentStatus || '').toLowerCase().includes('lunas');
-                        const isDone = ord.status === 'completed';
-                        const isRej = ord.status === 'rejected';
-                        const buyerHandle = formatCustomerUsernameDisplay(ord.customerUsername, ord.customerName);
-                        const payoutVal = Math.round(Number(ord.sellerPayoutAmount || (Number(ord.price || 0) * (Number(ord.qty) || 1))) || 0);
-
-                        return (
-                          <div key={ord.id} className="seller-wd-row seller-incoming-order-card">
-                            <div className="wd-left">
-                              <div className="wd-method-row" style={{ flexWrap: 'wrap' }}>
-                                <span className="wd-method-badge" style={{ background: 'rgba(249,115,22,0.14)', color: '#c2410c' }}>
-                                  #{ord.id}
-                                </span>
-                                <span className="wd-method-badge">
-                                  <i className={procBadge.icon}></i> {procBadge.label}
-                                </span>
-                                <span className={`wd-status-badge status-${isDone ? 'approved' : isRej ? 'rejected' : 'pending'}`}>
-                                  {isDone ? 'Selesai' : isRej ? 'Ditolak' : isPaid ? 'Lunas • Siap Diproses' : 'Menunggu Bayar'}
-                                </span>
-                              </div>
-                              <strong>{ord.productName} ({ord.qty || 1}x)</strong>
-                              <small>
-                                Pembeli: <strong>{buyerHandle}</strong> • Hak Seller:{' '}
-                                <strong className="text-success">{formatRupiah(payoutVal)}</strong> •{' '}
-                                {new Date(ord.createdAt).toLocaleString('id-ID')}
-                              </small>
-                              {ord.deliveryMethod === 'seller_instant' && isDone && (
-                                <small className="text-success">⚡ Terkirim Instan otomatis dari stok restock</small>
-                              )}
-                            </div>
-
-                            <div className="seller-incoming-order-actions">
-                              <a
-                                href={getChatPortalUrl({
-                                  buyer: ord.userId || ord.userKey || '',
-                                  username: (ord.customerUsername || '').replace(/^@+/, ''),
-                                  order: ord.id,
-                                  product: ord.productName || ''
-                                })}
-                                className="btn-seller-order-chat"
-                              >
-                                <i className="fa-solid fa-comments"></i>
-                                <span>Chat Pembeli</span>
-                              </a>
-                              <button
-                                type="button"
-                                className={`btn-inline-withdraw ${isDone || isRej ? 'is-muted' : ''}`}
-                                style={
-                                  !isDone && !isRej
-                                    ? {
-                                        background:
-                                          readyStockCnt > 0 && normCat !== 'joki'
-                                            ? 'linear-gradient(135deg, #f97316, #ea580c)'
-                                            : 'linear-gradient(135deg, #0284c7, #2563eb)'
-                                      }
-                                    : {}
-                                }
-                                onClick={() => setOrderToProcess(ord)}
-                              >
-                                <i
-                                  className={`fa-solid ${
-                                    isDone || isRej
-                                      ? 'fa-eye'
-                                      : readyStockCnt > 0 && normCat !== 'joki'
-                                      ? 'fa-bolt'
-                                      : 'fa-hand'
-                                  }`}
-                                ></i>{' '}
-                                <span>
-                                  {isDone || isRej
-                                    ? 'Lihat Detail'
-                                    : readyStockCnt > 0 && normCat !== 'joki'
-                                    ? `Proses Instan / Manual`
-                                    : 'Proses Manual'}
-                                </span>
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })()}
-              </div>
+              <SellerIncomingOrdersPanel
+                sellerStore={userStore}
+                authUser={authUser}
+                sellerProducts={sellerProducts}
+                incomingOrders={incomingOrders}
+                isLoadingOrders={isLoadingOrders}
+                onRefreshOrders={() => {
+                  setIsLoadingOrders(true);
+                  fetchSellerIncomingOrdersMerged(userStore?.id || authUser?.id, userStore?.storeName || '')
+                    .then((list) => {
+                      if (Array.isArray(list)) setIncomingOrders(list);
+                    })
+                    .finally(() => setIsLoadingOrders(false));
+                }}
+                onOrdersChange={setIncomingOrders}
+                onProductUpdated={() => refreshSellerData()}
+                onShowToast={onShowToast}
+              />
             ) : sellerSubTab === 'payout' ? (
               <div className="seller-payout-panels">
                 <div className="seller-payout-panel">
@@ -1970,21 +1847,6 @@ export default function SellerStorePage({
           </div>
         </div>
       )}
-
-      {/* MODAL PROSES PESANAN MASUK SELLER (MANUAL & INSTANT) */}
-      <SellerOrderProcessModal
-        isOpen={Boolean(orderToProcess)}
-        onClose={() => setOrderToProcess(null)}
-        order={orderToProcess}
-        matchedProduct={
-          orderToProcess ? sellerProducts.find((p) => p.id === orderToProcess.productId) || null : null
-        }
-        sellerId={userStore?.id || authUser?.id}
-        onProcessed={() => {
-          refreshSellerData();
-        }}
-        onShowToast={onShowToast}
-      />
 
       {/* MODAL DAFTAR USERNAME & PASSWORD WAJIB PROFIL */}
       {isCredSetupOpen && (

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import LoginGateModal from './LoginGateModal';
 import ToastContainer from './ToastContainer';
+import SellerIncomingOrdersPanel from './SellerIncomingOrdersPanel';
 import {
   buildCustomerSellerThreadId,
   buildDevAdminThreadId,
@@ -10,8 +11,10 @@ import {
   saveLocalCsChatHistory
 } from '../utils/directChats';
 import {
+  fetchSellerIncomingOrdersMerged,
   getAllStoresLocal,
   getSellerPortalUrl,
+  getSellerProducts,
   isValidPhotoUrl,
   listenToSellerUpdates,
   syncSellerStoresFromCloud
@@ -26,6 +29,7 @@ import {
 import {
   subscribeDirectChatInboxSocket,
   subscribeDirectChatSocket,
+  subscribeSellerOrdersSocket,
   subscribeUserSocket
 } from '../utils/socketClient';
 import { formatChatListTimestamp, formatChatTimeHHMM, groupMessagesByDate } from '../utils/transactionChats';
@@ -74,9 +78,14 @@ export default function ChatMeApp() {
   const [sellerStore, setSellerStore] = useState(() => getActiveApprovedSellerStore(authUser));
   const isSeller = Boolean(sellerStore);
 
+  // Khusus Seller: Pesanan Masuk Toko (persis fitur Pesanan Masuk Admin)
+  const [sellerOrders, setSellerOrders] = useState([]);
+  const [sellerProducts, setSellerProducts] = useState([]);
+  const [isLoadingSellerOrders, setIsLoadingSellerOrders] = useState(false);
+
   const [threads, setThreads] = useState([]);
   const [draftThread, setDraftThread] = useState(null);
-  const [selectedKey, setSelectedKey] = useState(''); // '' | 'cs_chaiz' | 'dev_admin' | threadId
+  const [selectedKey, setSelectedKey] = useState(''); // '' | 'cs_chaiz' | 'dev_admin' | 'seller_orders' | threadId
   const [searchQuery, setSearchQuery] = useState('');
 
   // Pesan ruangan aktif (Developer Admin / Customer <-> Seller)
@@ -113,9 +122,17 @@ export default function ChatMeApp() {
     }, 3500);
   };
 
-  // Sinkron status seller
+  // Sinkron status seller & produk toko
   useEffect(() => {
-    const syncStore = () => setSellerStore(getActiveApprovedSellerStore(authUser));
+    const syncStore = () => {
+      const activeStore = getActiveApprovedSellerStore(authUser);
+      setSellerStore(activeStore);
+      if (activeStore?.id || authUser?.id) {
+        setSellerProducts(getSellerProducts(activeStore?.id || authUser.id));
+      } else {
+        setSellerProducts([]);
+      }
+    };
     syncStore();
     if (authUser) {
       syncSellerStoresFromCloud().then(syncStore).catch(() => {});
@@ -123,6 +140,55 @@ export default function ChatMeApp() {
     const unsub = listenToSellerUpdates(syncStore);
     return () => unsub?.();
   }, [authUser?.id, authUser?.email]);
+
+  const refreshSellerOrders = (showLoader = false) => {
+    if (!sellerStore?.id) {
+      setSellerOrders([]);
+      return;
+    }
+    if (showLoader) setIsLoadingSellerOrders(true);
+    fetchSellerIncomingOrdersMerged(sellerStore.id, sellerStore.storeName || '')
+      .then((list) => {
+        if (Array.isArray(list)) setSellerOrders(list);
+      })
+      .finally(() => {
+        if (showLoader) setIsLoadingSellerOrders(false);
+      });
+  };
+
+  useEffect(() => {
+    if (!isSeller || !sellerStore?.id) {
+      setSellerOrders([]);
+      if (selectedKey === 'seller_orders') setSelectedKey('');
+      return undefined;
+    }
+    refreshSellerOrders(true);
+    const unsubSellerOrders = subscribeSellerOrdersSocket({
+      onOrderIncoming: (newTrx) => {
+        const myId = String(sellerStore.id || '').trim();
+        const myName = String(sellerStore.storeName || '').trim().toLowerCase();
+        const isMine =
+          (newTrx?.sellerId && String(newTrx.sellerId).trim() === myId) ||
+          (myName && String(newTrx?.sellerStoreName || '').trim().toLowerCase() === myName);
+        if (!isMine) return;
+        setSellerOrders((prev) => (prev.some((o) => o && o.id === newTrx.id) ? prev : [newTrx, ...prev]));
+        playUserNoticeSound();
+        showToast(`🔔 Pesanan masuk baru #${newTrx.id}: ${newTrx.productName}!`, 'fa-bell text-warning');
+      },
+      onOrderUpdated: (updated) => {
+        if (!updated?.id) return;
+        setSellerOrders((prev) =>
+          prev.some((o) => o && o.id === updated.id)
+            ? prev.map((o) => (o && o.id === updated.id ? updated : o))
+            : prev
+        );
+      },
+      onProductUpdated: () => {
+        setSellerProducts(getSellerProducts(sellerStore.id));
+      }
+    });
+    return () => unsubSellerOrders?.();
+  }, [isSeller, sellerStore?.id, sellerStore?.storeName]);
 
   // Reload riwayat CS AI ketika user berganti
   useEffect(() => {
@@ -190,6 +256,10 @@ export default function ChatMeApp() {
 
     if (toParam === 'cs') {
       setSelectedKey('cs_chaiz');
+      return;
+    }
+    if (toParam === 'orders' && isSeller) {
+      setSelectedKey('seller_orders');
       return;
     }
     if (toParam === 'dev' || toParam === 'admin') {
@@ -313,13 +383,13 @@ export default function ChatMeApp() {
 
   const activeThreadId = useMemo(() => {
     if (selectedKey === 'dev_admin') return authUser?.id ? buildDevAdminThreadId(authUser.id) : '';
-    if (!selectedKey || selectedKey === 'cs_chaiz') return '';
+    if (!selectedKey || selectedKey === 'cs_chaiz' || selectedKey === 'seller_orders') return '';
     return selectedKey;
   }, [selectedKey, authUser?.id]);
 
   const activeThreadMeta = useMemo(() => {
     if (selectedKey === 'dev_admin') return devThreadObj;
-    if (!selectedKey || selectedKey === 'cs_chaiz') return null;
+    if (!selectedKey || selectedKey === 'cs_chaiz' || selectedKey === 'seller_orders') return null;
     return (
       threads.find((t) => t.threadId === selectedKey) ||
       (draftThread?.threadId === selectedKey ? draftThread : null)
@@ -390,6 +460,12 @@ export default function ChatMeApp() {
       setSelectedKey('cs_chaiz');
       return;
     }
+    if (key === 'seller_orders') {
+      if (!isSeller) return;
+      setSelectedKey('seller_orders');
+      refreshSellerOrders(true);
+      return;
+    }
     if (!authUser) {
       setPendingSelectAfterLogin(key);
       setIsLoginOpen(true);
@@ -397,6 +473,44 @@ export default function ChatMeApp() {
       return;
     }
     setSelectedKey(key);
+  };
+
+  const handleOpenBuyerChatFromOrder = (order) => {
+    if (!order || !sellerStore?.id) return;
+    const buyerId = String(order.userId || order.userKey || '').trim();
+    if (!buyerId) {
+      showToast('ID akun pembeli tidak tersedia untuk transaksi ini.', 'fa-triangle-exclamation text-warning');
+      return;
+    }
+    const tid = buildCustomerSellerThreadId(buyerId, sellerStore.id);
+    const safeUname = formatCustomerUsernameDisplay(order.customerUsername, order.customerName);
+    setDraftThread({
+      threadId: tid,
+      threadType: 'customer_seller',
+      viewerRole: 'seller',
+      customerId: buyerId,
+      customerUsername: order.customerUsername || '',
+      customerUsernameLabel: safeUname,
+      sellerId: sellerStore.id,
+      sellerStoreName: sellerStore.storeName || 'Toko Saya',
+      lastProductName: order.productName || '',
+      lastOrderId: order.id || '',
+      lastMessageAtMs: 0,
+      peerUnreadCount: 0
+    });
+    setSelectedKey(tid);
+    openDirectChatThreadInSql({
+      threadId: tid,
+      threadType: 'customer_seller',
+      customerId: buyerId,
+      sellerId: sellerStore.id,
+      orderId: order.id || '',
+      productName: order.productName || '',
+      customerHint: { username: order.customerUsername || order.customerName || '' },
+      sellerHint: { storeName: sellerStore.storeName || 'Toko Saya' }
+    })
+      .then(() => refreshThreads())
+      .catch(() => {});
   };
 
   const handleSendMessage = async (e) => {
@@ -623,6 +737,14 @@ export default function ChatMeApp() {
       ? 'seller'
       : 'customer';
 
+  const pendingSellerOrdersCount = useMemo(
+    () =>
+      isSeller
+        ? sellerOrders.filter((o) => o && o.status !== 'completed' && o.status !== 'rejected').length
+        : 0,
+    [isSeller, sellerOrders]
+  );
+
   const lastCsMsg = csMessages[csMessages.length - 1];
 
   return (
@@ -646,6 +768,20 @@ export default function ChatMeApp() {
         </div>
 
         <div className="chatme-topbar-right">
+          {isSeller && (
+            <button
+              type="button"
+              className={`chatme-top-btn is-seller-orders-orange ${selectedKey === 'seller_orders' ? 'is-active' : ''}`}
+              onClick={() => handleSelectContact('seller_orders')}
+              title="Pesanan Masuk Khusus Seller (Sama seperti fitur Pesanan Masuk Admin)"
+            >
+              <i className="fa-solid fa-inbox"></i>
+              <span className="chatme-orange-btn-label">Pesanan Masuk</span>
+              {pendingSellerOrdersCount > 0 && (
+                <span className="chatme-orders-topbar-badge">{pendingSellerOrdersCount}</span>
+              )}
+            </button>
+          )}
           <button
             type="button"
             className="chatme-top-btn"
@@ -740,6 +876,37 @@ export default function ChatMeApp() {
               </div>
             </button>
 
+            {/* KHUSUS SELLER ONLY: PESANAN MASUK WARNA OREN (SAMA SEPERTI ADMIN) */}
+            {isSeller && (
+              <button
+                type="button"
+                className={`chatme-contact-item is-seller-orders-item ${selectedKey === 'seller_orders' ? 'active' : ''}`}
+                onClick={() => handleSelectContact('seller_orders')}
+              >
+                <div className="chatme-avatar is-seller-orders-orange">
+                  <i className="fa-solid fa-inbox"></i>
+                </div>
+                <div className="chatme-contact-body">
+                  <div className="chatme-contact-top">
+                    <span className="chatme-contact-name">
+                      Pesanan Masuk{' '}
+                      <span className="chatme-seller-orders-chip">Khusus Seller</span>
+                    </span>
+                    {pendingSellerOrdersCount > 0 && (
+                      <span className="chatme-unread-pill is-orange">{pendingSellerOrdersCount}</span>
+                    )}
+                  </div>
+                  <div className="chatme-contact-bottom">
+                    <span className="chatme-contact-preview">
+                      {pendingSellerOrdersCount > 0
+                        ? `${pendingSellerOrdersCount} pesanan menunggu diproses`
+                        : `Kelola & kirim pesanan toko (${sellerOrders.length})`}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            )}
+
             {/* SEKSI 3: KONTAK CUSTOMER / TOKO SELLER (KOSONG SAMPAI ADA CHAT) */}
             <div className="chatme-section-divider">
               <span>{isSeller ? 'Chat Pelanggan & Toko' : 'Chat Toko Seller'}</span>
@@ -808,9 +975,47 @@ export default function ChatMeApp() {
           </div>
         </aside>
 
-        {/* RIGHT PANE: Ruang Chat */}
+        {/* RIGHT PANE: Pesanan Masuk Seller OR Ruang Chat */}
         <main className="chatme-main-pane">
-          {!selectedKey || !activeHeaderInfo ? (
+          {selectedKey === 'seller_orders' && isSeller ? (
+            <div className="chatme-orders-workspace">
+              <div className="chatme-room-header">
+                <button
+                  type="button"
+                  className="chatme-mobile-back"
+                  onClick={() => setSelectedKey('')}
+                  aria-label="Kembali ke daftar kontak"
+                >
+                  <i className="fa-solid fa-arrow-left"></i>
+                </button>
+                <div className="chatme-avatar is-sm is-seller-orders-orange">
+                  <i className="fa-solid fa-inbox"></i>
+                </div>
+                <div className="chatme-room-head-info">
+                  <strong>
+                    Pesanan Masuk Toko{' '}
+                    <span className="chatme-seller-orders-chip">Khusus Seller</span>
+                  </strong>
+                  <span>Kelola &amp; kirim akun pesanan (sama seperti fitur Pesanan Masuk Admin)</span>
+                </div>
+              </div>
+
+              <div className="chatme-orders-scroll">
+                <SellerIncomingOrdersPanel
+                  sellerStore={sellerStore}
+                  authUser={authUser}
+                  sellerProducts={sellerProducts}
+                  incomingOrders={sellerOrders}
+                  isLoadingOrders={isLoadingSellerOrders}
+                  onRefreshOrders={() => refreshSellerOrders(true)}
+                  onOrdersChange={setSellerOrders}
+                  onProductUpdated={() => setSellerProducts(getSellerProducts(sellerStore.id))}
+                  onOpenBuyerChat={handleOpenBuyerChatFromOrder}
+                  onShowToast={showToast}
+                />
+              </div>
+            </div>
+          ) : !selectedKey || !activeHeaderInfo ? (
             <div className="chatme-welcome-state">
               <div className={`chatme-welcome-icon ${isSeller ? 'is-orange' : 'is-blue'}`}>
                 <i className="fa-solid fa-comments"></i>

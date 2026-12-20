@@ -133,9 +133,42 @@
 }
 
 .chatme-top-btn.is-seller-link {
-  background: linear-gradient(135deg, #f97316, #ea580c);
+  background: rgba(249, 115, 22, 0.14);
+  color: #c2410c;
+  border-color: rgba(249, 115, 22, 0.38);
+}
+
+.chatme-shell[data-theme="dark"] .chatme-top-btn.is-seller-link {
+  background: rgba(249, 115, 22, 0.18);
+  color: #fdba74;
+  border-color: rgba(251, 146, 60, 0.38);
+}
+
+.chatme-top-btn.is-seller-orders-orange {
+  background: linear-gradient(135deg, #ff7a00, #ea580c);
   color: #ffffff;
   border-color: transparent;
+  box-shadow: 0 4px 12px rgba(234, 88, 12, 0.32);
+}
+
+.chatme-top-btn.is-seller-orders-orange:hover,
+.chatme-top-btn.is-seller-orders-orange.is-active {
+  background: linear-gradient(135deg, #ea580c, #c2410c);
+  box-shadow: 0 6px 16px rgba(234, 88, 12, 0.45);
+}
+
+.chatme-orders-topbar-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #ea580c;
+  font-size: 0.7rem;
+  font-weight: 900;
 }
 
 .chatme-shell[data-theme="dark"] .chatme-top-btn {
@@ -775,4 +808,76 @@
   color: inherit;
   cursor: pointer;
   padding: 2px;
+}
+
+/* Khusus Seller: Tombol & Workspace Pesanan Masuk Warna Oren di ChatMe */
+.chatme-contact-item.is-seller-orders-item {
+  border: 1.5px solid rgba(249, 115, 22, 0.42);
+  background: linear-gradient(135deg, rgba(255, 122, 0, 0.13), rgba(234, 88, 12, 0.08));
+  margin-top: 4px;
+  margin-bottom: 6px;
+}
+
+.chatme-contact-item.is-seller-orders-item:hover,
+.chatme-contact-item.is-seller-orders-item.active {
+  background: linear-gradient(135deg, rgba(255, 122, 0, 0.24), rgba(234, 88, 12, 0.16));
+  border-color: #f97316;
+}
+
+.chatme-avatar.is-seller-orders-orange {
+  background: linear-gradient(135deg, #ff7a00, #ea580c);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(234, 88, 12, 0.34);
+}
+
+.chatme-seller-orders-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #ff7a00, #ea580c);
+  color: #ffffff;
+  font-size: 0.64rem;
+  font-weight: 800;
+  vertical-align: middle;
+  margin-left: 4px;
+}
+
+.chatme-unread-pill.is-orange {
+  background: #ea580c;
+  color: #ffffff;
+}
+
+.chatme-orders-workspace {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: #f4f7fb;
+}
+
+.chatme-shell[data-theme="dark"] .chatme-orders-workspace {
+  background: #0b1120;
+}
+
+.chatme-orders-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+}
+
+@media (max-width: 768px) {
+  .chatme-top-btn.is-seller-orders-orange .chatme-orange-btn-label {
+    display: inline;
+    font-size: 0.74rem;
+  }
+
+  .chatme-top-btn.is-seller-orders-orange {
+    padding: 7px 10px;
+  }
+
+  .chatme-orders-scroll {
+    padding: 12px;
+  }
 }

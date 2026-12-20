@@ -47,6 +47,305 @@ function parseBody(req) {
   });
 }
 
+async function fbGetJson(path) {
+  try {
+    const res = await fetch(`${FIREBASE_DB_URL}/${path}.json?ts=${Date.now()}`, {
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!res.ok) return null;
+    return await res.json().catch(() => null);
+  } catch {
+    return null;
+  }
+}
+
+async function fbWrite(path, method, payload) {
+  await fetch(`${FIREBASE_DB_URL}/${path}.json`, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(5000)
+  });
+}
+
+async function syncTrxEverywhere(trxId, patchData, existingTrx = null) {
+  const safeId = encodeURIComponent(String(trxId || '').trim());
+  const tasks = [fbWrite(`transactions/${safeId}`, 'PATCH', patchData)];
+  const uKey = patchData.userKey || patchData.userId || existingTrx?.userKey || existingTrx?.userId;
+  if (uKey) {
+    const cleanKey = encodeURIComponent(String(uKey).toLowerCase().trim());
+    tasks.push(fbWrite(`user_transactions/${cleanKey}/${safeId}`, 'PATCH', patchData));
+  }
+  await Promise.allSettled(tasks);
+}
+
+async function settleSellerSaleInFirebase(trx) {
+  if (!trx || !trx.sellerId || trx.status === 'rejected' || trx.sellerSettled) return trx;
+  const isPaid =
+    Boolean(trx.isGatewayPaid) ||
+    String(trx.paymentStatus || '').toLowerCase().includes('lunas') ||
+    trx.status === 'completed';
+  if (!isPaid) return trx;
+
+  const payout = Math.round(
+    Number(trx.sellerPayoutAmount || Number(trx.price || 0) * (Number(trx.qty) || 1)) || 0
+  );
+  if (payout <= 0) return trx;
+
+  const nowIso = new Date().toISOString();
+  const depId = `SALE-${trx.id}`;
+  const storesMap = (await fbGetJson('user_stores')) || {};
+  const store =
+    storesMap[trx.sellerId] ||
+    Object.values(storesMap).find((st) => st && (st.id === trx.sellerId || st.userId === trx.sellerId)) ||
+    null;
+
+  const targetEmail = String(store?.ownerEmail || '').toLowerCase().trim();
+  const usersMap = (await fbGetJson('registered_users')) || {};
+  let existingUser = usersMap[trx.sellerId] || (store?.id ? usersMap[store.id] : null) || null;
+  if (!existingUser && targetEmail) {
+    existingUser =
+      Object.values(usersMap).find(
+        (u) => u && String(u.email || '').toLowerCase().trim() === targetEmail
+      ) || null;
+  }
+
+  const targetUserId = existingUser?.id || store?.id || trx.sellerId;
+  const nextBalance = (Number(existingUser?.chaizMoney) || 0) + payout;
+  const safeUserKey = encodeURIComponent(String(targetUserId).trim());
+  const nextUserPayload = {
+    ...(existingUser || {}),
+    id: targetUserId,
+    name: existingUser?.name || store?.ownerName || trx.sellerStoreName || 'Seller ChaizStore',
+    email: existingUser?.email || targetEmail || '',
+    chaizMoney: nextBalance,
+    lastActiveTime: nowIso,
+    lastActivitySummary: `Penjualan Lunas (${trx.productName}) +Rp ${payout.toLocaleString('id-ID')} masuk ke Dompet`
+  };
+
+  const saleDeposit = {
+    id: depId,
+    userId: targetUserId,
+    userKey: targetUserId,
+    userName: nextUserPayload.name,
+    userEmail: nextUserPayload.email || '-',
+    amount: payout,
+    creditedAmount: payout,
+    totalPaid: Number(trx.total) || payout,
+    taxAmount: Number(trx.adminFee) || 0,
+    paymentMethod: trx.isGatewayPaid ? 'Penjualan Lunas (QRIS/Otomatis)' : 'Penjualan Lunas (Terverifikasi)',
+    gateway: trx.isGatewayPaid ? 'auto_qris_sale' : 'seller_sale_settled',
+    depositType: 'seller_sale',
+    sellerStoreId: store?.id || trx.sellerId,
+    sellerStoreName: store?.storeName || trx.sellerStoreName || 'Toko Seller',
+    isGatewayPaid: true,
+    paymentId: trx.id,
+    proofUrl: 'SELLER_SALE_SETTLED',
+    customerNote: `Penjualan #${trx.id}: ${trx.productName} (${trx.qty || 1}x)`,
+    adminNote: `Dana penjualan masuk otomatis 100% ke Dompet Seller Rp ${payout.toLocaleString('id-ID')}.`,
+    status: 'approved',
+    approvedAt: nowIso,
+    approvedBy: 'Sistem Auto-Settlement ChaizStore',
+    createdAt: nowIso,
+    updatedAt: nowIso
+  };
+
+  const settlePatch = {
+    sellerSettled: true,
+    sellerSettledAt: nowIso,
+    sellerSettlementDepositId: depId,
+    updatedAt: nowIso
+  };
+
+  await Promise.allSettled([
+    fbWrite(`registered_users/${safeUserKey}`, 'PATCH', nextUserPayload),
+    fbWrite(`deposits/${encodeURIComponent(depId)}`, 'PUT', saleDeposit),
+    syncTrxEverywhere(trx.id, settlePatch, trx)
+  ]);
+
+  return { ...trx, ...settlePatch };
+}
+
+async function handleSellerProcessOrder(req, res, orderIdParam) {
+  const body = await parseBody(req);
+  const orderId = String(orderIdParam || body.orderId || '').trim();
+  const cleanSellerId = String(body.sellerId || '').trim();
+  const mode = String(body.mode || 'manual').trim().toLowerCase();
+
+  if (!orderId || !cleanSellerId) {
+    return sendJson(res, 400, { success: false, error: 'Order ID dan Seller ID wajib diisi.' });
+  }
+
+  const trx = await fbGetJson(`transactions/${encodeURIComponent(orderId)}`);
+  if (!trx) {
+    return sendJson(res, 404, { success: false, error: 'Pesanan tidak ditemukan.' });
+  }
+
+  const storesMap = (await fbGetJson('user_stores')) || {};
+  const store =
+    storesMap[cleanSellerId] ||
+    Object.values(storesMap).find(
+      (st) => st && (st.id === cleanSellerId || st.userId === cleanSellerId)
+    ) ||
+    null;
+
+  const ownsOrder =
+    String(trx.sellerId || '').trim() === cleanSellerId ||
+    (store?.id && String(trx.sellerId || '').trim() === String(store.id).trim()) ||
+    (store?.storeName &&
+      String(trx.sellerStoreName || '').trim().toLowerCase() === String(store.storeName).trim().toLowerCase());
+
+  if (!ownsOrder) {
+    return sendJson(res, 403, {
+      success: false,
+      error: 'Anda tidak memiliki akses untuk memproses pesanan toko lain.'
+    });
+  }
+
+  const nowIso = new Date().toISOString();
+  const storeLabel = store?.storeName || trx.sellerStoreName || 'Seller ChaizStore';
+
+  if (mode === 'reject') {
+    const cleanReason = String(body.rejectReason || 'Pesanan tidak dapat diproses oleh penjual').trim();
+    const rejectPatch = {
+      status: 'rejected',
+      rejectReason: cleanReason,
+      rejectedAt: nowIso,
+      processedBy: storeLabel,
+      isRead: false,
+      updatedAt: nowIso
+    };
+    await syncTrxEverywhere(orderId, rejectPatch, trx);
+    const updatedTrx = { ...trx, ...rejectPatch };
+    return sendJson(res, 200, {
+      success: true,
+      mode: 'reject',
+      data: updatedTrx,
+      transaction: updatedTrx,
+      updatedProduct: null
+    });
+  }
+
+  const matchedProduct = trx.productId ? await fbGetJson(`seller_products/${encodeURIComponent(trx.productId)}`) : null;
+  const orderQty = Math.max(1, Number(trx.qty) || 1);
+  let nextCredentials = {};
+  let updatedProduct = null;
+  let deliveryMethod = 'seller_manual';
+
+  if (mode === 'instant') {
+    if (!matchedProduct) {
+      return sendJson(res, 400, {
+        success: false,
+        code: 'PRODUCT_NOT_FOUND',
+        error: 'Produk terkait tidak ditemukan di gudang seller. Silakan gunakan Proses Manual.'
+      });
+    }
+    const currentItems = Array.isArray(matchedProduct.stockItems) ? matchedProduct.stockItems : [];
+    if (currentItems.length === 0) {
+      return sendJson(res, 400, {
+        success: false,
+        code: 'NO_STOCK_ITEM',
+        error: 'Stok kredensial instan kosong! Silakan Restock dulu di menu Kelola Dagangan atau kirim lewat Proses Manual.'
+      });
+    }
+    const popped = currentItems[0];
+    const remainingItems = currentItems.slice(1);
+    const normCat = String(matchedProduct.category || '').toLowerCase();
+
+    nextCredentials = normCat.includes('top')
+      ? {
+          account: popped.redeemCode || '',
+          code: popped.redeemCode || '',
+          password: '',
+          profile: '',
+          pin: '',
+          username: '',
+          note: popped.note || ''
+        }
+      : {
+          account: popped.accountName || popped.account || popped.email || '',
+          password: popped.password || '',
+          profile: popped.profile || '',
+          pin: popped.pin || '',
+          username: popped.username || popped.accountName || '',
+          code: popped.redeemCode || '',
+          note: popped.note || ''
+        };
+
+    const nextStock =
+      remainingItems.length > 0 || normCat.includes('akun')
+        ? remainingItems.length
+        : Math.max(0, (Number(matchedProduct.stock) || 0) - orderQty);
+    const prodPatch = {
+      stockItems: remainingItems,
+      stock: nextStock,
+      salesCount: (Number(matchedProduct.salesCount) || 0) + orderQty,
+      updatedAt: nowIso
+    };
+    await fbWrite(`seller_products/${encodeURIComponent(matchedProduct.id)}`, 'PATCH', prodPatch);
+    updatedProduct = { ...matchedProduct, ...prodPatch };
+    deliveryMethod = 'seller_instant';
+  } else {
+    const creds = body.credentials || {};
+    nextCredentials = {
+      account: String(creds.account || creds.email || '').trim(),
+      password: String(creds.password || '').trim(),
+      username: String(creds.username || '').trim(),
+      profile: String(creds.profile || '').trim(),
+      pin: String(creds.pin || '').trim(),
+      code: String(creds.code || creds.redeemCode || '').trim()
+    };
+    if (matchedProduct) {
+      const nextStock = Math.max(0, (Number(matchedProduct.stock) || 0) - orderQty);
+      const prodPatch = {
+        stock: nextStock,
+        salesCount: (Number(matchedProduct.salesCount) || 0) + orderQty,
+        updatedAt: nowIso
+      };
+      await fbWrite(`seller_products/${encodeURIComponent(matchedProduct.id)}`, 'PATCH', prodPatch);
+      updatedProduct = { ...matchedProduct, ...prodPatch };
+    }
+    deliveryMethod = String(trx.productCategory || '').toLowerCase().includes('joki')
+      ? 'seller_joki'
+      : 'seller_manual';
+  }
+
+  const finalNote =
+    String(body.sellerNote || '').trim() ||
+    (mode === 'instant'
+      ? `Pesanan diproses INSTAN oleh toko ${storeLabel}. Silakan cek data pesanan Anda!`
+      : `Pesanan telah diproses oleh toko ${storeLabel}. Terima kasih sudah berbelanja!`);
+  const cleanProofUrl =
+    typeof body.adminProofUrl === 'string' && body.adminProofUrl.trim() && body.adminProofUrl.trim() !== 'data:,'
+      ? body.adminProofUrl.trim()
+      : null;
+
+  const completePatch = {
+    status: 'completed',
+    paymentStatus: 'Lunas',
+    isGatewayPaid: true,
+    deliveryMethod,
+    credentials: nextCredentials,
+    adminNote: finalNote,
+    ...(cleanProofUrl ? { adminProofUrl: cleanProofUrl } : {}),
+    processedBy: storeLabel,
+    processedAt: nowIso,
+    isRead: false,
+    updatedAt: nowIso
+  };
+  await syncTrxEverywhere(orderId, completePatch, trx);
+  let updatedTrx = { ...trx, ...completePatch };
+  updatedTrx = await settleSellerSaleInFirebase(updatedTrx);
+
+  return sendJson(res, 200, {
+    success: true,
+    mode,
+    data: updatedTrx,
+    transaction: updatedTrx,
+    updatedProduct
+  });
+}
+
 export default async function handler(req, res) {
   res.setHeader?.('Access-Control-Allow-Credentials', 'true');
   res.setHeader?.('Access-Control-Allow-Origin', '*');
@@ -65,18 +364,56 @@ export default async function handler(req, res) {
   try {
     const url = new URL(req.url, 'http://localhost');
     const pathParts = url.pathname.split('/').filter(Boolean);
-    // e.g. /api/transactions/user/:userKey or /api/transactions/:id
+    const actionParam = String(url.searchParams.get('action') || req.query?.action || '').trim();
+    const sellerIdQuery = String(url.searchParams.get('sellerId') || req.query?.sellerId || '').trim();
+    const storeNameQuery = String(url.searchParams.get('storeName') || req.query?.storeName || '').trim();
+    // e.g. /api/transactions/user/:userKey, /api/transactions/seller/:sellerId, /api/seller/orders/:id/process, or /api/transactions/:id
     let userKeyParam = url.searchParams.get('userKey');
-    let orderIdParam = url.searchParams.get('id');
+    let orderIdParam = url.searchParams.get('id') || req.query?.id || '';
+    let sellerIdParam = sellerIdQuery;
 
     if (pathParts[2] === 'user' && pathParts[3]) {
       userKeyParam = pathParts[3];
-    } else if (pathParts[2] && pathParts[2] !== 'user') {
+    } else if (pathParts[2] === 'seller' && pathParts[3]) {
+      sellerIdParam = pathParts[3];
+    } else if (pathParts[1] === 'seller' && pathParts[2] === 'orders' && pathParts[3] && pathParts[4] === 'process') {
+      orderIdParam = pathParts[3];
+    } else if (pathParts[2] && pathParts[2] !== 'user' && pathParts[2] !== 'seller') {
       orderIdParam = pathParts[2];
     }
 
     // 1. GET: Ambil Transaksi
     if (req.method === 'GET') {
+      if (sellerIdParam || storeNameQuery) {
+        const cleanSellerId = String(sellerIdParam || '').trim();
+        const cleanStore = String(storeNameQuery || '').trim().toLowerCase();
+        const [trxMap, storesMap] = await Promise.all([
+          fbGetJson('transactions'),
+          fbGetJson('user_stores')
+        ]);
+        const matchedIds = new Set();
+        if (cleanSellerId) matchedIds.add(cleanSellerId);
+        Object.values(storesMap || {}).forEach((st) => {
+          if (!st) return;
+          if (cleanSellerId && (st.id === cleanSellerId || st.userId === cleanSellerId || st.ownerEmail === cleanSellerId)) {
+            if (st.id) matchedIds.add(st.id);
+            if (st.userId) matchedIds.add(st.userId);
+          } else if (cleanStore && String(st.storeName || '').trim().toLowerCase() === cleanStore) {
+            if (st.id) matchedIds.add(st.id);
+          }
+        });
+        const allList = trxMap ? (Array.isArray(trxMap) ? trxMap.filter(Boolean) : Object.values(trxMap).filter(Boolean)) : [];
+        const filtered = allList
+          .filter((trx) => {
+            if (!trx) return false;
+            if (trx.sellerId && matchedIds.has(String(trx.sellerId).trim())) return true;
+            if (cleanStore && String(trx.sellerStoreName || '').trim().toLowerCase() === cleanStore) return true;
+            return false;
+          })
+          .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+        return sendJson(res, 200, { success: true, count: filtered.length, data: filtered });
+      }
+
       if (userKeyParam) {
         const cleanKey = encodeURIComponent(userKeyParam.toLowerCase().trim());
         const fbRes = await fetch(`${FIREBASE_DB_URL}/user_transactions/${cleanKey}.json?ts=${Date.now()}`);
@@ -98,8 +435,11 @@ export default async function handler(req, res) {
       return sendJson(res, 200, { success: true, count: list.length, data: list });
     }
 
-    // 2. POST: Buat Pesanan Baru
+    // 2. POST: Proses Pesanan Seller atau Buat Pesanan Baru
     if (req.method === 'POST') {
+      if (actionParam === 'seller-process' || (pathParts[1] === 'seller' && pathParts[2] === 'orders' && pathParts[4] === 'process')) {
+        return await handleSellerProcessOrder(req, res, orderIdParam);
+      }
       const body = await parseBody(req);
       if (!body || (!body.productName && !body.id)) {
         return sendJson(res, 400, { success: false, error: 'Invalid transaction data' });

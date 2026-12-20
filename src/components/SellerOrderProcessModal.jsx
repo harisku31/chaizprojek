@@ -1,7 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { formatRupiah } from '../utils/format';
-import { getSellerCategoryLabel, getSellerProcessBadgeInfo, normalizeSellerProductCategory } from '../utils/sellerStores';
-import { processSellerOrderInSql } from '../utils/sqlApi';
+import { compressImageFile, formatRupiah } from '../utils/format';
+import {
+  getSellerCategoryLabel,
+  getSellerProcessBadgeInfo,
+  isValidPhotoUrl,
+  normalizeSellerProductCategory,
+  processSellerOrderSynced
+} from '../utils/sellerStores';
 import { formatCustomerUsernameDisplay, getChatPortalUrl } from '../utils/directChats';
 
 export default function SellerOrderProcessModal({
@@ -11,6 +16,7 @@ export default function SellerOrderProcessModal({
   matchedProduct = null,
   sellerId,
   onProcessed,
+  onOpenBuyerChat,
   onShowToast
 }) {
   const normCat = normalizeSellerProductCategory(matchedProduct?.category || order?.productCategory);
@@ -23,11 +29,13 @@ export default function SellerOrderProcessModal({
   const [modeTab, setModeTab] = useState('manual'); // 'instant' | 'manual' | 'reject'
   const [account, setAccount] = useState('');
   const [password, setPassword] = useState('');
+  const [username, setUsername] = useState('');
   const [profile, setProfile] = useState('');
   const [pin, setPin] = useState('');
   const [code, setCode] = useState('');
   const [sellerNote, setSellerNote] = useState('');
   const [rejectReason, setRejectReason] = useState('');
+  const [proofPhotoUrl, setProofPhotoUrl] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -38,9 +46,11 @@ export default function SellerOrderProcessModal({
     setRejectReason(order.rejectReason || '');
     setAccount(order.credentials?.account || '');
     setPassword(order.credentials?.password || '');
+    setUsername(order.credentials?.username || '');
     setProfile(order.credentials?.profile || '');
     setPin(order.credentials?.pin || '');
     setCode(order.credentials?.code || '');
+    setProofPhotoUrl(isValidPhotoUrl(order.adminProofUrl) ? order.adminProofUrl : '');
     if (hasInstantStock && normCat !== 'joki' && !isCompleted && !isRejected) {
       setModeTab('instant');
     } else {
@@ -54,6 +64,24 @@ export default function SellerOrderProcessModal({
   const payoutAmount = Math.round(Number(order.sellerPayoutAmount || (Number(order.price || 0) * (Number(order.qty) || 1))) || 0);
   const isPaid = Boolean(order.isGatewayPaid) || String(order.paymentStatus || '').toLowerCase().includes('lunas');
 
+  const handleProofUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressImageFile(file, 900, 1200, 0.72);
+      if (!isValidPhotoUrl(compressed)) {
+        onShowToast?.('Format foto bukti tidak terbaca. Gunakan JPG/PNG/WebP.', 'fa-triangle-exclamation text-warning');
+        return;
+      }
+      setProofPhotoUrl(compressed);
+      onShowToast?.('Foto bukti pengiriman siap dikirim ke pembeli!', 'fa-camera text-success');
+    } catch {
+      onShowToast?.('Gagal memproses foto bukti pengiriman.', 'fa-triangle-exclamation text-warning');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
   const handleSubmit = async (submitMode) => {
     setErrorMsg('');
     if (submitMode === 'reject' && !rejectReason.trim()) {
@@ -61,21 +89,30 @@ export default function SellerOrderProcessModal({
       return;
     }
     if (submitMode === 'manual' && normCat !== 'joki') {
-      const hasAnyVal = account.trim() || password.trim() || profile.trim() || pin.trim() || code.trim() || sellerNote.trim();
+      const hasAnyVal =
+        account.trim() ||
+        password.trim() ||
+        username.trim() ||
+        profile.trim() ||
+        pin.trim() ||
+        code.trim() ||
+        sellerNote.trim() ||
+        isValidPhotoUrl(proofPhotoUrl);
       if (!hasAnyVal) {
-        setErrorMsg('Isi minimal data akun/code redeem atau catatan pengiriman untuk pembeli.');
+        setErrorMsg('Isi minimal data akun/code redeem, foto bukti, atau catatan pengiriman untuk pembeli.');
         return;
       }
     }
 
     setIsSubmitting(true);
     try {
-      const res = await processSellerOrderInSql(order.id, {
+      const res = await processSellerOrderSynced(order.id, {
         sellerId,
         mode: submitMode,
-        credentials: { account, password, profile, pin, code },
+        credentials: { account, password, username, profile, pin, code },
         sellerNote,
-        rejectReason
+        rejectReason,
+        adminProofUrl: isValidPhotoUrl(proofPhotoUrl) ? proofPhotoUrl : null
       });
 
       if (!res || !res.success) {
@@ -134,18 +171,32 @@ export default function SellerOrderProcessModal({
               <span><i className="fa-solid fa-receipt"></i> Bayar Total: <strong>{formatRupiah(order.total || payoutAmount)}</strong></span>
             </div>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
-              <a
-                href={getChatPortalUrl({
-                  buyer: order.userId || order.userKey || '',
-                  username: (order.customerUsername || '').replace(/^@+/, ''),
-                  order: order.id,
-                  product: order.productName || ''
-                })}
-                className="btn-seller-order-chat"
-              >
-                <i className="fa-solid fa-comments"></i>
-                <span>Chat Pembeli ({buyerLabel}) di ChatMe</span>
-              </a>
+              {typeof onOpenBuyerChat === 'function' ? (
+                <button
+                  type="button"
+                  className="btn-seller-order-chat"
+                  onClick={() => {
+                    onClose?.();
+                    onOpenBuyerChat(order);
+                  }}
+                >
+                  <i className="fa-solid fa-comments"></i>
+                  <span>Chat Pembeli ({buyerLabel}) di ChatMe</span>
+                </button>
+              ) : (
+                <a
+                  href={getChatPortalUrl({
+                    buyer: order.userId || order.userKey || '',
+                    username: (order.customerUsername || '').replace(/^@+/, ''),
+                    order: order.id,
+                    product: order.productName || ''
+                  })}
+                  className="btn-seller-order-chat"
+                >
+                  <i className="fa-solid fa-comments"></i>
+                  <span>Chat Pembeli ({buyerLabel}) di ChatMe</span>
+                </a>
+              )}
             </div>
           </div>
 
@@ -186,11 +237,22 @@ export default function SellerOrderProcessModal({
               <div className="done-creds-grid">
                 {order.credentials?.account && <div><span>Akun/Email:</span> <strong>{order.credentials.account}</strong></div>}
                 {order.credentials?.password && <div><span>Password:</span> <strong>{order.credentials.password}</strong></div>}
+                {order.credentials?.username && <div><span>Username:</span> <strong>{order.credentials.username}</strong></div>}
                 {order.credentials?.profile && <div><span>Profile:</span> <strong>{order.credentials.profile}</strong></div>}
                 {order.credentials?.pin && <div><span>PIN:</span> <strong>{order.credentials.pin}</strong></div>}
                 {order.credentials?.code && <div><span>Code Redeem:</span> <strong>{order.credentials.code}</strong></div>}
               </div>
               {order.adminNote && <p style={{ margin: '6px 0 0', fontSize: '0.84rem' }}>Catatan: {order.adminNote}</p>}
+              {isValidPhotoUrl(order.adminProofUrl) && (
+                <div style={{ marginTop: '10px' }}>
+                  <small style={{ display: 'block', marginBottom: '4px', fontWeight: 700 }}>Bukti Pengiriman:</small>
+                  <img
+                    src={order.adminProofUrl}
+                    alt="Bukti Pengiriman Penjual"
+                    style={{ maxHeight: '140px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+                  />
+                </div>
+              )}
             </div>
           ) : isRejected ? (
             <div className="seller-form-error-box">
@@ -313,6 +375,16 @@ export default function SellerOrderProcessModal({
                     </div>
                   </div>
                   <div className="seller-form-group">
+                    <label className="seller-form-label">Username (Opsional)</label>
+                    <input
+                      type="text"
+                      className="seller-form-input"
+                      placeholder="Username akun jika diperlukan..."
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                    />
+                  </div>
+                  <div className="seller-form-group">
                     <label className="seller-form-label">Catatan Penjual (Opsional)</label>
                     <input
                       type="text"
@@ -335,6 +407,35 @@ export default function SellerOrderProcessModal({
                 value={rejectReason}
                 onChange={(e) => setRejectReason(e.target.value)}
               />
+            </div>
+          )}
+
+          {!isCompleted && !isRejected && modeTab !== 'reject' && (
+            <div className="seller-form-group">
+              <label className="seller-form-label">Foto Bukti Pengiriman Penjual (Opsional, Sama Seperti Admin)</label>
+              <div className="seller-edit-logo-row">
+                <label className="btn-seller-logo-pick">
+                  <i className="fa-solid fa-camera"></i>
+                  <span>{isValidPhotoUrl(proofPhotoUrl) ? 'Ganti Foto Bukti' : 'Upload Foto Bukti'}</span>
+                  <input type="file" accept="image/*" style={{ display: 'none' }} onChange={handleProofUpload} />
+                </label>
+                {isValidPhotoUrl(proofPhotoUrl) && (
+                  <>
+                    <img
+                      src={proofPhotoUrl}
+                      alt="Bukti Pengiriman"
+                      style={{ width: '48px', height: '48px', borderRadius: '8px', objectFit: 'cover', border: '1px solid #cbd5e1' }}
+                    />
+                    <button
+                      type="button"
+                      className="btn-seller-logo-reset"
+                      onClick={() => setProofPhotoUrl('')}
+                    >
+                      <i className="fa-solid fa-trash-can"></i> Hapus
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           )}
 
