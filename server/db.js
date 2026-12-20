@@ -2287,6 +2287,7 @@ function formatSellerStoreRow(r) {
   if (!r) return null;
   return {
     ...r,
+    avatar: sanitizePhotoUrl(r.avatar) || '',
     identityPhotoUrl: sanitizePhotoUrl(r.identityPhotoUrl),
     isVerified: Boolean(r.isVerified),
     rejectionReason: r.rejectionReason || '',
@@ -2411,7 +2412,7 @@ export function saveSellerStore(s) {
     merged.ownerName || 'Seller ChaizStore',
     merged.ownerUsername || '',
     (merged.ownerEmail || '').toLowerCase().trim(),
-    merged.avatar || null,
+    s.avatar === '' ? '' : sanitizePhotoUrl(merged.avatar),
     resolvedVerified ? 1 : 0,
     merged.agreedTermsAt || now,
     merged.termsVersion || '2026.2',

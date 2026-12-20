@@ -153,6 +153,7 @@ export function formatMarketplaceSellerProducts(
         id: sp.id,
         sellerId: sp.sellerId,
         sellerStoreName: sp.sellerStoreName || sp.storeName || 'Toko Seller',
+        sellerAvatar: sp.sellerAvatar || '',
         sellerHandle: sp.sellerHandle || sp.storeHandle || '',
         sellerIsVerified: Boolean(sp.isVerified || sp.isBlueVerified),
         isBlueVerified: Boolean(sp.isBlueVerified),

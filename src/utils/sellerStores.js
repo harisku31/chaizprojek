@@ -28,7 +28,11 @@ import {
 } from './sqlApi.js';
 import { getSocket } from './socketClient.js';
 import { getRegisteredUsers, saveRegisteredUsers, recordUserActivity } from './userTracker.js';
-import { getAllCombinedRatingEntries, getSellerProfileRatingSummary } from './sellerRatings.js';
+import {
+  getAllCombinedRatingEntries,
+  getSellerProfileRatingSummary
+} from './sellerRatings.js';
+import { compressImageFile } from './format.js';
 
 const STORES_STORAGE_KEY = 'chaiz_user_stores';
 const PRODUCTS_STORAGE_KEY = 'chaiz_seller_products';
@@ -318,11 +322,23 @@ try {
 let memoryStoresCache = null;
 let memoryProductsCache = null;
 
-function isValidPhotoUrl(url) {
+export function isValidPhotoUrl(url) {
   if (typeof url !== 'string') return false;
   const trimmed = url.trim();
   if (!trimmed || trimmed === 'data:,') return false;
   return trimmed.startsWith('data:image/') || /^https?:\/\//i.test(trimmed) || trimmed.startsWith('/');
+}
+
+/**
+ * Kompres file logo toko pilihan seller agar ringan disimpan di SQLite, Firebase, dan localStorage.
+ */
+export async function prepareStoreLogoDataUrl(file) {
+  if (!file) throw new Error('Pilih file gambar JPG, PNG, atau WebP terlebih dahulu.');
+  const compressed = await compressImageFile(file, 280, 280, 0.78);
+  if (!isValidPhotoUrl(compressed)) {
+    throw new Error('Format foto tidak terbaca. Gunakan gambar JPG, PNG, atau WebP.');
+  }
+  return compressed;
 }
 
 function stripOversizedDataUris(record, defaultMaxLen = 35000) {
@@ -335,8 +351,8 @@ function stripOversizedDataUris(record, defaultMaxLen = 35000) {
         cleaned[key] = null;
         return;
       }
-      // Pertahankan identityPhotoUrl terkompresi (maks ~220KB) agar foto KTP/verifikasi tidak hilang saat reload
-      const keyLimit = key === 'identityPhotoUrl' ? 220000 : defaultMaxLen;
+      // Pertahankan identityPhotoUrl & logo toko (avatar) terkompresi agar tidak hilang saat reload
+      const keyLimit = key === 'identityPhotoUrl' ? 220000 : key === 'avatar' ? 120000 : defaultMaxLen;
       if (val.startsWith('data:') && val.length > keyLimit) {
         cleaned[key] = '';
       }
@@ -950,6 +966,7 @@ export function getAllActiveMarketplaceProducts() {
         (ownerEmail && blueVerifiedEmails.has(ownerEmail));
       return {
         ...p,
+        sellerAvatar: isValidPhotoUrl(ownerStore?.avatar) ? ownerStore.avatar : '',
         isBlueVerified: isOwnerBlue,
         sellerVerifiedBadge: isOwnerBlue ? 'blue' : 'green'
       };

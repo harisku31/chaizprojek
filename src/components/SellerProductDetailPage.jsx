@@ -8,6 +8,7 @@ import {
   getAllSellerProductsLocal,
   getAllStoresLocal,
   getSellerProcessBadgeInfo,
+  isValidPhotoUrl,
   listenToSellerUpdates,
   syncSellerStoresFromCloud
 } from '../utils/sellerStores';
@@ -47,9 +48,11 @@ export default function SellerProductDetailPage({
   const [ratingsTick, setRatingsTick] = useState(0);
   const [qty, setQty] = useState(1);
   const [trxToRate, setTrxToRate] = useState(null);
+  const [logoLoadFailed, setLogoLoadFailed] = useState(false);
 
   useEffect(() => {
     setQty(1);
+    setLogoLoadFailed(false);
   }, [productId, initialProduct?.id]);
 
   useEffect(() => {
@@ -196,6 +199,12 @@ export default function SellerProductDetailPage({
     Boolean(product.isBlueVerified) ||
     String(product.sellerVerifiedBadge || '').toLowerCase() === 'blue' ||
     Boolean(sellerStoreMeta?.isOfficialVerified);
+
+  const storeLogoUrl = isValidPhotoUrl(sellerStoreMeta?.avatar)
+    ? sellerStoreMeta.avatar
+    : isValidPhotoUrl(product.sellerAvatar)
+    ? product.sellerAvatar
+    : '';
 
   const chatTokoUrl = getChatPortalUrl({
     seller: product.sellerId || '',
@@ -366,7 +375,17 @@ export default function SellerProductDetailPage({
             </h2>
             <div className="spd-store-info-chip">
               <div className="spd-store-avatar">
-                {(product.sellerStoreName || 'S').trim().charAt(0).toUpperCase()}
+                {storeLogoUrl && !logoLoadFailed ? (
+                  <img
+                    src={storeLogoUrl}
+                    alt={product.sellerStoreName || 'Logo Toko'}
+                    className="spd-store-avatar-img"
+                    referrerPolicy="no-referrer"
+                    onError={() => setLogoLoadFailed(true)}
+                  />
+                ) : (
+                  (product.sellerStoreName || 'S').trim().charAt(0).toUpperCase()
+                )}
               </div>
               <div className="spd-store-meta">
                 <div className="spd-store-name-line">
@@ -376,10 +395,6 @@ export default function SellerProductDetailPage({
                     title={isBlueVerified ? 'Seller Terverifikasi Admin (Biru)' : 'Seller Profil Aktif (Hijau)'}
                   ></i>
                 </div>
-                <small>
-                  {sellerStoreMeta?.city ? `${sellerStoreMeta.city} • ` : ''}
-                  {sellerStoreMeta?.operatingHours || 'Seller Aktif ChaizStore'}
-                </small>
               </div>
               {product.sellerId && (
                 <a href={chatTokoUrl} className="spd-store-chat-mini">

@@ -6,6 +6,8 @@ import {
   getUserStore,
   getSellerProducts,
   getUserSellerWithdrawals,
+  isValidPhotoUrl,
+  prepareStoreLogoDataUrl,
   registerUserStore,
   updateUserStore,
   toggleSellerProductStatus,
@@ -61,13 +63,6 @@ const SALES_TYPE_EXAMPLES = [
   'Jasa Joki & Top Up Game',
   'Voucher Game & Steam Key Digital'
 ];
-
-function isValidPhotoSrc(url) {
-  if (typeof url !== 'string') return false;
-  const clean = url.trim();
-  if (!clean || clean === 'data:,') return false;
-  return clean.startsWith('data:image/') || /^https?:\/\//i.test(clean) || clean.startsWith('/');
-}
 
 /**
  * Halaman Khusus Pendaftaran Lengkap (4 Bagian + 7 Pasal Kebijakan Resmi) & Pusat Toko Seller
@@ -167,6 +162,9 @@ export default function SellerStorePage({
   const [editStoreName, setEditStoreName] = useState('');
   const [editSlogan, setEditSlogan] = useState('');
   const [editPhone, setEditPhone] = useState('');
+  const [editStoreAvatar, setEditStoreAvatar] = useState('');
+  const [heroLogoError, setHeroLogoError] = useState(false);
+  const heroLogoInputRef = useRef(null);
 
   const refreshSellerData = () => {
     if (!authUser) {
@@ -319,7 +317,7 @@ export default function SellerStorePage({
     if (!file) return;
     try {
       const compressed = await compressImageFile(file, 900, 900, 0.72);
-      if (!isValidPhotoSrc(compressed)) {
+      if (!isValidPhotoUrl(compressed)) {
         onShowToast?.('Format foto tidak terbaca. Gunakan file JPG/PNG/WebP yang valid.', 'fa-triangle-exclamation text-warning');
         return;
       }
@@ -337,7 +335,7 @@ export default function SellerStorePage({
     if (!file || !userStore) return;
     try {
       const compressed = await compressImageFile(file, 900, 900, 0.72);
-      if (!isValidPhotoSrc(compressed)) {
+      if (!isValidPhotoUrl(compressed)) {
         onShowToast?.('Format foto tidak terbaca. Gunakan JPG/PNG/WebP.', 'fa-triangle-exclamation text-warning');
         return;
       }
@@ -370,7 +368,7 @@ export default function SellerStorePage({
       setRegIdentityType(userStore.identityType || 'KTP');
       setRegIdentityLastDigits(userStore.identityLastDigits || '');
       setRegSocialLink(userStore.socialLink || '');
-      setRegIdentityPhotoUrl(isValidPhotoSrc(userStore.identityPhotoUrl) ? userStore.identityPhotoUrl : '');
+      setRegIdentityPhotoUrl(isValidPhotoUrl(userStore.identityPhotoUrl) ? userStore.identityPhotoUrl : '');
       setRegPayoutMethodId(userStore.payoutMethodId || 'ewallet_dana');
       setRegPayoutAccountNumber(userStore.payoutAccountNumber || '');
       setRegPayoutAccountName(userStore.payoutAccountName || authUser?.name || '');
@@ -560,12 +558,45 @@ export default function SellerStorePage({
     const updated = await updateUserStore(userStore.id, {
       storeName: editStoreName.trim(),
       slogan: editSlogan.trim(),
-      phone: editPhone.trim()
+      phone: editPhone.trim(),
+      avatar: editStoreAvatar || ''
     });
     if (updated) {
       setUserStore(updated);
+      setHeroLogoError(false);
       setIsEditModalOpen(false);
-      onShowToast?.('Pengaturan toko diperbarui.', 'fa-circle-check text-success');
+      onShowToast?.('Pengaturan & logo toko diperbarui.', 'fa-circle-check text-success');
+    }
+  };
+
+  const handleQuickHeroLogoChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !userStore) return;
+    try {
+      const logoUrl = await prepareStoreLogoDataUrl(file);
+      const updated = await updateUserStore(userStore.id, { avatar: logoUrl });
+      if (updated) {
+        setUserStore(updated);
+        setHeroLogoError(false);
+        onShowToast?.('Logo toko berhasil diubah!', 'fa-camera text-success');
+      }
+    } catch (err) {
+      onShowToast?.(err?.message || 'Gagal mengunggah logo toko.', 'fa-triangle-exclamation text-warning');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleModalLogoFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const logoUrl = await prepareStoreLogoDataUrl(file);
+      setEditStoreAvatar(logoUrl);
+    } catch (err) {
+      onShowToast?.(err?.message || 'Gagal memproses foto logo toko.', 'fa-triangle-exclamation text-warning');
+    } finally {
+      e.target.value = '';
     }
   };
 
@@ -688,7 +719,7 @@ export default function SellerStorePage({
                 </div>
                 <div className="summary-item">
                   <span>Foto Verifikasi Identitas</span>
-                  {isValidPhotoSrc(userStore.identityPhotoUrl) ? (
+                  {isValidPhotoUrl(userStore.identityPhotoUrl) ? (
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '6px', flexWrap: 'wrap' }}>
                       <img
                         src={userStore.identityPhotoUrl}
@@ -1289,8 +1320,35 @@ export default function SellerStorePage({
           <div className="seller-approved-dashboard">
             <div className="seller-dash-hero">
               <div className="seller-dash-identity">
-                <div className="seller-dash-avatar">
-                  <i className="fa-solid fa-store"></i>
+                <div className="seller-dash-avatar-wrap">
+                  <div className="seller-dash-avatar">
+                    {isValidPhotoUrl(userStore.avatar) && !heroLogoError ? (
+                      <img
+                        src={userStore.avatar}
+                        alt={userStore.storeName || 'Logo Toko'}
+                        className="seller-dash-avatar-img"
+                        referrerPolicy="no-referrer"
+                        onError={() => setHeroLogoError(true)}
+                      />
+                    ) : (
+                      <i className="fa-solid fa-store"></i>
+                    )}
+                  </div>
+                  <input
+                    ref={heroLogoInputRef}
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={handleQuickHeroLogoChange}
+                  />
+                  <button
+                    type="button"
+                    className="btn-seller-logo-quick"
+                    onClick={() => heroLogoInputRef.current?.click()}
+                    title="Ubah foto / logo toko sesuka hati"
+                  >
+                    <i className="fa-solid fa-camera"></i> Ubah Foto
+                  </button>
                 </div>
                 <div>
                   <div className="seller-dash-title-row">
@@ -1302,7 +1360,6 @@ export default function SellerStorePage({
                   <p>{userStore.slogan || 'Pusat Akun & Layanan Digital Terpercaya'}</p>
                   <div className="seller-dash-meta">
                     <span><i className="fa-solid fa-tag"></i> {userStore.salesType || userStore.categoryLabel}</span>
-                    {userStore.city && <span><i className="fa-solid fa-location-dot"></i> {userStore.city}</span>}
                     <span><i className="fa-brands fa-whatsapp"></i> {userStore.phone}</span>
                     <span>
                       <i
@@ -1369,6 +1426,7 @@ export default function SellerStorePage({
                     setEditStoreName(userStore.storeName || '');
                     setEditSlogan(userStore.slogan || '');
                     setEditPhone(userStore.phone || '');
+                    setEditStoreAvatar(isValidPhotoUrl(userStore.avatar) ? userStore.avatar : '');
                     setIsEditModalOpen(true);
                   }}
                 >
@@ -1858,6 +1916,39 @@ export default function SellerStorePage({
             </div>
             <form onSubmit={handleSaveEditStore}>
               <div className="seller-modal-body">
+                <div className="seller-form-group">
+                  <label className="seller-form-label">Logo / Foto Toko</label>
+                  <div className="seller-edit-logo-row">
+                    <div className="seller-edit-logo-preview">
+                      {isValidPhotoUrl(editStoreAvatar) ? (
+                        <img src={editStoreAvatar} alt="Preview Logo Toko" referrerPolicy="no-referrer" />
+                      ) : (
+                        <i className="fa-solid fa-store"></i>
+                      )}
+                    </div>
+                    <div className="seller-edit-logo-actions">
+                      <label className="btn-seller-logo-pick">
+                        <i className="fa-solid fa-camera"></i>
+                        <span>Pilih Foto</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onChange={handleModalLogoFileChange}
+                        />
+                      </label>
+                      {isValidPhotoUrl(editStoreAvatar) && (
+                        <button
+                          type="button"
+                          className="btn-seller-logo-reset"
+                          onClick={() => setEditStoreAvatar('')}
+                        >
+                          <i className="fa-solid fa-trash-can"></i> Hapus
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
                 <div className="seller-form-group">
                   <label className="seller-form-label">Nama Toko</label>
                   <input type="text" required className="seller-form-input" value={editStoreName} onChange={(e) => setEditStoreName(e.target.value)} />

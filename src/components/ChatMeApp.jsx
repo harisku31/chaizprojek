@@ -9,7 +9,13 @@ import {
   loadLocalCsChatHistory,
   saveLocalCsChatHistory
 } from '../utils/directChats';
-import { getSellerPortalUrl, listenToSellerUpdates, syncSellerStoresFromCloud } from '../utils/sellerStores';
+import {
+  getAllStoresLocal,
+  getSellerPortalUrl,
+  isValidPhotoUrl,
+  listenToSellerUpdates,
+  syncSellerStoresFromCloud
+} from '../utils/sellerStores';
 import {
   fetchDirectChatMessagesFromSql,
   fetchDirectChatThreadsFromSql,
@@ -583,6 +589,9 @@ export default function ChatMeApp() {
     }
     if (activeThreadMeta) {
       const amSellerViewingBuyer = activeThreadMeta.viewerRole === 'seller';
+      const storesMap = !amSellerViewingBuyer ? getAllStoresLocal() : null;
+      const storeMeta = !amSellerViewingBuyer && activeThreadMeta.sellerId ? storesMap?.[activeThreadMeta.sellerId] : null;
+      const storeLogo = !amSellerViewingBuyer && isValidPhotoUrl(storeMeta?.avatar) ? storeMeta.avatar : '';
       return {
         title: amSellerViewingBuyer
           ? activeThreadMeta.customerUsernameLabel
@@ -591,7 +600,8 @@ export default function ChatMeApp() {
           ? `Pembeli${activeThreadMeta.lastOrderId ? ` • Pesanan #${activeThreadMeta.lastOrderId}` : ''}`
           : `Toko Seller${activeThreadMeta.lastProductName ? ` • ${activeThreadMeta.lastProductName}` : ''}`,
         icon: amSellerViewingBuyer ? 'fa-solid fa-user' : 'fa-solid fa-store',
-        avatarClass: amSellerViewingBuyer ? 'is-buyer' : 'is-seller',
+        avatarImg: storeLogo,
+        avatarClass: amSellerViewingBuyer ? 'is-buyer' : storeLogo ? 'is-seller is-logo' : 'is-seller',
         isBlue: amSellerViewingBuyer ? Boolean(activeThreadMeta.customerIsBlue) : Boolean(activeThreadMeta.sellerIsBlue),
         isOrange: !amSellerViewingBuyer
       };
@@ -753,6 +763,8 @@ export default function ChatMeApp() {
                 const contactLabel = amSellerSide ? t.customerUsernameLabel : t.sellerStoreName;
                 const isBlueCheck = amSellerSide ? Boolean(t.customerIsBlue) : Boolean(t.sellerIsBlue);
                 const unread = Number(t.peerUnreadCount) || 0;
+                const peerStoreAvatar = !amSellerSide && t.sellerId ? getAllStoresLocal()?.[t.sellerId]?.avatar : '';
+                const validPeerLogo = isValidPhotoUrl(peerStoreAvatar) ? peerStoreAvatar : '';
 
                 return (
                   <button
@@ -761,8 +773,12 @@ export default function ChatMeApp() {
                     className={`chatme-contact-item ${selectedKey === t.threadId ? 'active' : ''}`}
                     onClick={() => handleSelectContact(t.threadId)}
                   >
-                    <div className={`chatme-avatar ${amSellerSide ? 'is-buyer' : 'is-seller'}`}>
-                      <i className={`fa-solid ${amSellerSide ? 'fa-user' : 'fa-store'}`}></i>
+                    <div className={`chatme-avatar ${amSellerSide ? 'is-buyer' : validPeerLogo ? 'is-seller is-logo' : 'is-seller'}`}>
+                      {validPeerLogo ? (
+                        <img src={validPeerLogo} alt={contactLabel} className="chatme-avatar-img" referrerPolicy="no-referrer" />
+                      ) : (
+                        <i className={`fa-solid ${amSellerSide ? 'fa-user' : 'fa-store'}`}></i>
+                      )}
                     </div>
                     <div className="chatme-contact-body">
                       <div className="chatme-contact-top">

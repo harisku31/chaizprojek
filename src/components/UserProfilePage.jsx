@@ -35,6 +35,8 @@ import {
   SELLER_TERMS,
   getSellerPortalUrl,
   getUserStore,
+  isValidPhotoUrl,
+  prepareStoreLogoDataUrl,
   updateUserStore,
   getSellerProducts,
   deleteSellerProduct,
@@ -148,6 +150,8 @@ export default function UserProfilePage({
   const [editStoreName, setEditStoreName] = useState('');
   const [editSlogan, setEditSlogan] = useState('');
   const [editStorePhone, setEditStorePhone] = useState('');
+  const [editStoreAvatar, setEditStoreAvatar] = useState('');
+  const [storeAvatarFailed, setStoreAvatarFailed] = useState(false);
 
   // Top Up Dompet Realtime QRIS Flow State
   const PAJAK_TOPUP = 100;
@@ -361,8 +365,23 @@ export default function UserProfilePage({
       setEditStoreName(userStore.storeName || '');
       setEditSlogan(userStore.slogan || '');
       setEditStorePhone(userStore.phone || '');
+      setEditStoreAvatar(isValidPhotoUrl(userStore.avatar) ? userStore.avatar : '');
     }
     setIsEditStoreModalOpen(true);
+  };
+
+  // Pilih Logo Toko dari Pengaturan Toko
+  const handleProfileStoreLogoChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const logoUrl = await prepareStoreLogoDataUrl(file);
+      setEditStoreAvatar(logoUrl);
+    } catch (err) {
+      onShowToast?.(err?.message || 'Gagal memproses foto logo toko.', 'fa-triangle-exclamation text-warning');
+    } finally {
+      e.target.value = '';
+    }
   };
 
   // Submit Simpan Pengaturan Toko
@@ -379,11 +398,13 @@ export default function UserProfilePage({
       const updated = await updateUserStore(authUser.id, {
         storeName: cleanName,
         slogan: editSlogan.trim(),
-        phone: editStorePhone.trim()
+        phone: editStorePhone.trim(),
+        avatar: editStoreAvatar || ''
       });
       setUserStore(updated);
+      setStoreAvatarFailed(false);
       setIsEditStoreModalOpen(false);
-      onShowToast?.('Pengaturan toko berhasil diperbarui!', 'fa-circle-check text-success');
+      onShowToast?.('Pengaturan & logo toko berhasil diperbarui!', 'fa-circle-check text-success');
     } catch (err) {
       onShowToast?.('Gagal memperbarui pengaturan toko', 'fa-triangle-exclamation text-danger');
     }
@@ -1857,7 +1878,17 @@ export default function UserProfilePage({
                   <div className="itemku-store-header-card">
                     <div className="store-header-left">
                       <div className="store-avatar-box">
-                        <i className="fa-solid fa-store"></i>
+                        {isValidPhotoUrl(userStore.avatar) && !storeAvatarFailed ? (
+                          <img
+                            src={userStore.avatar}
+                            alt={userStore.storeName || 'Logo Toko'}
+                            className="store-avatar-img"
+                            referrerPolicy="no-referrer"
+                            onError={() => setStoreAvatarFailed(true)}
+                          />
+                        ) : (
+                          <i className="fa-solid fa-store"></i>
+                        )}
                       </div>
                       <div className="store-meta-info">
                         <div className="store-title-row">
@@ -1882,11 +1913,6 @@ export default function UserProfilePage({
                           {userStore.categoryLabel && (
                             <span>
                               <i className="fa-solid fa-tag text-orange"></i> {userStore.categoryLabel}
-                            </span>
-                          )}
-                          {userStore.city && (
-                            <span>
-                              <i className="fa-solid fa-location-dot text-cyan"></i> {userStore.city}
                             </span>
                           )}
                           {userStore.phone && (
@@ -2944,6 +2970,40 @@ export default function UserProfilePage({
 
             <form onSubmit={handleSaveStoreSettings}>
               <div className="seller-modal-body">
+                <div className="seller-form-group">
+                  <label className="seller-form-label">Logo / Foto Toko</label>
+                  <div className="seller-edit-logo-row">
+                    <div className="seller-edit-logo-preview">
+                      {isValidPhotoUrl(editStoreAvatar) ? (
+                        <img src={editStoreAvatar} alt="Preview Logo Toko" referrerPolicy="no-referrer" />
+                      ) : (
+                        <i className="fa-solid fa-store"></i>
+                      )}
+                    </div>
+                    <div className="seller-edit-logo-actions">
+                      <label className="btn-seller-logo-pick">
+                        <i className="fa-solid fa-camera"></i>
+                        <span>Pilih Foto</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onChange={handleProfileStoreLogoChange}
+                        />
+                      </label>
+                      {isValidPhotoUrl(editStoreAvatar) && (
+                        <button
+                          type="button"
+                          className="btn-seller-logo-reset"
+                          onClick={() => setEditStoreAvatar('')}
+                        >
+                          <i className="fa-solid fa-trash-can"></i> Hapus
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
                 <div className="seller-form-group">
                   <label className="seller-form-label">Nama Toko</label>
                   <input

@@ -8028,6 +8028,14 @@ body {
   font-size: 2rem;
   box-shadow: 0 6px 16px rgba(255, 92, 0, 0.3);
   flex-shrink: 0;
+  overflow: hidden;
+}
+
+.store-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .store-meta-info {
