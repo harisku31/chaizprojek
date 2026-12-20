@@ -5,12 +5,18 @@ export default function ToastContainer({ toasts }) {
 
   return (
     <div className="toast-container" id="toastContainer">
-      {toasts.map(toast => (
-        <div key={toast.id} className="toast">
-          <i className={`fa-solid ${toast.icon || 'fa-circle-check'}`}></i>
-          <span>{toast.message}</span>
-        </div>
-      ))}
+      {toasts.map(toast => {
+        const safeMsg =
+          typeof toast.message === 'string'
+            ? toast.message
+            : toast.message?.message || toast.message?.error?.message || toast.message?.code || 'Notifikasi';
+        return (
+          <div key={toast.id} className="toast">
+            <i className={`fa-solid ${toast.icon || 'fa-circle-check'}`}></i>
+            <span>{safeMsg}</span>
+          </div>
+        );
+      })}
     </div>
   );
 }

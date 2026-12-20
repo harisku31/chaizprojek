@@ -1433,8 +1433,12 @@ function StorefrontApp() {
 
   // Toast helper
   const showToast = (message, icon = 'fa-circle-check') => {
+    const safeMsg =
+      typeof message === 'string'
+        ? message
+        : message?.message || message?.error?.message || message?.code || 'Notifikasi';
     const id = Date.now() + Math.random();
-    setToasts((prev) => [...prev, { id, message, icon }]);
+    setToasts((prev) => [...prev, { id, message: safeMsg, icon }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3200);

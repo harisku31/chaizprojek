@@ -9,6 +9,7 @@ import {
 } from '../utils/sellerStores';
 import { compressImageFile, formatRupiah, formatRupiahInput, parseRupiahDigits } from '../utils/format';
 import {
+  extractReadableErrorMessage,
   fetchGdrivePublicStatusInSql,
   uploadSellerProductImageToGdriveInSql
 } from '../utils/sqlApi';
@@ -202,9 +203,10 @@ export default function SellerProductFormModal({
         });
 
         if (!uploadRes?.success || !uploadRes?.data?.fileId) {
-          const msg =
-            uploadRes?.error ||
-            'Gagal mengunggah poster ke Google Drive. Periksa koneksi Bridge Drive di Admin.';
+          const msg = extractReadableErrorMessage(
+            uploadRes?.error || uploadRes,
+            'Gagal mengunggah poster ke Google Drive. Periksa koneksi Bridge Drive di Admin.'
+          );
           setErrorMsg(msg);
           onShowToast?.(msg, 'fa-triangle-exclamation text-danger');
           return;
@@ -260,7 +262,7 @@ export default function SellerProductFormModal({
 
       onClose?.();
     } catch (err) {
-      const msg = err?.message || 'Gagal menyimpan produk.';
+      const msg = extractReadableErrorMessage(err, 'Gagal menyimpan produk.');
       setErrorMsg(msg);
       onShowToast?.(msg, 'fa-circle-xmark text-danger');
     } finally {

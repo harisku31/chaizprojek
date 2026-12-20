@@ -10,6 +10,10 @@
     { "source": "/chat/", "destination": "/chat.html" },
     { "source": "/chatme", "destination": "/chat.html" },
     { "source": "/health", "destination": "/api/health" },
+    { "source": "/api/seller-products/gdrive-status", "destination": "/api/admin?action=gdrive-status" },
+    { "source": "/api/seller-products/upload-image", "destination": "/api/admin?action=seller-upload-image" },
+    { "source": "/api/media/gdrive/:fileId", "destination": "/api/admin?action=media-gdrive&fileId=:fileId" },
+    { "source": "/api/admin/gdrive-settings/test", "destination": "/api/admin?action=gdrive-settings-test" },
     { "source": "/api/admin/:action", "destination": "/api/admin?action=:action" }
   ],
   "headers": [

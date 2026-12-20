@@ -540,8 +540,12 @@ export default function AdminApp() {
   const [tick, setTick] = useState(0);
 
   const showToast = (message, icon = 'fa-circle-check', type = 'success') => {
+    const safeMsg =
+      typeof message === 'string'
+        ? message
+        : message?.message || message?.error?.message || message?.code || 'Notifikasi Admin';
     const id = Date.now() + Math.random();
-    setToasts((prev) => [...prev, { id, message, icon, type }]);
+    setToasts((prev) => [...prev, { id, message: safeMsg, icon, type }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3500);

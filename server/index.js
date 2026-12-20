@@ -1884,9 +1884,61 @@ function buildGdriveThumbUrl(fileId) {
   return `https://drive.google.com/thumbnail?id=${encodeURIComponent(String(fileId).trim())}&sz=w1000`;
 }
 
-app.get('/api/seller-products/gdrive-status', (req, res) => {
+const GDRIVE_FIREBASE_URL = 'https://chaizstore-default-rtdb.asia-southeast1.firebasedatabase.app/chaiz_gdrive_bridge.json';
+
+async function syncGdriveBridgeToFirebase(settingsObj) {
+  try {
+    if (!settingsObj || !settingsObj.webAppUrl) return;
+    await fetch(GDRIVE_FIREBASE_URL, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        webAppUrl: settingsObj.webAppUrl || '',
+        secret: settingsObj.secret || '',
+        targetEmail: settingsObj.targetEmail || 'chaizstore51@gmail.com',
+        lastTestedAt: settingsObj.lastTestedAt || '',
+        lastStatus: settingsObj.lastStatus || 'configured',
+        lastFolderName: settingsObj.lastFolderName || '',
+        lastOwnerEmail: settingsObj.lastOwnerEmail || '',
+        lastError: settingsObj.lastError || '',
+        updatedAt: new Date().toISOString()
+      }),
+      signal: AbortSignal.timeout(5000)
+    });
+  } catch (_) {}
+}
+
+async function pullGdriveBridgeFromFirebaseIfMissing() {
+  try {
+    const current = getGdriveSettings();
+    if (current.webAppUrl) {
+      await syncGdriveBridgeToFirebase(current);
+      return current;
+    }
+    const res = await fetch(`${GDRIVE_FIREBASE_URL}?ts=${Date.now()}`, { signal: AbortSignal.timeout(5000) });
+    if (res.ok) {
+      const fb = await res.json().catch(() => null);
+      if (fb && fb.webAppUrl) {
+        return saveGdriveSettings(fb);
+      }
+    }
+  } catch (_) {}
+  return getGdriveSettings();
+}
+
+app.get('/api/seller-products/gdrive-status', async (req, res) => {
   try {
     const s = getPublicGdriveSettings();
+    if (!s.configured) {
+      const synced = await pullGdriveBridgeFromFirebaseIfMissing();
+      return res.json({
+        success: true,
+        configured: synced.configured,
+        targetEmail: synced.targetEmail,
+        lastStatus: synced.lastStatus,
+        lastFolderName: synced.lastFolderName
+      });
+    }
     res.json({
       success: true,
       configured: s.configured,
@@ -1926,6 +1978,7 @@ app.post('/api/admin/gdrive-settings', (req, res) => {
       lastStatus: cleanUrl ? 'configured' : 'unconfigured',
       lastError: ''
     });
+    syncGdriveBridgeToFirebase(getGdriveSettings());
     res.json({ success: true, data: updated });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -1981,6 +2034,7 @@ app.post('/api/admin/gdrive-settings/test', async (req, res) => {
       lastError: ''
     });
 
+    syncGdriveBridgeToFirebase(getGdriveSettings());
     console.log(`☁️ [Google Drive Connected]: Folder "${saved.lastFolderName}" (${saved.lastOwnerEmail || 'OK'})`);
     res.json({ success: true, data: saved, ping: pingRes });
   } catch (err) {
@@ -2015,7 +2069,10 @@ app.post('/api/seller-products/upload-image', async (req, res) => {
       });
     }
 
-    const settings = getGdriveSettings();
+    let settings = getGdriveSettings();
+    if (!settings.webAppUrl) {
+      settings = await pullGdriveBridgeFromFirebaseIfMissing();
+    }
     if (!settings.webAppUrl) {
       return res.status(400).json({
         success: false,
@@ -2173,7 +2230,10 @@ app.delete('/api/admin/seller-products/:id', async (req, res) => {
       return res.status(404).json({ success: false, error: 'Produk seller tidak ditemukan' });
     }
     if (deleted?.driveFileId) {
-      const settings = getGdriveSettings();
+      let settings = getGdriveSettings();
+    if (!settings.webAppUrl) {
+      settings = await pullGdriveBridgeFromFirebaseIfMissing();
+    }
       if (settings.webAppUrl) {
         callGdriveAppsScript({
           webAppUrl: settings.webAppUrl,
@@ -2197,7 +2257,10 @@ app.delete('/api/seller-products/:id', async (req, res) => {
   try {
     const deleted = deleteSellerProductInDb(req.params.id);
     if (deleted?.driveFileId) {
-      const settings = getGdriveSettings();
+      let settings = getGdriveSettings();
+    if (!settings.webAppUrl) {
+      settings = await pullGdriveBridgeFromFirebaseIfMissing();
+    }
       if (settings.webAppUrl) {
         callGdriveAppsScript({
           webAppUrl: settings.webAppUrl,
@@ -2604,6 +2667,9 @@ server.listen(PORT, '0.0.0.0', async () => {
   // Jalankan pembersihan chat otomatis > 3 hari saat startup & setiap 15 menit
   runScheduledChatCleanup();
   setInterval(runScheduledChatCleanup, 15 * 60 * 1000);
+
+  // Sinkronkan Google Drive Bridge ke Firebase agar Vercel & localhost memakai konfigurasi sama
+  await pullGdriveBridgeFromFirebaseIfMissing();
 
   // Seeding check on start
   if (

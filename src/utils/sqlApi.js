@@ -1051,6 +1051,22 @@ export async function saveProductRatingInSql(rating) {
 // SELLER PRODUCTS & GOOGLE DRIVE 5TB IMAGE BRIDGE API CALLS
 // ===================================================================
 
+export function extractReadableErrorMessage(raw, fallback = 'Terjadi kesalahan sistem.') {
+  if (!raw) return fallback;
+  if (typeof raw === 'string') return raw.trim() || fallback;
+  if (raw instanceof Error) return raw.message || fallback;
+  if (typeof raw === 'object') {
+    if (typeof raw.error === 'string' && raw.error.trim()) return raw.error.trim();
+    if (raw.error && typeof raw.error === 'object') {
+      const nested = raw.error.message || raw.error.msg || raw.error.error || raw.error.code;
+      if (typeof nested === 'string' && nested.trim()) return nested.trim();
+    }
+    const candidate = raw.message || raw.msg || raw.detail || raw.reason || raw.code;
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+  }
+  return fallback;
+}
+
 async function fetchSqlJsonDetailed(path, options = {}, timeoutMs = 15000) {
   const urls = getCandidateUrls();
   let lastErrorPayload = null;
@@ -1076,12 +1092,23 @@ async function fetchSqlJsonDetailed(path, options = {}, timeoutMs = 15000) {
         isSqlAvailable = true;
         return data;
       }
+      const readableErr = extractReadableErrorMessage(
+        data,
+        res.status === 404
+          ? 'Layanan server tidak ditemukan (HTTP 404).'
+          : `Permintaan gagal (HTTP ${res.status}).`
+      );
       if (res.status === 404) {
-        lastErrorPayload = { ...(data && typeof data === 'object' ? data : {}), success: false, status: 404 };
+        lastErrorPayload = {
+          ...(data && typeof data === 'object' ? data : {}),
+          success: false,
+          status: 404,
+          error: readableErr
+        };
         continue;
       }
-      if (data && typeof data === 'object' && (data.error || data.code)) {
-        lastErrorPayload = { ...data, success: false, status: res.status };
+      if (data && typeof data === 'object' && (data.error || data.code || data.message)) {
+        lastErrorPayload = { ...data, success: false, status: res.status, error: readableErr };
         if (res.status >= 400 && res.status < 500) {
           return lastErrorPayload;
         }
@@ -1092,7 +1119,7 @@ async function fetchSqlJsonDetailed(path, options = {}, timeoutMs = 15000) {
   return (
     lastErrorPayload || {
       success: false,
-      error: 'Server backend SQLite tidak merespons. Pastikan server backend (npm run dev / port 3005) aktif.'
+      error: 'Server backend SQLite tidak merespons. Pastikan koneksi internet & server aktif.'
     }
   );
 }

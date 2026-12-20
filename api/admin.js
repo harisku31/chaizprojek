@@ -324,21 +324,270 @@ function resolveAction(req) {
   const fromQuery = parsedUrl.searchParams.get('action');
   if (fromQuery) return String(fromQuery).trim().toLowerCase();
 
-  const parts = parsedUrl.pathname.split('/').filter(Boolean);
+  const pathname = parsedUrl.pathname || '';
+  if (pathname.startsWith('/api/seller-products/gdrive-status')) return 'gdrive-status';
+  if (pathname.startsWith('/api/seller-products/upload-image')) return 'seller-upload-image';
+  if (pathname.startsWith('/api/media/gdrive/')) return 'media-gdrive';
+  if (pathname.startsWith('/api/admin/gdrive-settings/test')) return 'gdrive-settings-test';
+
+  const parts = pathname.split('/').filter(Boolean);
   if (parts[0] === 'api' && parts[1] === 'admin' && parts[2]) {
     return String(parts[2]).trim().toLowerCase();
   }
   return '';
 }
 
+const GDRIVE_FIREBASE_PATH = 'chaiz_gdrive_bridge';
+const DEFAULT_GDRIVE_TARGET_EMAIL = 'chaizstore51@gmail.com';
+const DEFAULT_GDRIVE_SECRET = 'chaizstore-gdrive-bridge-2026';
+
+function isValidAppsScriptExecUrl(rawUrl) {
+  const clean = String(rawUrl || '').trim();
+  if (!clean) return false;
+  return /^https:\/\/script\.google\.com\/(?:a\/macros\/[^/]+\/|macros\/)s\/[A-Za-z0-9_-]+\/exec(?:\?.*)?$/i.test(clean);
+}
+
+function buildGdriveThumbUrl(fileId) {
+  return `https://drive.google.com/thumbnail?id=${encodeURIComponent(String(fileId).trim())}&sz=w1000`;
+}
+
+async function loadGdriveBridgeSettings() {
+  let remote = {};
+  try {
+    const res = await fetch(`${FIREBASE_DB_URL}/${GDRIVE_FIREBASE_PATH}.json?ts=${Date.now()}`, {
+      signal: AbortSignal.timeout(5000)
+    });
+    if (res.ok) {
+      const json = await res.json().catch(() => null);
+      if (json && typeof json === 'object') remote = json;
+    }
+  } catch (_) {}
+
+  const webAppUrl = String(process.env.GDRIVE_WEB_APP_URL || remote.webAppUrl || '').trim();
+  const secret = String(process.env.GDRIVE_SECRET || remote.secret || DEFAULT_GDRIVE_SECRET).trim();
+  const targetEmail = String(process.env.GDRIVE_TARGET_EMAIL || remote.targetEmail || DEFAULT_GDRIVE_TARGET_EMAIL)
+    .toLowerCase()
+    .trim();
+
+  return {
+    webAppUrl,
+    secret,
+    targetEmail,
+    configured: Boolean(webAppUrl),
+    lastTestedAt: String(remote.lastTestedAt || ''),
+    lastStatus: webAppUrl ? String(remote.lastStatus || 'configured') : 'unconfigured',
+    lastFolderName: String(remote.lastFolderName || ''),
+    lastOwnerEmail: String(remote.lastOwnerEmail || ''),
+    lastError: String(remote.lastError || '')
+  };
+}
+
+async function saveGdriveBridgeSettings(updates = {}) {
+  const current = await loadGdriveBridgeSettings();
+  const merged = {
+    webAppUrl: updates.webAppUrl !== undefined ? String(updates.webAppUrl || '').trim() : current.webAppUrl,
+    secret: updates.secret !== undefined ? String(updates.secret || '').trim() : current.secret,
+    targetEmail:
+      updates.targetEmail !== undefined
+        ? String(updates.targetEmail || DEFAULT_GDRIVE_TARGET_EMAIL).toLowerCase().trim()
+        : current.targetEmail,
+    lastTestedAt: updates.lastTestedAt !== undefined ? String(updates.lastTestedAt || '') : current.lastTestedAt,
+    lastStatus: updates.lastStatus !== undefined ? String(updates.lastStatus || '') : current.lastStatus,
+    lastFolderName: updates.lastFolderName !== undefined ? String(updates.lastFolderName || '') : current.lastFolderName,
+    lastOwnerEmail: updates.lastOwnerEmail !== undefined ? String(updates.lastOwnerEmail || '') : current.lastOwnerEmail,
+    lastError: updates.lastError !== undefined ? String(updates.lastError || '') : current.lastError,
+    updatedAt: new Date().toISOString()
+  };
+
+  await fetch(`${FIREBASE_DB_URL}/${GDRIVE_FIREBASE_PATH}.json`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(merged),
+    signal: AbortSignal.timeout(5000)
+  });
+
+  return {
+    ...merged,
+    configured: Boolean(merged.webAppUrl)
+  };
+}
+
+async function callGdriveAppsScript({ webAppUrl, secret, payload, timeoutMs = 24000 }) {
+  const cleanUrl = String(webAppUrl || '').trim();
+  if (!isValidAppsScriptExecUrl(cleanUrl)) {
+    throw new Error('URL Google Apps Script harus berformat https://script.google.com/macros/s/.../exec');
+  }
+
+  const res = await fetch(cleanUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...payload, secret: String(secret || '') }),
+    redirect: 'follow',
+    signal: AbortSignal.timeout(timeoutMs)
+  });
+
+  const text = await res.text();
+  const trimmed = String(text || '').trim();
+  if (!trimmed) {
+    throw new Error(`Google Apps Script mengembalikan respons kosong (HTTP ${res.status}).`);
+  }
+  if (trimmed.startsWith('<') || trimmed.toLowerCase().includes('<!doctype html')) {
+    throw new Error(
+      'Google Apps Script membalas halaman HTML/Login. Pastikan Deploy Web App sudah diset ke Execute as: Me dan Who has access: Anyone.'
+    );
+  }
+
+  let parsed = null;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new Error(`Respons Google Apps Script bukan JSON valid: ${trimmed.slice(0, 120)}`);
+  }
+
+  if (!parsed || parsed.success !== true) {
+    throw new Error(parsed?.error || `Upload Google Drive gagal (HTTP ${res.status}).`);
+  }
+  return parsed;
+}
+
 export default async function handler(req, res) {
   if (handleCorsAndPreflight(req, res)) return;
 
-  if (req.method !== 'POST') {
-    return sendJson(res, 405, { success: false, error: 'Method Not Allowed' });
+  const action = resolveAction(req);
+
+  // Public Google Drive Bridge status, upload, & image proxy routes
+  if (req.method === 'GET' && action === 'gdrive-status') {
+    try {
+      const s = await loadGdriveBridgeSettings();
+      return sendJson(res, 200, {
+        success: true,
+        configured: s.configured,
+        targetEmail: s.targetEmail,
+        lastStatus: s.lastStatus,
+        lastFolderName: s.lastFolderName
+      });
+    } catch (err) {
+      return sendJson(res, 500, { success: false, error: err?.message || 'Gagal membaca status Drive.' });
+    }
   }
 
-  const action = resolveAction(req);
+  if (req.method === 'GET' && action === 'media-gdrive') {
+    const parsedUrl = new URL(req.url || '/', 'http://localhost');
+    const pathParts = parsedUrl.pathname.split('/').filter(Boolean);
+    const fileId = String(parsedUrl.searchParams.get('fileId') || pathParts[pathParts.length - 1] || '').trim();
+    if (!fileId || !/^[A-Za-z0-9_-]{8,120}$/.test(fileId)) {
+      return sendJson(res, 400, { success: false, error: 'Invalid fileId' });
+    }
+    const candidates = [
+      buildGdriveThumbUrl(fileId),
+      `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}=w1000`,
+      `https://drive.google.com/uc?export=view&id=${encodeURIComponent(fileId)}`
+    ];
+    for (const targetUrl of candidates) {
+      try {
+        const upstream = await fetch(targetUrl, {
+          redirect: 'follow',
+          signal: AbortSignal.timeout(12000)
+        });
+        const contentType = upstream.headers.get('content-type') || '';
+        if (upstream.ok && contentType.toLowerCase().startsWith('image/')) {
+          const buffer = Buffer.from(await upstream.arrayBuffer());
+          res.setHeader?.('Content-Type', contentType);
+          res.setHeader?.('Cache-Control', 'public, max-age=86400');
+          if (typeof res.status === 'function' && typeof res.send === 'function') {
+            return res.status(200).send(buffer);
+          }
+          res.writeHead?.(200, { 'Content-Type': contentType, 'Cache-Control': 'public, max-age=86400' });
+          return res.end(buffer);
+        }
+      } catch (_) {}
+    }
+    return sendJson(res, 404, { success: false, error: 'Image unavailable from Google Drive' });
+  }
+
+  if (req.method === 'POST' && action === 'seller-upload-image') {
+    try {
+      const body = await parseBody(req);
+      const { dataUrl, fileName, sellerId, sellerStoreName, productName } = body || {};
+      const rawDataUrl = String(dataUrl || '').trim();
+      const match = rawDataUrl.match(/^data:(image\/(?:jpeg|jpg|png|webp|gif));base64,([A-Za-z0-9+/=\r\n]+)$/i);
+      if (!match) {
+        return sendJson(res, 400, {
+          success: false,
+          error: 'Format foto tidak valid. Gunakan gambar JPG, PNG, atau WEBP.'
+        });
+      }
+
+      const mimeType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+      const base64Data = match[2].replace(/\s+/g, '');
+      const estimatedBytes = Math.floor((base64Data.length * 3) / 4);
+      if (estimatedBytes > 5 * 1024 * 1024) {
+        return sendJson(res, 400, {
+          success: false,
+          error: 'Ukuran foto setelah kompresi masih melebihi 5 MB.'
+        });
+      }
+
+      const settings = await loadGdriveBridgeSettings();
+      if (!settings.webAppUrl) {
+        return sendJson(res, 400, {
+          success: false,
+          code: 'GDRIVE_NOT_CONFIGURED',
+          error: 'Penyimpanan Google Drive belum disetel Admin. Buka Admin Studio -> Seller Toko -> Google Drive Storage untuk menempel URL Web App Apps Script.'
+        });
+      }
+
+      const ext = mimeType.split('/')[1] === 'png' ? 'png' : mimeType.split('/')[1] === 'webp' ? 'webp' : 'jpg';
+      const slugBase =
+        String(sellerStoreName || productName || fileName || sellerId || 'produk')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 32) || 'produk';
+      const finalFileName = `chaiz_${slugBase}_${Date.now()}.${ext}`;
+
+      const driveRes = await callGdriveAppsScript({
+        webAppUrl: settings.webAppUrl,
+        secret: settings.secret,
+        payload: {
+          action: 'upload',
+          fileName: finalFileName,
+          mimeType,
+          base64Data,
+          expectedOwnerEmail: settings.targetEmail || DEFAULT_GDRIVE_TARGET_EMAIL,
+          sellerId: String(sellerId || ''),
+          storeName: String(sellerStoreName || '')
+        }
+      });
+
+      const fileId = String(driveRes.fileId || '').trim();
+      if (!fileId) {
+        return sendJson(res, 502, { success: false, error: 'Google Drive tidak mengembalikan fileId.' });
+      }
+
+      return sendJson(res, 201, {
+        success: true,
+        data: {
+          fileId,
+          fileName: driveRes.fileName || finalFileName,
+          folderName: driveRes.folderName || settings.lastFolderName || 'ChaizStore_Produk',
+          imageUrl: driveRes.thumbnailUrl || buildGdriveThumbUrl(fileId),
+          proxyUrl: `/api/media/gdrive/${encodeURIComponent(fileId)}`,
+          viewUrl: driveRes.viewUrl || `https://drive.google.com/file/d/${fileId}/view`,
+          sizeBytes: driveRes.sizeBytes || estimatedBytes
+        }
+      });
+    } catch (err) {
+      return sendJson(res, 502, {
+        success: false,
+        error: err?.message || 'Gagal mengunggah foto ke Google Drive.'
+      });
+    }
+  }
+
+  if (req.method !== 'POST' && !(req.method === 'GET' && action === 'gdrive-settings')) {
+    return sendJson(res, 405, { success: false, error: 'Method Not Allowed' });
+  }
 
   if (action === 'logout') {
     return sendJson(res, 200, { success: true });
@@ -354,7 +603,94 @@ export default async function handler(req, res) {
       });
     }
 
-    const body = await parseBody(req);
+    const body = req.method === 'POST' ? await parseBody(req) : {};
+
+    if (action === 'gdrive-settings') {
+      const token = extractToken(req, body);
+      const session = verifyAdminSessionToken(token, config);
+      if (!session) {
+        return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
+      }
+      if (req.method === 'GET') {
+        const s = await loadGdriveBridgeSettings();
+        return sendJson(res, 200, { success: true, data: s });
+      }
+      const { webAppUrl = '', secret, targetEmail } = body || {};
+      const cleanUrl = String(webAppUrl || '').trim();
+      if (cleanUrl && !isValidAppsScriptExecUrl(cleanUrl)) {
+        return sendJson(res, 400, {
+          success: false,
+          error: 'URL harus berbentuk https://script.google.com/macros/s/.../exec'
+        });
+      }
+      const updated = await saveGdriveBridgeSettings({
+        webAppUrl: cleanUrl,
+        ...(secret !== undefined ? { secret: String(secret).trim() } : {}),
+        ...(targetEmail !== undefined ? { targetEmail: String(targetEmail).toLowerCase().trim() } : {}),
+        lastStatus: cleanUrl ? 'configured' : 'unconfigured',
+        lastError: ''
+      });
+      return sendJson(res, 200, { success: true, data: updated });
+    }
+
+    if (action === 'gdrive-settings-test') {
+      const token = extractToken(req, body);
+      const session = verifyAdminSessionToken(token, config);
+      if (!session) {
+        return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
+      }
+      const current = await loadGdriveBridgeSettings();
+      const targetUrl = String(body?.webAppUrl ?? current.webAppUrl ?? '').trim();
+      const targetSecret = String(body?.secret ?? current.secret ?? DEFAULT_GDRIVE_SECRET).trim();
+      const expectedOwnerEmail = String(body?.targetEmail ?? current.targetEmail ?? DEFAULT_GDRIVE_TARGET_EMAIL)
+        .toLowerCase()
+        .trim();
+
+      if (!targetUrl) {
+        return sendJson(res, 400, { success: false, error: 'Masukkan Web App URL Google Apps Script terlebih dahulu.' });
+      }
+      if (!isValidAppsScriptExecUrl(targetUrl)) {
+        return sendJson(res, 400, {
+          success: false,
+          error: 'Format URL tidak valid. Gunakan link /exec hasil Deploy Web App dari script.google.com.'
+        });
+      }
+
+      try {
+        const pingRes = await callGdriveAppsScript({
+          webAppUrl: targetUrl,
+          secret: targetSecret,
+          payload: { action: 'ping', expectedOwnerEmail },
+          timeoutMs: 20000
+        });
+
+        const detectedEmail = String(pingRes.ownerEmail || '').toLowerCase().trim();
+        if (expectedOwnerEmail && detectedEmail.includes('@') && detectedEmail !== expectedOwnerEmail) {
+          throw new Error(
+            `Akun Google Drive yang terhubung adalah "${detectedEmail}", bukan "${expectedOwnerEmail}". Harap Deploy Apps Script dari akun ${expectedOwnerEmail}.`
+          );
+        }
+
+        const saved = await saveGdriveBridgeSettings({
+          webAppUrl: targetUrl,
+          secret: targetSecret,
+          targetEmail: expectedOwnerEmail,
+          lastTestedAt: new Date().toISOString(),
+          lastStatus: 'connected',
+          lastFolderName: pingRes.folderName || 'ChaizStore_Produk',
+          lastOwnerEmail: pingRes.ownerEmail || expectedOwnerEmail,
+          lastError: ''
+        });
+        return sendJson(res, 200, { success: true, data: saved, ping: pingRes });
+      } catch (err) {
+        await saveGdriveBridgeSettings({
+          lastTestedAt: new Date().toISOString(),
+          lastStatus: 'error',
+          lastError: err?.message || 'Gagal terhubung ke Google Apps Script'
+        }).catch(() => {});
+        return sendJson(res, 400, { success: false, error: err?.message || 'Gagal menguji koneksi Google Drive.' });
+      }
+    }
 
     if (action === 'login') {
       const username = String(body?.username || '').trim();
