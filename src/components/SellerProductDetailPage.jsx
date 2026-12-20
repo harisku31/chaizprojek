@@ -25,9 +25,12 @@ import { STORE_CLOSURE_CONFIG, notifyPurchaseClosed } from '../data/config';
  * Halaman Khusus Detail Produk Seller (Terpisah & Berbeda dari Modal/Halaman Produk Admin Resmi)
  * Urutan Vertikal:
  *  1. Foto Produk (Paling Atas)
- *  2. Deskripsi Produk & Info Toko
- *  3. Pembayaran & Tombol Beli Langsung (Tanpa Voucher)
- *  4. Rating Bintang 1-5 & Komentar Pembeli (Realtime & Permanen / Tidak Dihapus)
+ *  2. Judul Produk
+ *  3. Harga Produk & Ringkasan Rating
+ *  4. Deskripsi Produk & Garansi
+ *  5. Akun Toko Penjual (Chat & Info Toko)
+ *  6. Pembayaran & Tombol Beli Langsung (Tanpa Voucher)
+ *  7. Rating Bintang 1-5 & Komentar Pembeli (Realtime & Permanen / Tidak Dihapus)
  */
 export default function SellerProductDetailPage({
   productId = '',
@@ -302,7 +305,7 @@ export default function SellerProductDetailPage({
           </div>
         </div>
 
-        {/* URUTAN 2 (DI BAWAH FOTO): DESKRIPSI PRODUK */}
+        {/* URUTAN 2 (DI BAWAH FOTO): JUDUL -> HARGA -> DESKRIPSI -> AKUN PENJUAL */}
         <div className="seller-detail-section-card seller-detail-desc-card">
           <div className="spd-header-block">
             <div className="spd-title-wrap">
@@ -319,36 +322,12 @@ export default function SellerProductDetailPage({
                 </a>
               </div>
             </div>
-
-            <div className="spd-store-info-chip">
-              <div className="spd-store-avatar">
-                {(product.sellerStoreName || 'S').trim().charAt(0).toUpperCase()}
-              </div>
-              <div className="spd-store-meta">
-                <div className="spd-store-name-line">
-                  <strong>{product.sellerStoreName || 'Toko Seller ChaizStore'}</strong>
-                  <i
-                    className={`fa-solid fa-circle-check verified-check-icon ${isBlueVerified ? 'is-blue' : 'is-green'}`}
-                    title={isBlueVerified ? 'Seller Terverifikasi Admin (Biru)' : 'Seller Profil Aktif (Hijau)'}
-                  ></i>
-                </div>
-                <small>
-                  {sellerStoreMeta?.city ? `${sellerStoreMeta.city} • ` : ''}
-                  {sellerStoreMeta?.operatingHours || 'Seller Aktif ChaizStore'}
-                </small>
-              </div>
-              {product.sellerId && (
-                <a href={chatTokoUrl} className="spd-store-chat-mini">
-                  <i className="fa-solid fa-comments"></i> Chat
-                </a>
-              )}
-            </div>
           </div>
 
           <div className="spd-section-divider" />
 
           <div className="spd-description-body">
-            <h2 className="spd-section-heading">
+            <h2 className="spd-section-heading spd-desc-label">
               <i className="fa-solid fa-align-left text-orange"></i> Deskripsi Produk
             </h2>
             <p className="spd-description-paragraph">
@@ -376,6 +355,38 @@ export default function SellerProductDetailPage({
                 </span>
               </li>
             </ul>
+          </div>
+
+          <div className="spd-section-divider" />
+
+          {/* URUTAN 5 (DI BAWAH DESKRIPSI): AKUN TOKO PENJUAL */}
+          <div className="spd-store-account-block">
+            <h2 className="spd-section-heading spd-desc-label">
+              <i className="fa-solid fa-store text-orange"></i> Akun Penjual
+            </h2>
+            <div className="spd-store-info-chip">
+              <div className="spd-store-avatar">
+                {(product.sellerStoreName || 'S').trim().charAt(0).toUpperCase()}
+              </div>
+              <div className="spd-store-meta">
+                <div className="spd-store-name-line">
+                  <strong>{product.sellerStoreName || 'Toko Seller ChaizStore'}</strong>
+                  <i
+                    className={`fa-solid fa-circle-check verified-check-icon ${isBlueVerified ? 'is-blue' : 'is-green'}`}
+                    title={isBlueVerified ? 'Seller Terverifikasi Admin (Biru)' : 'Seller Profil Aktif (Hijau)'}
+                  ></i>
+                </div>
+                <small>
+                  {sellerStoreMeta?.city ? `${sellerStoreMeta.city} • ` : ''}
+                  {sellerStoreMeta?.operatingHours || 'Seller Aktif ChaizStore'}
+                </small>
+              </div>
+              {product.sellerId && (
+                <a href={chatTokoUrl} className="spd-store-chat-mini">
+                  <i className="fa-solid fa-comments"></i> Chat
+                </a>
+              )}
+            </div>
           </div>
         </div>
 

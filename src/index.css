@@ -26167,7 +26167,7 @@ body.auth-locked {
 }
 
 /* ==========================================================================
-   HALAMAN KHUSUS PRODUK SELLER (VERTIKAL: FOTO -> DESKRIPSI -> BAYAR -> RATING)
+   HALAMAN KHUSUS PRODUK SELLER (FOTO -> JUDUL -> HARGA -> DESKRIPSI -> AKUN -> BAYAR -> RATING)
    ========================================================================== */
 .seller-detail-page {
   padding: 20px 0 88px;
@@ -26367,10 +26367,13 @@ body.auth-locked {
 }
 
 .spd-product-title {
-  margin: 0 0 8px;
-  font-size: 1.45rem;
+  margin: 0 0 10px;
+  font-size: 1.75rem;
+  line-height: 1.24;
   font-weight: 900;
+  letter-spacing: -0.02em;
   color: #0f172a;
+  word-break: break-word;
 }
 
 [data-theme="dark"] .spd-product-title {
@@ -26381,11 +26384,12 @@ body.auth-locked {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 10px 12px;
 }
 
 .spd-main-price {
-  font-size: 1.42rem;
+  font-size: 1.46rem;
+  line-height: 1.2;
   font-weight: 900;
   color: #ea580c;
 }
@@ -26491,16 +26495,36 @@ body.auth-locked {
   gap: 8px;
 }
 
+.spd-section-heading.spd-desc-label {
+  margin: 0 0 8px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #64748b;
+}
+
+[data-theme="dark"] .spd-section-heading.spd-desc-label {
+  color: #94a3b8;
+}
+
 .spd-description-paragraph {
   margin: 0 0 12px;
-  font-size: 0.93rem;
-  line-height: 1.6;
+  font-size: 0.9rem;
+  font-weight: 400;
+  line-height: 1.62;
   white-space: pre-line;
-  color: #334155;
+  color: #475569;
+  word-break: break-word;
 }
 
 [data-theme="dark"] .spd-description-paragraph {
   color: #cbd5e1;
+}
+
+.spd-store-account-block {
+  display: flex;
+  flex-direction: column;
 }
 
 .spd-joki-note {
@@ -26968,8 +26992,50 @@ body.auth-locked {
 }
 
 @media (max-width: 640px) {
+  .seller-detail-page {
+    padding: 14px 0 84px;
+  }
+
+  .seller-detail-photo-stage {
+    min-height: 200px;
+    max-height: 360px;
+  }
+
+  .seller-detail-hero-img {
+    max-height: 360px;
+  }
+
   .seller-detail-section-card {
     padding: 15px;
+  }
+
+  .spd-product-title {
+    font-size: 1.45rem;
+    line-height: 1.26;
+    margin-bottom: 8px;
+  }
+
+  .spd-main-price {
+    font-size: 1.28rem;
+  }
+
+  .spd-description-paragraph {
+    font-size: 0.84rem;
+    line-height: 1.58;
+  }
+
+  .spd-features-list {
+    font-size: 0.82rem;
+  }
+
+  .spd-store-info-chip {
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .spd-store-name-line strong {
+    font-size: 0.9rem;
+    overflow-wrap: anywhere;
   }
 
   .spd-payment-grid,
