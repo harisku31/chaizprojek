@@ -5832,6 +5832,12 @@ body {
     right: 24px !important;
     min-width: 148px !important;
   }
+
+  .floating-seller-orders-btn {
+    bottom: 204px !important;
+    right: 24px !important;
+    min-width: 148px !important;
+  }
 }
 
 /* ==========================================================================
@@ -5855,6 +5861,44 @@ body {
   -webkit-backdrop-filter: blur(14px) !important;
   transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.22s ease !important;
   z-index: 1000 !important;
+}
+
+/* KHUSUS SELLER: TOMBOL MENGAMBANG PESANAN MASUK OREN DI ATAS CHATME */
+.floating-seller-orders-btn {
+  position: fixed !important;
+  width: auto !important;
+  height: auto !important;
+  border-radius: 16px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 10px !important;
+  padding: 7px 14px 7px 8px !important;
+  text-decoration: none !important;
+  cursor: pointer !important;
+  background: linear-gradient(135deg, #ff7a00 0%, #ea580c 100%) !important;
+  border: 1.5px solid rgba(254, 215, 170, 0.78) !important;
+  box-shadow: 0 10px 26px rgba(234, 88, 12, 0.38) !important;
+  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.22s ease !important;
+  z-index: 1001 !important;
+}
+
+.floating-seller-orders-btn:hover {
+  transform: translateY(-2px) !important;
+  box-shadow: 0 14px 30px rgba(234, 88, 12, 0.5) !important;
+}
+
+.floating-seller-orders-btn .seller-orders-pill-icon {
+  background: rgba(255, 255, 255, 0.22) !important;
+  color: #ffffff !important;
+}
+
+.floating-seller-orders-btn .floating-pill-title {
+  color: #ffffff !important;
+}
+
+.floating-seller-orders-btn .floating-pill-sub {
+  color: #ffedd5 !important;
 }
 
 .floating-chatme-btn:hover {
@@ -5946,7 +5990,8 @@ body {
 @media (max-width: 991px) {
   .floating-cs,
   .floating-transaksi-btn,
-  .floating-chatme-btn {
+  .floating-chatme-btn,
+  .floating-seller-orders-btn {
     padding: 5px 11px 5px 6px !important;
     gap: 7px !important;
     border-radius: 13px !important;
@@ -5979,6 +6024,11 @@ body {
 
   .floating-chatme-btn {
     bottom: 170px !important;
+    right: 12px !important;
+  }
+
+  .floating-seller-orders-btn {
+    bottom: 218px !important;
     right: 12px !important;
   }
 
