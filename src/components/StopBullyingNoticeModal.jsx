@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 
-export const STOP_BULLYING_POSTER_URL = '/stop-bullying-poster.jpg';
+export const STOP_BULLYING_POSTER_URL = '/stop-bullying-poster.jpg?v=20261220';
 
 /**
  * Jendela notifikasi Stop Bullying & Anti-Perundungan yang tampil
@@ -66,10 +66,10 @@ export default function StopBullyingNoticeModal({ isOpen, onClose }) {
 
         <div className="stop-bullying-body">
           {!posterError && (
-            <div className="stop-bullying-poster-wrap">
+            <div className="stop-bullying-poster-wrap stop-bullying-poster-tall">
               <img
                 src={STOP_BULLYING_POSTER_URL}
-                alt="Poster Stop Bullying & Anti-Perundungan"
+                alt="Poster Pengumuman"
                 className="stop-bullying-poster-img"
                 onError={() => setPosterError(true)}
               />
