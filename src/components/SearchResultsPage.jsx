@@ -2,6 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ProductCard from './ProductCard';
 import {
   formatMarketplaceSellerProducts,
+  loadRecentSearches,
+  removeRecentSearch,
+  saveRecentSearch,
   searchMarketplaceCatalog,
   SEARCH_CATEGORY_TABS,
   SEARCH_POPULAR_TERMS
@@ -36,6 +39,9 @@ export default function SearchResultsPage({
   const [sourceFilter, setSourceFilter] = useState('all'); // 'all' | 'admin' | 'seller'
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [sortBy, setSortBy] = useState('relevant');
+  const [readyOnly, setReadyOnly] = useState(false);
+  const [instantOnly, setInstantOnly] = useState(false);
+  const [recentSearches, setRecentSearches] = useState(() => loadRecentSearches());
   const [sellerRev, setSellerRev] = useState(0);
   const [revealTick, setRevealTick] = useState(0);
   const resultsTargetRef = useRef(null);
@@ -58,13 +64,16 @@ export default function SearchResultsPage({
   useEffect(() => {
     const refreshSeller = () => setSellerRev((r) => r + 1);
     const refreshRatings = () => setSellerRev((r) => r + 1);
+    const syncRecent = () => setRecentSearches(loadRecentSearches());
     syncSellerStoresFromCloud().then(refreshSeller).catch(() => {});
     syncProductRatingsFromCloud().then(refreshRatings).catch(() => {});
     const unsubSeller = listenToSellerUpdates(refreshSeller);
     const unsubRatings = listenToProductRatings(refreshRatings);
     window.addEventListener('storage', refreshSeller);
+    window.addEventListener('chaiz_recent_searches_updated', syncRecent);
     return () => {
       window.removeEventListener('storage', refreshSeller);
+      window.removeEventListener('chaiz_recent_searches_updated', syncRecent);
       if (typeof unsubSeller === 'function') unsubSeller();
       if (typeof unsubRatings === 'function') unsubRatings();
     };
@@ -101,18 +110,57 @@ export default function SearchResultsPage({
         query: searchQuery,
         sourceFilter,
         categoryFilter,
-        sortBy
+        sortBy,
+        readyOnly,
+        instantOnly
       }),
-    [products, allCombinedRatings, formattedSellerProducts, activeStores, searchQuery, sourceFilter, categoryFilter, sortBy]
+    [
+      products,
+      allCombinedRatings,
+      formattedSellerProducts,
+      activeStores,
+      searchQuery,
+      sourceFilter,
+      categoryFilter,
+      sortBy,
+      readyOnly,
+      instantOnly
+    ]
   );
 
   const cleanQuery = String(searchQuery || '').trim();
+  const hasAnyActiveFilter =
+    Boolean(cleanQuery) ||
+    categoryFilter !== 'all' ||
+    sourceFilter !== 'all' ||
+    readyOnly ||
+    instantOnly ||
+    sortBy !== 'relevant';
+
+  const handleResetAllFilters = () => {
+    setSourceFilter('all');
+    setCategoryFilter('all');
+    setSortBy('relevant');
+    setReadyOnly(false);
+    setInstantOnly(false);
+    onResetSearch?.();
+  };
+
+  const handlePickKeyword = (kw, isAlreadyActive = false) => {
+    const nextQ = isAlreadyActive ? '' : kw;
+    if (nextQ) {
+      saveRecentSearch(nextQ);
+      window.dispatchEvent(new Event('chaiz_recent_searches_updated'));
+    }
+    onSearchChange?.(nextQ);
+    if (nextQ) triggerScrollAndReveal();
+  };
 
   return (
     <section className="itemku-search-page" id="pencarian">
       <div className="container">
         {/* Header Pencarian Ala Itemku (Tanpa Kotak Input Ganda — memakai Search Bar Tunggal di Navbar) */}
-        <div className="itemku-search-hero-card">
+        <div className="itemku-search-hero-card is-upgraded">
           <div className="itemku-search-breadcrumb-row">
             <div className="itemku-search-title-group">
               <button
@@ -124,20 +172,33 @@ export default function SearchResultsPage({
                 <span>Beranda</span>
               </button>
               <div className="itemku-search-heading-copy">
-                <h1 className="itemku-search-main-heading">
-                  {cleanQuery ? (
-                    <>Hasil Pencarian: &ldquo;<span>{cleanQuery}</span>&rdquo;</>
-                  ) : (
-                    <>Jelajahi Produk Resmi Admin &amp; Seller</>
-                  )}
-                </h1>
+                <div className="itemku-search-title-with-pill">
+                  <h1 className="itemku-search-main-heading">
+                    {cleanQuery ? (
+                      <>Hasil Pencarian: &ldquo;<span>{cleanQuery}</span>&rdquo;</>
+                    ) : (
+                      <>Jelajahi Produk Resmi Admin &amp; Seller</>
+                    )}
+                  </h1>
+                  <span className="search-hero-live-count">
+                    {searchResult.visibleItems.length} Produk
+                  </span>
+                </div>
                 <p className="itemku-search-sub-copy">
-                  Ketik di kolom pencarian atas lalu tekan <strong>Cari / Enter</strong> atau pilih kata kunci di bawah untuk langsung menuju hasil.
+                  Ketik di kolom pencarian atas lalu tekan <strong>Cari / Enter</strong> atau pilih kata kunci cepat di bawah.
                 </p>
               </div>
             </div>
 
             <div className="itemku-search-right-meta">
+              <button
+                type="button"
+                className="btn-mobile-edit-search"
+                onClick={() => window.dispatchEvent(new Event('chaiz_open_mobile_search'))}
+              >
+                <i className="fa-solid fa-magnifying-glass"></i>
+                <span>Ubah Kata Kunci</span>
+              </button>
               <div className="itemku-search-scope-pills">
                 <span className="scope-badge scope-admin">
                   <i className="fa-solid fa-shield-halved"></i> Admin Resmi
@@ -146,16 +207,11 @@ export default function SearchResultsPage({
                   <i className="fa-solid fa-store"></i> Seller Aktif
                 </span>
               </div>
-              {(cleanQuery || categoryFilter !== 'all' || sourceFilter !== 'all') && (
+              {hasAnyActiveFilter && (
                 <button
                   type="button"
                   className="btn-search-reset-all"
-                  onClick={() => {
-                    setSourceFilter('all');
-                    setCategoryFilter('all');
-                    setSortBy('relevant');
-                    onResetSearch?.();
-                  }}
+                  onClick={handleResetAllFilters}
                 >
                   <i className="fa-solid fa-rotate-left"></i>
                   <span>Reset Filter</span>
@@ -164,7 +220,42 @@ export default function SearchResultsPage({
             </div>
           </div>
 
-          {/* Popular Keywords Chips Ala Itemku */}
+          {/* Riwayat Terakhir & Pencarian Populer Chips */}
+          {recentSearches.length > 0 && (
+            <div className="itemku-search-popular-row is-recent-row">
+              <span className="search-popular-label">
+                <i className="fa-solid fa-clock-rotate-left text-cyan"></i> Terakhir Dicari:
+              </span>
+              <div className="search-popular-chips">
+                {recentSearches.map((term) => {
+                  const isActive = cleanQuery.toLowerCase() === term.toLowerCase();
+                  return (
+                    <div key={`rec-${term}`} className={`search-recent-pill-box ${isActive ? 'active' : ''}`}>
+                      <button
+                        type="button"
+                        className="search-recent-pill-btn"
+                        onClick={() => handlePickKeyword(term, isActive)}
+                      >
+                        <span>{term}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="search-recent-pill-x"
+                        title="Hapus dari riwayat"
+                        onClick={() => {
+                          removeRecentSearch(term);
+                          window.dispatchEvent(new Event('chaiz_recent_searches_updated'));
+                        }}
+                      >
+                        <i className="fa-solid fa-xmark"></i>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="itemku-search-popular-row">
             <span className="search-popular-label">
               <i className="fa-solid fa-fire text-orange"></i> Pencarian Populer:
@@ -177,11 +268,7 @@ export default function SearchResultsPage({
                     key={term.query}
                     type="button"
                     className={`search-popular-chip ${isActive ? 'active' : ''}`}
-                    onClick={() => {
-                      const nextQ = isActive ? '' : term.query;
-                      onSearchChange?.(nextQ);
-                      if (nextQ) triggerScrollAndReveal();
-                    }}
+                    onClick={() => handlePickKeyword(term.query, isActive)}
                   >
                     <i className={term.icon}></i>
                     <span>{term.label}</span>
@@ -192,7 +279,7 @@ export default function SearchResultsPage({
           </div>
         </div>
 
-        {/* Source Switcher Tabs + Sort */}
+        {/* Source Switcher Tabs + Quick Toggles + Sort */}
         <div className="itemku-search-controls-panel">
           <div className="search-source-tabs">
             <button
@@ -221,7 +308,7 @@ export default function SearchResultsPage({
             </button>
             <button
               type="button"
-              className={`search-source-tab ${sourceFilter === 'seller' ? 'active' : ''}`}
+              className={`search-source-tab is-seller-tab ${sourceFilter === 'seller' ? 'active' : ''}`}
               onClick={() => {
                 setSourceFilter('seller');
                 triggerScrollAndReveal();
@@ -233,40 +320,74 @@ export default function SearchResultsPage({
             </button>
           </div>
 
-          <div className="search-sort-wrap">
-            <label htmlFor="searchSortSelect" className="search-sort-label">
-              <i className="fa-solid fa-arrow-up-wide-short"></i> Urutkan:
-            </label>
-            <select
-              id="searchSortSelect"
-              className="search-sort-select"
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value)}
-            >
-              <option value="relevant">Paling Relevan</option>
-              <option value="price_asc">Harga Termurah</option>
-              <option value="price_desc">Harga Tertinggi</option>
-              <option value="rating_desc">Rating Tertinggi</option>
-            </select>
+          <div className="search-right-controls">
+            <div className="search-quick-toggles">
+              <button
+                type="button"
+                className={`search-toggle-chip ${readyOnly ? 'active' : ''}`}
+                onClick={() => {
+                  setReadyOnly((v) => !v);
+                  triggerScrollAndReveal();
+                }}
+              >
+                <i className="fa-solid fa-box-check"></i>
+                <span>Stok Ready</span>
+              </button>
+              <button
+                type="button"
+                className={`search-toggle-chip is-instant ${instantOnly ? 'active' : ''}`}
+                onClick={() => {
+                  setInstantOnly((v) => !v);
+                  triggerScrollAndReveal();
+                }}
+              >
+                <i className="fa-solid fa-bolt"></i>
+                <span>Instan</span>
+              </button>
+            </div>
+
+            <div className="search-sort-wrap">
+              <label htmlFor="searchSortSelect" className="search-sort-label">
+                <i className="fa-solid fa-arrow-up-wide-short"></i> Urutkan:
+              </label>
+              <select
+                id="searchSortSelect"
+                className="search-sort-select"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+              >
+                <option value="relevant">Paling Relevan</option>
+                <option value="price_asc">Harga Termurah</option>
+                <option value="price_desc">Harga Tertinggi</option>
+                <option value="rating_desc">Rating Tertinggi</option>
+                <option value="newest">Terbaru</option>
+              </select>
+            </div>
           </div>
         </div>
 
-        {/* Category Pills */}
+        {/* Category Pills dengan Counter Live */}
         <div className="itemku-search-cat-bar">
-          {SEARCH_CATEGORY_TABS.map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              className={`filter-pill-item ${categoryFilter === cat.id ? 'active' : ''}`}
-              onClick={() => {
-                setCategoryFilter(cat.id);
-                triggerScrollAndReveal();
-              }}
-            >
-              <i className={cat.icon}></i>
-              <span>{cat.label}</span>
-            </button>
-          ))}
+          {SEARCH_CATEGORY_TABS.map((cat) => {
+            const catCount = searchResult.categoryCounts?.[cat.id] ?? 0;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                className={`filter-pill-item ${categoryFilter === cat.id ? 'active' : ''} ${
+                  catCount === 0 && cat.id !== 'all' ? 'is-zero' : ''
+                }`}
+                onClick={() => {
+                  setCategoryFilter(cat.id);
+                  triggerScrollAndReveal();
+                }}
+              >
+                <i className={cat.icon}></i>
+                <span>{cat.label}</span>
+                <span className="search-cat-badge">{catCount}</span>
+              </button>
+            );
+          })}
         </div>
 
         {/* TARGET AUTO-SCROLL + ANIMASI TUJUAN PENCARIAN */}
@@ -331,7 +452,7 @@ export default function SearchResultsPage({
             </div>
           )}
 
-          {/* Matching Seller Stores */}
+          {/* Matching Seller Stores (Hanya Nama Toko, Logo Toko, Centang, & Tipe Dagangan — Privasi Terjaga) */}
           {searchResult.matchingStores.length > 0 && sourceFilter !== 'admin' && (
             <div className="itemku-search-stores-section">
               <div className="search-subsection-head">
@@ -342,7 +463,16 @@ export default function SearchResultsPage({
                 {searchResult.matchingStores.map((store) => (
                   <div key={store.sellerId} className="itemku-search-store-chip">
                     <div className="store-chip-avatar">
-                      {store.storeName ? store.storeName.charAt(0).toUpperCase() : 'S'}
+                      {store.storeAvatar ? (
+                        <img
+                          src={store.storeAvatar}
+                          alt={store.storeName}
+                          className="store-chip-avatar-img"
+                          referrerPolicy="no-referrer"
+                        />
+                      ) : (
+                        store.storeName ? store.storeName.charAt(0).toUpperCase() : 'S'
+                      )}
                     </div>
                     <div className="store-chip-meta">
                       <div className="store-chip-name-row">
@@ -356,7 +486,10 @@ export default function SearchResultsPage({
                         ></i>
                       </div>
                       <span className="store-chip-sub">
-                        @{store.storeHandle || 'seller'} • {store.salesType || 'Digital Store'}
+                        {store.salesType || 'Digital Store'}
+                        {Number(store.totalReviews) > 0
+                          ? ` • ★ ${Number(store.rating || 5).toFixed(1)}`
+                          : ''}
                       </span>
                     </div>
                     <button
@@ -406,12 +539,7 @@ export default function SearchResultsPage({
                 <button
                   type="button"
                   className="btn-itemku-primary"
-                  onClick={() => {
-                    setSourceFilter('all');
-                    setCategoryFilter('all');
-                    setSortBy('relevant');
-                    onResetSearch?.();
-                  }}
+                  onClick={handleResetAllFilters}
                 >
                   <i className="fa-solid fa-rotate-left"></i> Tampilkan Semua Produk
                 </button>

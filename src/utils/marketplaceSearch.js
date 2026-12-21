@@ -1,4 +1,35 @@
-import { getSellerCategoryLabel, getSellerProcessBadgeInfo, normalizeSellerProductCategory } from './sellerStores';
+import {
+  getSellerCategoryLabel,
+  getSellerProcessBadgeInfo,
+  isValidPhotoUrl,
+  normalizeSellerProductCategory
+} from './sellerStores.js';
+
+const RECENT_SEARCHES_KEY = 'chaiz_recent_searches';
+const MAX_RECENT_SEARCHES = 6;
+
+const SEARCH_SYNONYMS = {
+  nf: ['netflix'],
+  yt: ['youtube'],
+  sp: ['spotify'],
+  spoty: ['spotify'],
+  cc: ['capcut'],
+  am: ['alight motion'],
+  cv: ['canva'],
+  ml: ['mobile legends', 'mlbb'],
+  mlbb: ['mobile legends'],
+  dm: ['diamond', 'mobile legends', 'top up'],
+  wdp: ['weekly diamond pass', 'mobile legends'],
+  rbx: ['roblox', 'robux'],
+  bs: ['blood strike'],
+  ww: ['wuthering waves', 'wuwa'],
+  wuwa: ['wuthering waves'],
+  gpt: ['chatgpt'],
+  ai: ['chatgpt', 'gemini', 'perplexity', 'ai'],
+  key: ['steam'],
+  vid: ['vidio'],
+  dis: ['disney']
+};
 
 export const OFFICIAL_GAME_PORTALS = [
   {
@@ -92,7 +123,65 @@ export const SEARCH_CATEGORY_TABS = [
 ];
 
 /**
- * Cocokkan query pencarian ke produk Admin Resmi maupun Seller.
+ * Simpan & muat riwayat pencarian terbaru secara lokal di browser.
+ */
+export function loadRecentSearches() {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(RECENT_SEARCHES_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed)
+      ? parsed.map((s) => String(s || '').trim()).filter(Boolean).slice(0, MAX_RECENT_SEARCHES)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveRecentSearch(rawTerm) {
+  const clean = String(rawTerm || '').trim();
+  if (clean.length < 2) return loadRecentSearches();
+  const prev = loadRecentSearches().filter((t) => t.toLowerCase() !== clean.toLowerCase());
+  const next = [clean, ...prev].slice(0, MAX_RECENT_SEARCHES);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
+    }
+  } catch {}
+  return next;
+}
+
+export function removeRecentSearch(rawTerm) {
+  const target = String(rawTerm || '').trim().toLowerCase();
+  const next = loadRecentSearches().filter((t) => t.toLowerCase() !== target);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
+    }
+  } catch {}
+  return next;
+}
+
+export function clearRecentSearches() {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(RECENT_SEARCHES_KEY);
+    }
+  } catch {}
+  return [];
+}
+
+function tokenMatchesWithSynonyms(token, searchBag) {
+  if (searchBag.includes(token)) return true;
+  const alts = SEARCH_SYNONYMS[token];
+  if (Array.isArray(alts)) {
+    return alts.some((alt) => searchBag.includes(alt));
+  }
+  return false;
+}
+
+/**
+ * Cocokkan query pencarian ke produk Admin Resmi maupun Seller (termasuk singkatan populer).
  */
 export function matchesMarketplaceQuery(prod, query) {
   const q = String(query || '').trim().toLowerCase();
@@ -120,7 +209,27 @@ export function matchesMarketplaceQuery(prod, query) {
     .toLowerCase();
 
   if (searchBag.includes(q)) return true;
-  return tokens.every((tk) => searchBag.includes(tk));
+  return tokens.every((tk) => tokenMatchesWithSynonyms(tk, searchBag));
+}
+
+function computeProductRelevanceScore(prod, lowerQuery) {
+  let score = prod.stock === 0 || prod.isUnreleased ? -50 : 25;
+  if (!lowerQuery) return score;
+
+  const nameLower = String(prod.name || prod.title || '').toLowerCase();
+  const storeLower = String(prod.sellerStoreName || '').toLowerCase();
+  if (nameLower === lowerQuery) score += 150;
+  else if (nameLower.startsWith(lowerQuery)) score += 90;
+  else if (nameLower.includes(lowerQuery)) score += 55;
+  if (storeLower.includes(lowerQuery)) score += 30;
+
+  lowerQuery
+    .split(/\s+/)
+    .filter(Boolean)
+    .forEach((tk) => {
+      if (tokenMatchesWithSynonyms(tk, nameLower)) score += 22;
+    });
+  return score;
 }
 
 /**
@@ -237,7 +346,9 @@ export function searchMarketplaceCatalog({
   query = '',
   sourceFilter = 'all',
   categoryFilter = 'all',
-  sortBy = 'relevant'
+  sortBy = 'relevant',
+  readyOnly = false,
+  instantOnly = false
 } = {}) {
   const cleanQuery = String(query || '').trim();
   const lowerQuery = cleanQuery.toLowerCase();
@@ -248,13 +359,40 @@ export function searchMarketplaceCatalog({
     sellerStoreName: prod.sellerStoreName || 'ChaizStore Official'
   }));
 
-  const officialMatched = annotatedOfficial.filter(
-    (p) => matchesMarketplaceQuery(p, cleanQuery) && getProductCategoryMatch(p, categoryFilter)
+  const passesToggles = (prod) => {
+    if (readyOnly && (prod.stock === 0 || prod.isUnreleased)) return false;
+    if (instantOnly) {
+      if (prod.isUnreleased || prod.stock === 0) return false;
+      if (prod.isSellerProduct) {
+        if (prod.deliveryMode !== 'instant' && !prod.isInstant) return false;
+      }
+    }
+    return true;
+  };
+
+  const officialBase = annotatedOfficial.filter(
+    (p) => matchesMarketplaceQuery(p, cleanQuery) && passesToggles(p)
+  );
+  const sellerBase = (Array.isArray(sellerProducts) ? sellerProducts : []).filter(
+    (p) => matchesMarketplaceQuery(p, cleanQuery) && passesToggles(p)
   );
 
-  const sellerMatched = (Array.isArray(sellerProducts) ? sellerProducts : []).filter(
-    (p) => matchesMarketplaceQuery(p, cleanQuery) && getProductCategoryMatch(p, categoryFilter)
-  );
+  const officialMatched = officialBase.filter((p) => getProductCategoryMatch(p, categoryFilter));
+  const sellerMatched = sellerBase.filter((p) => getProductCategoryMatch(p, categoryFilter));
+
+  const categoryCounts = {};
+  const countSourcePool =
+    sourceFilter === 'admin'
+      ? officialBase
+      : sourceFilter === 'seller'
+      ? sellerBase
+      : [...officialBase, ...sellerBase];
+  SEARCH_CATEGORY_TABS.forEach((cat) => {
+    categoryCounts[cat.id] =
+      cat.id === 'all'
+        ? countSourcePool.length
+        : countSourcePool.filter((p) => getProductCategoryMatch(p, cat.id)).length;
+  });
 
   const portalMatched = OFFICIAL_GAME_PORTALS.filter((portal) => {
     if (sourceFilter === 'seller') return false;
@@ -263,15 +401,21 @@ export function searchMarketplaceCatalog({
     }
     if (!lowerQuery) return true;
     const bag = `${portal.name} ${portal.shortName} ${portal.category} ${portal.priceNote} ${portal.keywords.join(' ')}`.toLowerCase();
-    return lowerQuery.split(/\s+/).every((tk) => bag.includes(tk));
+    return lowerQuery.split(/\s+/).every((tk) => tokenMatchesWithSynonyms(tk, bag));
   });
 
   const matchingStores = lowerQuery
-    ? (Array.isArray(stores) ? stores : []).filter((st) => {
-        if (!st || (st.status && st.status !== 'open')) return false;
-        const bag = `${st.storeName || ''} ${st.storeHandle || ''} ${st.salesType || ''} ${st.bio || ''}`.toLowerCase();
-        return lowerQuery.split(/\s+/).every((tk) => bag.includes(tk));
-      })
+    ? (Array.isArray(stores) ? stores : [])
+        .filter((st) => {
+          if (!st || (st.status && st.status !== 'open')) return false;
+          const bag = `${st.storeName || ''} ${st.ownerUsername || ''} ${st.salesType || ''} ${st.slogan || ''}`.toLowerCase();
+          return lowerQuery.split(/\s+/).every((tk) => tokenMatchesWithSynonyms(tk, bag));
+        })
+        .map((st) => ({
+          ...st,
+          sellerId: st.sellerId || st.id,
+          storeAvatar: isValidPhotoUrl(st.avatar) ? st.avatar : ''
+        }))
     : [];
 
   let merged = [];
@@ -294,21 +438,12 @@ export function searchMarketplaceCatalog({
       const rA = Number(a.ratingSummary?.average || 0);
       const rB = Number(b.ratingSummary?.average || 0);
       if (rB !== rA) return rB - rA;
-      return (Number(b.ratingSummary?.totalReviews || 0) - Number(a.ratingSummary?.totalReviews || 0));
+      return Number(b.ratingSummary?.totalReviews || 0) - Number(a.ratingSummary?.totalReviews || 0);
     }
-    // Relevant: Exact name startsWith > name includes > Official / stocked > createdAt
-    if (lowerQuery) {
-      const aStarts = String(a.name || '').toLowerCase().startsWith(lowerQuery) ? 1 : 0;
-      const bStarts = String(b.name || '').toLowerCase().startsWith(lowerQuery) ? 1 : 0;
-      if (bStarts !== aStarts) return bStarts - aStarts;
-      const aInName = String(a.name || '').toLowerCase().includes(lowerQuery) ? 1 : 0;
-      const bInName = String(b.name || '').toLowerCase().includes(lowerQuery) ? 1 : 0;
-      if (bInName !== aInName) return bInName - aInName;
+    if (sortBy === 'newest') {
+      return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
     }
-    const aStocked = a.stock === 0 || a.isUnreleased ? 0 : 1;
-    const bStocked = b.stock === 0 || b.isUnreleased ? 0 : 1;
-    if (bStocked !== aStocked) return bStocked - aStocked;
-    return 0;
+    return computeProductRelevanceScore(b, lowerQuery) - computeProductRelevanceScore(a, lowerQuery);
   });
 
   return {
@@ -317,6 +452,37 @@ export function searchMarketplaceCatalog({
     visibleItems: sorted,
     matchingGamePortals: portalMatched,
     matchingStores,
+    categoryCounts,
     totalCount: officialMatched.length + sellerMatched.length
+  };
+}
+
+/**
+ * Ambil saran pencarian instan (produk + portal + toko) saat pengguna mengetik di omnibox Navbar.
+ */
+export function getInstantSearchSuggestions({
+  officialProducts = [],
+  sellerProducts = [],
+  stores = [],
+  query = '',
+  limit = 6
+} = {}) {
+  const clean = String(query || '').trim();
+  if (!clean) {
+    return { products: [], portals: [], stores: [] };
+  }
+  const result = searchMarketplaceCatalog({
+    officialProducts,
+    sellerProducts,
+    stores,
+    query: clean,
+    sourceFilter: 'all',
+    categoryFilter: 'all',
+    sortBy: 'relevant'
+  });
+  return {
+    products: result.visibleItems.slice(0, limit),
+    portals: result.matchingGamePortals.slice(0, 2),
+    stores: result.matchingStores.slice(0, 2)
   };
 }

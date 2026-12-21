@@ -25832,6 +25832,190 @@ body.auth-locked {
   border-color: rgba(16, 185, 129, 0.28);
 }
 
+.itemku-search-hero-card.is-upgraded {
+  position: relative;
+  overflow: hidden;
+  border-top: 3px solid #0284c7;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
+}
+
+[data-theme="dark"] .itemku-search-hero-card.is-upgraded {
+  border-top-color: #38bdf8;
+  background: linear-gradient(180deg, #131d33 0%, #0f172a 100%);
+}
+
+.itemku-search-title-with-pill {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.search-hero-live-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(2, 132, 199, 0.12);
+  color: #0284c7;
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+[data-theme="dark"] .search-hero-live-count {
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+}
+
+.btn-mobile-edit-search {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1.5px solid #0284c7;
+  background: rgba(2, 132, 199, 0.1);
+  color: #0284c7;
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+@media (max-width: 639px) {
+  .btn-mobile-edit-search {
+    display: inline-flex;
+  }
+}
+
+.search-recent-pill-box {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  padding-right: 4px;
+}
+
+.search-recent-pill-box.active {
+  background: #0284c7;
+  border-color: #0284c7;
+  color: #ffffff;
+}
+
+.search-recent-pill-btn {
+  border: none;
+  background: transparent;
+  color: #334155;
+  padding: 5px 7px 5px 11px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.search-recent-pill-box.active .search-recent-pill-btn {
+  color: #ffffff;
+}
+
+.search-recent-pill-x {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(15, 23, 42, 0.12);
+  color: #475569;
+  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+[data-theme="dark"] .search-recent-pill-box {
+  background: #1e293b;
+  border-color: #334155;
+}
+
+[data-theme="dark"] .search-recent-pill-btn {
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] .search-recent-pill-x {
+  background: rgba(255, 255, 255, 0.14);
+  color: #cbd5e1;
+}
+
+.search-right-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.search-quick-toggles {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.search-toggle-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 11px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.search-toggle-chip.active {
+  background: #10b981;
+  border-color: #10b981;
+  color: #ffffff;
+}
+
+.search-toggle-chip.is-instant.active {
+  background: linear-gradient(135deg, #f97316, #ea580c);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .search-toggle-chip {
+  background: #1e293b;
+  border-color: #334155;
+  color: #cbd5e1;
+}
+
+.search-source-tab.is-seller-tab.active {
+  background: linear-gradient(135deg, #f97316, #ea580c);
+  box-shadow: 0 4px 12px rgba(234, 88, 12, 0.28);
+}
+
+.search-cat-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  background: rgba(15, 23, 42, 0.1);
+}
+
+.filter-pill-item.active .search-cat-badge {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.filter-pill-item.is-zero {
+  opacity: 0.58;
+}
+
 .store-chip-avatar {
   width: 38px;
   height: 38px;
@@ -25843,6 +26027,14 @@ body.auth-locked {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  overflow: hidden;
+}
+
+.store-chip-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .store-chip-meta {
@@ -26027,6 +26219,16 @@ body.auth-locked {
     justify-content: center;
     padding: 8px 9px;
     font-size: 0.76rem;
+  }
+
+  .search-right-controls {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .search-quick-toggles {
+    flex-wrap: wrap;
   }
 
   .search-sort-wrap {

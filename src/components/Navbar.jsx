@@ -1,5 +1,15 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { getAccountVerificationBadgeInfo } from '../utils/userAuth';
+import { formatRupiah } from '../utils/format';
+import {
+  clearRecentSearches,
+  formatMarketplaceSellerProducts,
+  getInstantSearchSuggestions,
+  loadRecentSearches,
+  removeRecentSearch
+} from '../utils/marketplaceSearch';
+import { getAllActiveMarketplaceProducts, getAllRegisteredStoresList } from '../utils/sellerStores';
+import ProductThumbnailImg from './ProductThumbnailImg';
 
 export default function Navbar({
   authUser,
@@ -8,6 +18,8 @@ export default function Navbar({
   onOpenInstall,
   cartCount,
   onOpenCart,
+  products = [],
+  onOpenProductModal,
   searchQuery,
   onSearchChange,
   onSelectSearchTag,
@@ -24,6 +36,7 @@ export default function Navbar({
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isCategoryDropdownOpen, setIsCategoryDropdownOpen] = useState(false);
+  const [recentSearches, setRecentSearches] = useState(() => loadRecentSearches());
 
   const desktopSearchRef = useRef(null);
   const mobileSearchRef = useRef(null);
@@ -57,7 +70,7 @@ export default function Navbar({
     { id: 'ai', label: 'AI & Bot', icon: 'fa-solid fa-robot', tag: 'Gemini' }
   ];
 
-  // Close dropdowns on outside click
+  // Close dropdowns on outside click & sync recent searches + mobile search trigger
   useEffect(() => {
     function handleClickOutside(event) {
       if (desktopSearchRef.current && !desktopSearchRef.current.contains(event.target)) {
@@ -67,15 +80,37 @@ export default function Navbar({
         setIsCategoryDropdownOpen(false);
       }
     }
+    const syncRecent = () => setRecentSearches(loadRecentSearches());
+    const openMobileSearch = () => {
+      setIsMobileSearchOpen(true);
+      setTimeout(() => mobileInputRef.current?.focus(), 80);
+    };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    window.addEventListener('chaiz_recent_searches_updated', syncRecent);
+    window.addEventListener('chaiz_open_mobile_search', openMobileSearch);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('chaiz_recent_searches_updated', syncRecent);
+      window.removeEventListener('chaiz_open_mobile_search', openMobileSearch);
+    };
   }, []);
 
-  const handleEnterSearchPage = () => {
-    if (activeTab !== 'search') {
-      onSwitchTab?.('search');
+  const trimmedSearchQuery = String(searchQuery || '').trim();
+
+  const liveSuggestions = useMemo(() => {
+    if ((!isDesktopSearchOpen && !isMobileSearchOpen) || !trimmedSearchQuery) {
+      return { products: [], portals: [], stores: [] };
     }
-  };
+    const formattedSellers = formatMarketplaceSellerProducts(getAllActiveMarketplaceProducts());
+    const activeStores = getAllRegisteredStoresList({ includeAllStatuses: false });
+    return getInstantSearchSuggestions({
+      officialProducts: products,
+      sellerProducts: formattedSellers,
+      stores: activeStores,
+      query: trimmedSearchQuery,
+      limit: 5
+    });
+  }, [isDesktopSearchOpen, isMobileSearchOpen, trimmedSearchQuery, products]);
 
   const handleTagClick = (tag) => {
     setIsDesktopSearchOpen(false);
@@ -90,7 +125,181 @@ export default function Navbar({
       setIsDesktopSearchOpen(false);
       setIsMobileSearchOpen(false);
       onExecuteSearch(e.target.value);
+    } else if (e.key === 'Escape') {
+      setIsDesktopSearchOpen(false);
+      setIsMobileSearchOpen(false);
     }
+  };
+
+  const handleRemoveRecent = (e, term) => {
+    e.stopPropagation();
+    setRecentSearches(removeRecentSearch(term));
+    window.dispatchEvent(new Event('chaiz_recent_searches_updated'));
+  };
+
+  const handleClearAllRecent = () => {
+    setRecentSearches(clearRecentSearches());
+    window.dispatchEvent(new Event('chaiz_recent_searches_updated'));
+  };
+
+  const renderSuggestionBody = (isMobileCtx = false) => {
+    const hasQuery = trimmedSearchQuery.length > 0;
+    const hasMatches =
+      liveSuggestions.products.length > 0 ||
+      liveSuggestions.portals.length > 0 ||
+      liveSuggestions.stores.length > 0;
+
+    return (
+      <div className="omnibox-rich-body">
+        {hasQuery && (
+          <div className="omnibox-live-section">
+            <div className="search-dropdown-title">
+              <i className="fa-solid fa-bolt text-cyan"></i>
+              <span>Saran Instan ({liveSuggestions.products.length + liveSuggestions.portals.length})</span>
+            </div>
+
+            {!hasMatches ? (
+              <div className="omnibox-no-quick-hit">
+                <span>Tekan <strong>Cari</strong> untuk mencari &ldquo;{trimmedSearchQuery}&rdquo; di seluruh katalog</span>
+              </div>
+            ) : (
+              <div className="omnibox-suggest-list">
+                {liveSuggestions.portals.map((portal) => (
+                  <button
+                    key={portal.id}
+                    type="button"
+                    className="omnibox-suggest-item"
+                    onClick={() => {
+                      setIsDesktopSearchOpen(false);
+                      setIsMobileSearchOpen(false);
+                      onSwitchTab?.(portal.tab);
+                    }}
+                  >
+                    <span className="omnibox-suggest-thumb is-portal" style={{ background: portal.accent }}>
+                      <i className={portal.fallbackIcon}></i>
+                    </span>
+                    <span className="omnibox-suggest-info">
+                      <strong>{portal.shortName}</strong>
+                      <small>Portal Top Up Resmi Admin</small>
+                    </span>
+                    <span className="omnibox-suggest-badge is-admin">Resmi</span>
+                  </button>
+                ))}
+
+                {liveSuggestions.products.map((prod) => {
+                  const unitPrice = Number(prod.currentPrice || prod.durations?.[0]?.price || 0);
+                  return (
+                    <button
+                      key={`${prod.isSellerProduct ? 's' : 'a'}-${prod.id}`}
+                      type="button"
+                      className="omnibox-suggest-item"
+                      onClick={() => {
+                        setIsDesktopSearchOpen(false);
+                        setIsMobileSearchOpen(false);
+                        if (typeof onOpenProductModal === 'function') {
+                          onOpenProductModal(prod);
+                        } else {
+                          handleTagClick(prod.name);
+                        }
+                      }}
+                    >
+                      <span className="omnibox-suggest-thumb">
+                        <ProductThumbnailImg
+                          image={prod.image}
+                          driveFileId={prod.driveFileId}
+                          alt={prod.name}
+                          className="omnibox-thumb-img"
+                          fallback={<i className={prod.icon || 'fa-solid fa-box'}></i>}
+                        />
+                      </span>
+                      <span className="omnibox-suggest-info">
+                        <strong>{prod.name}</strong>
+                        <small>
+                          {prod.isSellerProduct ? `Toko: ${prod.sellerStoreName}` : 'ChaizStore Official'} •{' '}
+                          {unitPrice > 0 ? formatRupiah(unitPrice) : prod.priceNote || 'Cek Paket'}
+                        </small>
+                      </span>
+                      <span className={`omnibox-suggest-badge ${prod.isSellerProduct ? 'is-seller' : 'is-admin'}`}>
+                        {prod.isSellerProduct ? 'Seller' : 'Resmi'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="omnibox-view-all-btn"
+              onClick={() => {
+                setIsDesktopSearchOpen(false);
+                setIsMobileSearchOpen(false);
+                onExecuteSearch(trimmedSearchQuery);
+              }}
+            >
+              <span>Lihat semua hasil untuk &ldquo;{trimmedSearchQuery}&rdquo;</span>
+              <i className="fa-solid fa-arrow-right"></i>
+            </button>
+          </div>
+        )}
+
+        {recentSearches.length > 0 && (
+          <div className="omnibox-recent-section">
+            <div className="search-dropdown-title omnibox-title-between">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <i className="fa-solid fa-clock-rotate-left text-cyan"></i>
+                <span>Terakhir Dicari</span>
+              </span>
+              <button type="button" className="omnibox-clear-history" onClick={handleClearAllRecent}>
+                Hapus Semua
+              </button>
+            </div>
+            <div className="search-dropdown-pills">
+              {recentSearches.slice(0, isMobileCtx ? 4 : 6).map((term) => (
+                <div key={term} className="search-recent-chip-wrap">
+                  <button
+                    type="button"
+                    className="search-tag-chip is-recent"
+                    onClick={() => handleTagClick(term)}
+                  >
+                    <i className="fa-solid fa-clock-rotate-left"></i>
+                    <span>{term}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="search-recent-del"
+                    title="Hapus"
+                    onClick={(e) => handleRemoveRecent(e, term)}
+                  >
+                    <i className="fa-solid fa-xmark"></i>
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="omnibox-popular-section">
+          <div className="search-dropdown-title">
+            <i className="fa-solid fa-fire text-orange"></i>
+            <span>Paling Sering Dicari:</span>
+          </div>
+          <div className="search-dropdown-pills">
+            {(isMobileCtx ? popularTags.slice(0, 6) : popularTags).map((item) => (
+              <button
+                key={item.tag}
+                type="button"
+                className="search-tag-chip"
+                onClick={() => handleTagClick(item.tag)}
+              >
+                <i className={item.icon}></i>
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
   };
 
   const handleCategoryNavClick = (cat) => {
@@ -188,17 +397,20 @@ export default function Navbar({
               value={searchQuery}
               onChange={(e) => {
                 onSearchChange(e.target.value);
-                handleEnterSearchPage();
+                if (activeTab !== 'search') {
+                  setIsDesktopSearchOpen(true);
+                }
               }}
               onFocus={() => {
                 if (activeTab !== 'search') {
                   setIsDesktopSearchOpen(true);
-                  handleEnterSearchPage();
-                } else {
-                  setIsDesktopSearchOpen(false);
                 }
               }}
-              onClick={handleEnterSearchPage}
+              onClick={() => {
+                if (activeTab !== 'search') {
+                  setIsDesktopSearchOpen(true);
+                }
+              }}
               onKeyDown={handleKeyDown}
               autoComplete="off"
               spellCheck="false"
@@ -229,26 +441,10 @@ export default function Navbar({
               <span>Cari</span>
             </button>
 
-            {/* Desktop Search Suggestions Popover (hanya tampil saat belum di halaman pencarian agar tidak menumpuk ganda) */}
+            {/* Desktop Smart Search Suggestions Popover (hanya tampil saat belum di halaman pencarian agar tidak ganda) */}
             {isDesktopSearchOpen && activeTab !== 'search' && (
               <div className="itemku-search-dropdown">
-                <div className="search-dropdown-title">
-                  <i className="fa-solid fa-fire text-orange"></i>
-                  <span>Paling Sering Dicari:</span>
-                </div>
-                <div className="search-dropdown-pills">
-                  {popularTags.map((item) => (
-                    <button
-                      key={item.tag}
-                      type="button"
-                      className="search-tag-chip"
-                      onClick={() => handleTagClick(item.tag)}
-                    >
-                      <i className={item.icon}></i>
-                      <span>{item.label}</span>
-                    </button>
-                  ))}
-                </div>
+                {renderSuggestionBody(false)}
               </div>
             )}
           </div>
@@ -256,16 +452,18 @@ export default function Navbar({
 
         {/* RIGHT: NAVIGATION ACTIONS (Transaksi, Keranjang, Pasang App, Auth/Profile) */}
         <div className="nav-actions itemku-actions">
-          {/* Mobile Search Toggle Button -> buka bar pencarian tunggal mobile + masuk Halaman Pencarian */}
+          {/* Mobile Search Toggle Button -> buka bar pencarian tunggal mobile */}
           <button
             type="button"
             className={`btn-search-toggle ${isMobileSearchOpen || activeTab === 'search' ? 'active' : ''}`}
             id="mobileSearchToggleBtn"
             title="Cari Produk"
             onClick={() => {
-              handleEnterSearchPage();
-              setIsMobileSearchOpen((prev) => !prev);
-              setTimeout(() => mobileInputRef.current?.focus(), 80);
+              setIsMobileSearchOpen((prev) => {
+                const next = !prev;
+                if (next) setTimeout(() => mobileInputRef.current?.focus(), 80);
+                return next;
+              });
             }}
           >
             <i className="fa-solid fa-magnifying-glass"></i>
@@ -447,22 +645,18 @@ export default function Navbar({
                 className="fa-solid fa-magnifying-glass search-icon"
                 title="Cari Akun"
                 onClick={() => {
-                  if (searchQuery) {
-                    onExecuteSearch(searchQuery);
-                    setIsMobileSearchOpen(false);
-                  }
+                  onExecuteSearch(searchQuery);
+                  setIsMobileSearchOpen(false);
                 }}
               ></i>
               <input
                 type="text"
                 ref={mobileInputRef}
-                placeholder="Cari game, Netflix, Canva, Robux, Gemini, CapCut..."
+                placeholder="Cari game, Netflix, Canva, Robux, Gemini..."
                 value={searchQuery}
                 onChange={(e) => {
                   onSearchChange(e.target.value);
-                  handleEnterSearchPage();
                 }}
-                onFocus={handleEnterSearchPage}
                 onKeyDown={handleKeyDown}
                 autoComplete="off"
                 spellCheck="false"
@@ -483,6 +677,16 @@ export default function Navbar({
             </div>
             <button
               type="button"
+              className="btn-mobile-search-go"
+              onClick={() => {
+                onExecuteSearch(searchQuery);
+                setIsMobileSearchOpen(false);
+              }}
+            >
+              Cari
+            </button>
+            <button
+              type="button"
               className="btn-close-search"
               title="Tutup Pencarian"
               onClick={() => setIsMobileSearchOpen(false)}
@@ -491,18 +695,8 @@ export default function Navbar({
             </button>
           </div>
 
-          <div className="search-quick-tags">
-            <span className="quick-tag-label"><i className="fa-solid fa-fire text-orange"></i> Populer:</span>
-            {popularTags.slice(0, 5).map((item) => (
-              <button
-                key={item.tag}
-                type="button"
-                className="search-tag-pill"
-                onClick={() => handleTagClick(item.tag)}
-              >
-                {item.label}
-              </button>
-            ))}
+          <div className="search-mobile-suggestions">
+            {renderSuggestionBody(true)}
           </div>
         </div>
       </div>

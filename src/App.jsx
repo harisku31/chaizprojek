@@ -29,6 +29,7 @@ import SellerProductDetailPage from './components/SellerProductDetailPage';
 import TestimonialsPage from './components/TestimonialsPage';
 import UserProfilePage from './components/UserProfilePage';
 import { getSellerPortalUrl } from './utils/sellerStores';
+import { saveRecentSearch } from './utils/marketplaceSearch';
 import CheckoutModal from './components/CheckoutModal';
 import QrisPaymentPage from './components/QrisPaymentPage';
 import CartDrawer from './components/CartDrawer';
@@ -1471,6 +1472,10 @@ function StorefrontApp() {
   // Search & point execution -> otomatis masuk Halaman Pencarian Ala Itemku & auto-scroll mulus ke hasil
   const executeSearchAndPoint = (query) => {
     const cleanQ = String(query || '').trim();
+    if (cleanQ.length >= 2) {
+      saveRecentSearch(cleanQ);
+      window.dispatchEvent(new Event('chaiz_recent_searches_updated'));
+    }
     setSearchQuery(cleanQ);
     setCurrentCategory('all');
     setHighlightedProductId(null);
@@ -1682,6 +1687,8 @@ function StorefrontApp() {
         onOpenInstall={() => setIsInstallModalOpen(true)}
         cartCount={cartItems.length}
         onOpenCart={handleOpenCart}
+        products={products}
+        onOpenProductModal={(prod) => handleOpenCatalogProduct(prod, activeTab)}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         onSelectSearchTag={(tag) => executeSearchAndPoint(tag)}
