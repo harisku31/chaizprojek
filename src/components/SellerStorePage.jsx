@@ -37,7 +37,6 @@ import {
   ProfileFinanceChartCard
 } from './SellerProfileAnalyticsWidgets';
 import {
-  compressImageFile,
   formatRupiah,
   formatRupiahInput,
   parseRupiahDigits
@@ -63,8 +62,20 @@ const SALES_TYPE_EXAMPLES = [
   'Voucher Game & Steam Key Digital'
 ];
 
+const OPERATING_HOURS_SUGGESTIONS = [
+  'Setiap hari 08:00 - 22:00 WIB (Respon cepat)',
+  'Senin - Minggu 09:00 - 23:00 WIB',
+  'Online 24 Jam (Slow respon malam hari)'
+];
+
+const STOCK_SOURCE_SUGGESTIONS = [
+  'Stok pribadi dibuat / dikelola sendiri',
+  'Reseller / distributor resmi terpercaya',
+  'Top up & voucher resmi langsung dari server'
+];
+
 /**
- * Halaman Khusus Pendaftaran Lengkap (4 Bagian + 7 Pasal Kebijakan Resmi) & Pusat Toko Seller
+ * Halaman Khusus Pendaftaran Simpel Multi-Bagian (Tanpa KTP) & Pusat Toko Seller
  */
 export default function SellerStorePage({
   authUser,
@@ -99,18 +110,16 @@ export default function SellerStorePage({
   const [credErrorMsg, setCredErrorMsg] = useState('');
   const [isSavingCreds, setIsSavingCreds] = useState(false);
 
-  // Bagian 1: Biodata & Identitas Anti-Penipuan (Biarkan kosong agar diisi mandiri oleh pendaftar)
+  // Bagian 1: Data Pengelola & Kontak Aktif (Tanpa KTP, kosong agar diisi pendaftar)
   const [regFullNameLegal, setRegFullNameLegal] = useState('');
   const [regDisplayName, setRegDisplayName] = useState('');
   const [regPhone, setRegPhone] = useState('');
   const [regBackupContact, setRegBackupContact] = useState('');
   const [regCity, setRegCity] = useState('');
-  const [regIdentityType, setRegIdentityType] = useState('KTP');
-  const [regIdentityLastDigits, setRegIdentityLastDigits] = useState('');
   const [regSocialLink, setRegSocialLink] = useState('');
-  const [regIdentityPhotoUrl, setRegIdentityPhotoUrl] = useState('');
+  const [regStoreLogoUrl, setRegStoreLogoUrl] = useState('');
 
-  // Bagian 2: Detail Toko & Jenis Penjualan (Bisa ditulis sendiri!)
+  // Bagian 2 & 3: Detail Toko, Jenis Penjualan, Stok & Garansi
   const [regStoreName, setRegStoreName] = useState('');
   const [regSalesType, setRegSalesType] = useState('');
   const [regStockSource, setRegStockSource] = useState('');
@@ -119,20 +128,18 @@ export default function SellerStorePage({
   const [regSlogan, setRegSlogan] = useState('');
   const [regWarrantyPolicy, setRegWarrantyPolicy] = useState('');
 
-  // Bagian 3: Rekening Pencairan Resmi
+  // Bagian 4: Metode & Akun Pencairan Saldo
   const [regPayoutMethodId, setRegPayoutMethodId] = useState('ewallet_dana');
   const [regPayoutAccountNumber, setRegPayoutAccountNumber] = useState('');
   const [regPayoutAccountName, setRegPayoutAccountName] = useState('');
   const [regPayoutBankBranch, setRegPayoutBankBranch] = useState('');
 
-  // Bagian 4: Pembacaan Kebijakan Resmi Lengkap (Pasal 1 - 7) & Deklarasi
+  // Bagian 5: Ringkasan Aturan Seller & Persetujuan Sederhana
   const policyScrollRef = useRef(null);
   const [readChapterIds, setReadChapterIds] = useState(() => new Set());
-  const [hasScrolledPolicyBottom, setHasScrolledPolicyBottom] = useState(false);
+  const [agreePolicies, setAgreePolicies] = useState(false);
   const [agreeAccuracy, setAgreeAccuracy] = useState(false);
-  const [agreeAntiFraud, setAgreeAntiFraud] = useState(false);
-  const [agreePayoutMatch, setAgreePayoutMatch] = useState(false);
-  const [agreeDisputeDeduction, setAgreeDisputeDeduction] = useState(false);
+  const [agreeService, setAgreeService] = useState(false);
   const [regDigitalSig, setRegDigitalSig] = useState('');
   const [regError, setRegError] = useState('');
   const [isSubmittingReg, setIsSubmittingReg] = useState(false);
@@ -268,22 +275,24 @@ export default function SellerStorePage({
   const selectedWdMethod = getWithdrawalMethodInfo(wdMethodId);
 
   const totalChapters = SELLER_POLICIES_CHAPTERS.length;
-  const isAllPoliciesRead = hasScrolledPolicyBottom || readChapterIds.size >= totalChapters;
-  const isAllDeclarationsChecked =
-    agreeAccuracy && agreeAntiFraud && agreePayoutMatch && agreeDisputeDeduction;
+  const isAllPoliciesRead = agreePolicies || readChapterIds.size >= totalChapters;
+  const isAllDeclarationsChecked = agreePolicies && agreeAccuracy && agreeService;
 
   const handleToggleChapterRead = (chapterId) => {
     setReadChapterIds((prev) => {
       const next = new Set(prev);
       if (next.has(chapterId)) next.delete(chapterId);
       else next.add(chapterId);
+      if (next.size >= totalChapters) {
+        setAgreePolicies(true);
+      }
       return next;
     });
   };
 
   const handleMarkAllChaptersRead = () => {
     setReadChapterIds(new Set(SELLER_POLICIES_CHAPTERS.map((c) => c.id)));
-    setHasScrolledPolicyBottom(true);
+    setAgreePolicies(true);
     if (policyScrollRef.current) {
       policyScrollRef.current.scrollTo({
         top: policyScrollRef.current.scrollHeight,
@@ -295,7 +304,6 @@ export default function SellerStorePage({
   const handlePolicyScroll = (e) => {
     const el = e.currentTarget;
     if (el.scrollHeight - el.scrollTop - el.clientHeight <= 24) {
-      setHasScrolledPolicyBottom(true);
       setReadChapterIds(new Set(SELLER_POLICIES_CHAPTERS.map((c) => c.id)));
     }
   };
@@ -309,40 +317,32 @@ export default function SellerStorePage({
     });
   };
 
-  const handleIdentityPhotoChange = async (e) => {
+  const handleRegLogoChange = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const compressed = await compressImageFile(file, 900, 900, 0.72);
-      if (!isValidPhotoUrl(compressed)) {
-        onShowToast?.('Format foto tidak terbaca. Gunakan file JPG/PNG/WebP yang valid.', 'fa-triangle-exclamation text-warning');
-        return;
-      }
-      setRegIdentityPhotoUrl(compressed);
-      onShowToast?.('Foto identitas berhasil diunggah & terkompres aman.', 'fa-shield-check text-success');
-    } catch {
-      onShowToast?.('Gagal memproses foto, silakan pilih gambar JPG/PNG lain.', 'fa-triangle-exclamation text-warning');
+      const compressed = await prepareStoreLogoDataUrl(file);
+      setRegStoreLogoUrl(compressed);
+      onShowToast?.('Logo toko berhasil dipasang.', 'fa-image text-success');
+    } catch (err) {
+      onShowToast?.(err.message || 'Gagal memproses foto logo, silakan pilih gambar JPG/PNG lain.', 'fa-triangle-exclamation text-warning');
     } finally {
       e.target.value = '';
     }
   };
 
-  const handlePendingPhotoUpdate = async (e) => {
+  const handlePendingLogoUpdate = async (e) => {
     const file = e.target.files?.[0];
     if (!file || !userStore) return;
     try {
-      const compressed = await compressImageFile(file, 900, 900, 0.72);
-      if (!isValidPhotoUrl(compressed)) {
-        onShowToast?.('Format foto tidak terbaca. Gunakan JPG/PNG/WebP.', 'fa-triangle-exclamation text-warning');
-        return;
-      }
-      const updated = await updateUserStore(userStore.id, { identityPhotoUrl: compressed });
+      const compressed = await prepareStoreLogoDataUrl(file);
+      const updated = await updateUserStore(userStore.id, { avatar: compressed });
       if (updated) {
         setUserStore(updated);
-        onShowToast?.('📸 Foto verifikasi identitas berhasil dikirim ke Admin!', 'fa-circle-check text-success');
+        onShowToast?.('Logo toko berhasil diperbarui!', 'fa-circle-check text-success');
       }
-    } catch {
-      onShowToast?.('Gagal memperbarui foto identitas.', 'fa-triangle-exclamation text-warning');
+    } catch (err) {
+      onShowToast?.(err.message || 'Gagal memperbarui logo toko.', 'fa-triangle-exclamation text-warning');
     } finally {
       e.target.value = '';
     }
@@ -357,15 +357,13 @@ export default function SellerStorePage({
       setRegWarrantyPolicy(userStore.warrantyPolicy || WARRANTY_SUGGESTIONS[0]);
       setRegStockSource(userStore.stockSource || '');
       setRegExperienceDesc(userStore.experienceDesc || '');
-      setRegOperatingHours(userStore.operatingHours || 'Setiap hari 08:00 - 22:00 WIB');
+      setRegOperatingHours(userStore.operatingHours || OPERATING_HOURS_SUGGESTIONS[0]);
       setRegFullNameLegal(userStore.fullNameLegal || authUser?.name || '');
       setRegDisplayName(userStore.displayName || authUser?.name || '');
       setRegPhone(userStore.phone || authUser?.whatsapp || '');
       setRegBackupContact(userStore.backupContact || '');
-      setRegIdentityType(userStore.identityType || 'KTP');
-      setRegIdentityLastDigits(userStore.identityLastDigits || '');
       setRegSocialLink(userStore.socialLink || '');
-      setRegIdentityPhotoUrl(isValidPhotoUrl(userStore.identityPhotoUrl) ? userStore.identityPhotoUrl : '');
+      setRegStoreLogoUrl(isValidPhotoUrl(userStore.avatar) ? userStore.avatar : '');
       setRegPayoutMethodId(userStore.payoutMethodId || 'ewallet_dana');
       setRegPayoutAccountNumber(userStore.payoutAccountNumber || '');
       setRegPayoutAccountName(userStore.payoutAccountName || authUser?.name || '');
@@ -382,14 +380,14 @@ export default function SellerStorePage({
       onOpenLogin?.();
       return;
     }
-    if (!isAllPoliciesRead) {
-      const msg = 'Harap baca seluruh Pasal 1–7 Kebijakan Resmi Seller hingga selesai terlebih dahulu.';
+    if (!agreePolicies) {
+      const msg = 'Centang persetujuan bahwa Anda sudah membaca ringkasan aturan seller di Bagian 5.';
       setRegError(msg);
       onShowToast?.(msg, 'fa-book-open text-warning');
       return;
     }
     if (!isAllDeclarationsChecked) {
-      const msg = 'Harap centang keempat kotak persetujuan formulir & Pakta Anti-Penipuan.';
+      const msg = 'Harap centang ketiga kotak persetujuan simpel di Bagian 5 sebelum mengirim formulir.';
       setRegError(msg);
       onShowToast?.(msg, 'fa-triangle-exclamation text-warning');
       return;
@@ -409,9 +407,6 @@ export default function SellerStorePage({
         city: regCity,
         displayName: regDisplayName,
         fullNameLegal: regFullNameLegal,
-        identityType: regIdentityType,
-        identityLastDigits: regIdentityLastDigits,
-        identityPhotoUrl: regIdentityPhotoUrl,
         socialLink: regSocialLink,
         stockSource: regStockSource,
         experienceDesc: regExperienceDesc,
@@ -421,18 +416,18 @@ export default function SellerStorePage({
         payoutAccountName: regPayoutAccountName,
         payoutBankBranch: regPayoutBankBranch,
         warrantyPolicy: regWarrantyPolicy,
-        policiesReadCount: readChapterIds.size || totalChapters,
+        policiesReadCount: Math.max(readChapterIds.size, totalChapters),
         digitalSignatureName: regDigitalSig,
         ownerName: authUser.name || regFullNameLegal,
         ownerUsername: sellerHandle,
         ownerEmail: authUser.email || '',
-        avatar: authUser.picture || '',
+        avatar: regStoreLogoUrl || authUser.picture || '',
         agreedTerms: true
       });
       setUserStore(newStore);
       setIsReapplyingRejected(false);
       onShowToast?.(
-        `✅ Formulir "${newStore.storeName}" & persetujuan kebijakan terkirim! Menunggu Admin membaca pengajuan Anda.`,
+        `✅ Pendaftaran toko "${newStore.storeName}" berhasil dikirim! Menunggu ACC Admin.`,
         'fa-clock text-cyan'
       );
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -655,25 +650,25 @@ export default function SellerStorePage({
               <span className="seller-status-pill-pending">
                 <i className="fa-solid fa-clock"></i> Menunggu Persetujuan Admin
               </span>
-              <h1>Formulir Toko &ldquo;{userStore.storeName}&rdquo; Sedang Dibaca Admin</h1>
+              <h1>Formulir Toko &ldquo;{userStore.storeName}&rdquo; Sedang Ditinjau Admin</h1>
               <p className="seller-pending-desc">
-                Seluruh formulir biodata, jenis penjualan yang Anda tulis, asal stok, rekening tujuan, dan persetujuan 7 Pasal Kebijakan telah diterima sistem. Admin akan memeriksa kelayakan toko Anda sebelum diaktifkan.
+                Seluruh data pengelola, profil toko, jenis penjualan, metode pencairan, dan persetujuan aturan seller sudah diterima. Admin akan meninjau pengajuan Anda secara singkat sebelum toko diaktifkan.
               </p>
 
               <div className="seller-review-progress">
                 <div className="review-step is-done">
                   <span className="step-dot"><i className="fa-solid fa-check"></i></span>
-                  <strong>1. Formulir &amp; Kebijakan Terkirim</strong>
+                  <strong>1. Formulir Terkirim</strong>
                 </div>
                 <div className="review-line is-active"></div>
                 <div className="review-step is-current">
                   <span className="step-dot"><i className="fa-solid fa-eye"></i></span>
-                  <strong>2. Dibaca &amp; Diverifikasi Admin</strong>
+                  <strong>2. Dicek Singkat oleh Admin</strong>
                 </div>
                 <div className="review-line"></div>
                 <div className="review-step">
                   <span className="step-dot"><i className="fa-solid fa-store"></i></span>
-                  <strong>3. Toko Aktif &amp; Siap Cairkan Dana</strong>
+                  <strong>3. Toko Aktif &amp; Siap Jualan</strong>
                 </div>
               </div>
 
@@ -687,7 +682,7 @@ export default function SellerStorePage({
                   <strong>{userStore.salesType || userStore.categoryLabel}</strong>
                 </div>
                 <div className="summary-item">
-                  <span>Nama Pemilik (KTP/Rekening)</span>
+                  <span>Nama Pengelola Toko</span>
                   <strong>{userStore.fullNameLegal || userStore.ownerName}</strong>
                 </div>
                 <div className="summary-item">
@@ -695,7 +690,7 @@ export default function SellerStorePage({
                   <strong>{userStore.city} &bull; {userStore.phone}</strong>
                 </div>
                 <div className="summary-item">
-                  <span>Asal Stok &amp; Legalitas</span>
+                  <span>Asal / Keterangan Stok</span>
                   <strong>{userStore.stockSource || '-'}</strong>
                 </div>
                 <div className="summary-item">
@@ -705,9 +700,9 @@ export default function SellerStorePage({
                   </strong>
                 </div>
                 <div className="summary-item">
-                  <span>Kebijakan &amp; Tanda Tangan</span>
+                  <span>Persetujuan Aturan Seller</span>
                   <strong>
-                    {userStore.policiesReadCount || 7} Pasal Dibaca &bull; TTD: {userStore.digitalSignatureName || userStore.fullNameLegal}
+                    {userStore.policiesReadCount || totalChapters} Bagian Disetujui &bull; Atas Nama: {userStore.digitalSignatureName || userStore.fullNameLegal}
                   </strong>
                 </div>
                 <div className="summary-item">
@@ -715,36 +710,28 @@ export default function SellerStorePage({
                   <strong>{userStore.warrantyPolicy || '-'}</strong>
                 </div>
                 <div className="summary-item">
-                  <span>Foto Verifikasi Identitas</span>
-                  {isValidPhotoUrl(userStore.identityPhotoUrl) ? (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '6px', flexWrap: 'wrap' }}>
+                  <span>Logo / Foto Profil Toko (Opsional)</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '6px', flexWrap: 'wrap' }}>
+                    {isValidPhotoUrl(userStore.avatar) ? (
                       <img
-                        src={userStore.identityPhotoUrl}
-                        alt="Foto Identitas Verifikasi"
-                        style={{ width: '96px', height: '64px', objectFit: 'cover', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+                        src={userStore.avatar}
+                        alt="Logo Toko"
+                        style={{ width: '56px', height: '56px', objectFit: 'cover', borderRadius: '12px', border: '1px solid #cbd5e1' }}
                       />
-                      <label htmlFor="pendingPhotoReupload" className="btn-seller-refresh" style={{ cursor: 'pointer', padding: '7px 12px', fontSize: '0.78rem' }}>
-                        <i className="fa-solid fa-camera"></i>
-                        <span>Ganti Foto</span>
-                      </label>
-                    </div>
-                  ) : (
-                    <div style={{ marginTop: '6px', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                      <span style={{ color: '#b45309', fontSize: '0.8rem', fontWeight: 700 }}>
-                        Foto verifikasi belum terbaca. Unggah ulang agar Admin cepat ACC:
-                      </span>
-                      <label htmlFor="pendingPhotoReupload" className="btn-seller-refresh" style={{ cursor: 'pointer', padding: '7px 12px', fontSize: '0.78rem' }}>
-                        <i className="fa-solid fa-camera"></i>
-                        <span>Unggah Foto Identitas (JPG/PNG)</span>
-                      </label>
-                    </div>
-                  )}
+                    ) : (
+                      <span style={{ color: '#64748b', fontSize: '0.82rem' }}>Menggunakan inisial toko (bisa tambah logo kapan saja)</span>
+                    )}
+                    <label htmlFor="pendingLogoUpload" className="btn-seller-refresh" style={{ cursor: 'pointer', padding: '7px 12px', fontSize: '0.78rem' }}>
+                      <i className="fa-solid fa-camera"></i>
+                      <span>{isValidPhotoUrl(userStore.avatar) ? 'Ubah Logo Toko' : 'Pasang Logo Toko (Opsional)'}</span>
+                    </label>
+                  </div>
                   <input
-                    id="pendingPhotoReupload"
+                    id="pendingLogoUpload"
                     type="file"
                     accept="image/*"
                     style={{ display: 'none' }}
-                    onChange={handlePendingPhotoUpdate}
+                    onChange={handlePendingLogoUpdate}
                   />
                 </div>
               </div>
@@ -768,15 +755,15 @@ export default function SellerStorePage({
             </div>
           </div>
         ) : !isStoreApproved ? (
-          /* STATE: FORMULIR LENGKAP PENDAFTARAN + BACA 7 PASAL KEBIJAKAN */
+          /* STATE: FORMULIR PENDAFTARAN SELLER SIMPEL MULTI-BAGIAN (TANPA KTP) */
           <div className="seller-fullform-wrap">
             <div className="seller-reg-hero">
               <span className="seller-reg-tag">
-                <i className="fa-solid fa-file-signature"></i> Formulir Pendaftaran Seller &amp; Kepatuhan Kebijakan
+                <i className="fa-solid fa-store"></i> Buka Toko Seller Gratis &bull; Tanpa KTP
               </span>
-              <h1>Pendaftaran Resmi Seller Toko ChaizStore</h1>
+              <h1>Daftar Jadi Seller ChaizStore</h1>
               <p>
-                Halaman ini khusus untuk pendaftaran calon Seller ChaizStore. Mohon lengkapi seluruh formulir di bawah ini secara jujur (jenis penjualan bisa Anda tulis sendiri), lalu baca hingga selesai <strong>7 Pasal Kebijakan Resmi Seller</strong> sebelum mengirimkan pengajuan ke Admin.
+                Formulir pendaftaran sekarang lebih simpel, santai, dan <strong>tanpa perlu KTP</strong>! Cukup isi lengkap 5 bagian singkat di bawah ini mulai dari kontak aktif, profil toko, keterangan stok, hingga rekening pencairan saldo agar Admin mudah meninjau toko Anda.
               </p>
             </div>
 
@@ -786,8 +773,8 @@ export default function SellerStorePage({
                   <i className="fa-solid fa-circle-xmark"></i>
                 </div>
                 <div>
-                  <strong>Pengajuan Sebelumnya Ditolak Admin</strong>
-                  <p>{userStore.rejectionReason || 'Data verifikasi belum lengkap.'}</p>
+                  <strong>Pengajuan Sebelumnya Perlu Diperbaiki</strong>
+                  <p>{userStore.rejectionReason || 'Ada beberapa data yang perlu dilengkapi ulang.'}</p>
                   <button type="button" className="btn-reapply-store" onClick={handleStartReapply}>
                     <i className="fa-solid fa-pen-to-square"></i>
                     <span>Perbaiki Formulir &amp; Ajukan Ulang</span>
@@ -798,39 +785,39 @@ export default function SellerStorePage({
 
             {(!isStoreRejected || isReapplyingRejected) && (
               <form className="seller-comfortable-form" onSubmit={handleRegisterSubmit}>
-                {/* BAGIAN 1: BIODATA & IDENTITAS PENDAFTAR */}
+                {/* BAGIAN 1: DATA PENGELOLA & KONTAK AKTIF */}
                 <div className="seller-form-step-card">
                   <div className="step-card-header">
                     <span className="step-number-pill">1</span>
                     <div>
-                      <h3>Biodata Lengkap &amp; Identitas Penanggung Jawab</h3>
-                      <p>Wajib sesuai dokumen resmi demi mencegah penipuan &amp; penyalahgunaan akun</p>
+                      <h3>Data Pengelola &amp; Kontak Aktif</h3>
+                      <p>Tanpa KTP! Cukup isi nama dan kontak aktif agar Admin &amp; pembeli mudah menghubungi</p>
                     </div>
                   </div>
 
                   <div className="seller-form-grid-2">
                     <div className="sform-field">
-                      <label htmlFor="regFullNameLegal">Nama Lengkap Sesuai KTP / Identitas Resmi *</label>
+                      <label htmlFor="regFullNameLegal">Nama Lengkap Pengelola *</label>
                       <input
                         id="regFullNameLegal"
                         type="text"
                         required
-                        minLength={3}
+                        minLength={2}
                         value={regFullNameLegal}
                         onChange={(e) => setRegFullNameLegal(e.target.value)}
-                        placeholder="Masukkan nama lengkap asli sesuai KTP/Rekening"
+                        placeholder="Masukkan nama lengkap Anda (min. 2 huruf)"
                       />
                     </div>
 
                     <div className="sform-field">
-                      <label htmlFor="regDisplayName">Nama Panggilan / Pengelola Toko *</label>
+                      <label htmlFor="regDisplayName">Nama Panggilan / Sapaan Seller *</label>
                       <input
                         id="regDisplayName"
                         type="text"
                         required
                         value={regDisplayName}
                         onChange={(e) => setRegDisplayName(e.target.value)}
-                        placeholder="Nama sapaan saat Admin menghubungi Anda"
+                        placeholder="Nama panggilan saat Admin atau pembeli menyapa"
                       />
                     </div>
                   </div>
@@ -844,7 +831,7 @@ export default function SellerStorePage({
                         required
                         value={regPhone}
                         onChange={(e) => setRegPhone(e.target.value)}
-                        placeholder="081234567890 (wajib aktif 24 jam/jam kerja)"
+                        placeholder="Contoh: 081234567890"
                       />
                     </div>
 
@@ -855,7 +842,7 @@ export default function SellerStorePage({
                         type="text"
                         value={regBackupContact}
                         onChange={(e) => setRegBackupContact(e.target.value)}
-                        placeholder="Contoh: @telegram_saya / 0898xxxxxxx"
+                        placeholder="Contoh: @telegram_saya / 0898xxxxxxx (opsional)"
                       />
                     </div>
                   </div>
@@ -872,81 +859,50 @@ export default function SellerStorePage({
                     </div>
 
                     <div className="sform-field">
-                      <label htmlFor="regCity">Alamat Lengkap / Kota &amp; Provinsi Domisili *</label>
+                      <label htmlFor="regCity">Kota / Area Domisili *</label>
                       <input
                         id="regCity"
                         type="text"
                         required
-                        minLength={4}
+                        minLength={2}
                         value={regCity}
                         onChange={(e) => setRegCity(e.target.value)}
-                        placeholder="Contoh: Kec. Lowokwaru, Kota Malang, Jawa Timur"
+                        placeholder="Contoh: Bandung / Jakarta Selatan / Surabaya"
                       />
                     </div>
                   </div>
 
                   <div className="seller-form-grid-2">
                     <div className="sform-field">
-                      <label htmlFor="regIdentityType">Jenis Kartu Identitas Verifikasi *</label>
-                      <select
-                        id="regIdentityType"
-                        value={regIdentityType}
-                        onChange={(e) => setRegIdentityType(e.target.value)}
-                      >
-                        <option value="KTP">KTP (Kartu Tanda Penduduk)</option>
-                        <option value="SIM">SIM (Surat Izin Mengemudi)</option>
-                        <option value="Kartu Pelajar / Mahasiswa">Kartu Pelajar / Kartu Mahasiswa</option>
-                        <option value="Paspor">Paspor Resmi</option>
-                      </select>
-                    </div>
-
-                    <div className="sform-field">
-                      <label htmlFor="regIdentityDigits">6 Digit Terakhir Nomor Identitas *</label>
-                      <input
-                        id="regIdentityDigits"
-                        type="text"
-                        required
-                        minLength={4}
-                        maxLength={8}
-                        value={regIdentityLastDigits}
-                        onChange={(e) => setRegIdentityLastDigits(e.target.value.replace(/[^a-zA-Z0-9]/g, ''))}
-                        placeholder="Contoh: 041902 (privasi aman, bukan NIK penuh)"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="seller-form-grid-2">
-                    <div className="sform-field">
-                      <label htmlFor="regSocialLink">Akun Media Sosial Aktif (IG / TikTok / Facebook) *</label>
+                      <label htmlFor="regSocialLink">Akun Media Sosial / Link Jualan (Opsional)</label>
                       <input
                         id="regSocialLink"
                         type="text"
-                        required
                         value={regSocialLink}
                         onChange={(e) => setRegSocialLink(e.target.value)}
-                        placeholder="Contoh: instagram.com/namatoko atau @tiktok_saya"
+                        placeholder="Contoh: @ig_toko / TikTok / Telegram (boleh dikosongkan)"
                       />
                     </div>
 
                     <div className="sform-field">
-                      <label htmlFor="regPhotoUpload">Unggah Foto Kartu Identitas / Selfie Verifikasi</label>
+                      <label htmlFor="regLogoUpload">Logo / Foto Profil Toko (Opsional)</label>
                       <div className="sform-upload-box">
-                        <label htmlFor="regPhotoUpload" className="sform-upload-trigger">
-                          <i className="fa-solid fa-camera"></i>
-                          <span>{isValidPhotoSrc(regIdentityPhotoUrl) ? 'Ganti Foto Identitas' : 'Pilih Foto Verifikasi (JPG/PNG)'}</span>
+                        <label htmlFor="regLogoUpload" className="sform-upload-trigger">
+                          <i className="fa-solid fa-image"></i>
+                          <span>{isValidPhotoSrc(regStoreLogoUrl) ? 'Ganti Logo Toko' : 'Pasang Logo Toko (JPG/PNG)'}</span>
                         </label>
                         <input
-                          id="regPhotoUpload"
+                          id="regLogoUpload"
                           type="file"
                           accept="image/*"
                           style={{ display: 'none' }}
-                          onChange={handleIdentityPhotoChange}
+                          onChange={handleRegLogoChange}
                         />
-                        {isValidPhotoSrc(regIdentityPhotoUrl) && (
+                        {isValidPhotoSrc(regStoreLogoUrl) && (
                           <div className="sform-photo-preview-row">
-                            <img src={regIdentityPhotoUrl} alt="Foto Verifikasi" />
-                            <button type="button" className="btn-remove-photo" onClick={() => setRegIdentityPhotoUrl('')}>
-                              Hapus Foto
+                            <img src={regStoreLogoUrl} alt="Preview Logo Toko" />
+                            <button type="button" className="btn-remove-photo" onClick={() => setRegStoreLogoUrl('')}>
+                              Hapus Logo
                             </button>
                           </div>
                         )}
@@ -955,13 +911,13 @@ export default function SellerStorePage({
                   </div>
                 </div>
 
-                {/* BAGIAN 2: PROFIL TOKO & JENIS PENJUALAN (DITULIS SENDIRI) */}
+                {/* BAGIAN 2: IDENTITAS TOKO & JENIS PENJUALAN */}
                 <div className="seller-form-step-card">
                   <div className="step-card-header">
                     <span className="step-number-pill">2</span>
                     <div>
-                      <h3>Profil Toko &amp; Jenis Penjualan (Diisi / Ditulis Sendiri)</h3>
-                      <p>Tuliskan secara lengkap jenis barang/jasa yang Anda jual dan asal stok legalitasnya</p>
+                      <h3>Nama Toko, Jam Buka &amp; Jenis Penjualan</h3>
+                      <p>Tentukan nama toko Anda sendiri dan tuliskan produk atau jasa yang ingin dijual</p>
                     </div>
                   </div>
 
@@ -981,30 +937,54 @@ export default function SellerStorePage({
                     </div>
 
                     <div className="sform-field">
-                      <label htmlFor="regOperatingHours">Jam Operasional &amp; Estimasi Respon *</label>
+                      <label htmlFor="regSlogan">Slogan / Deskripsi Singkat Toko</label>
                       <input
-                        id="regOperatingHours"
+                        id="regSlogan"
                         type="text"
-                        required
-                        value={regOperatingHours}
-                        onChange={(e) => setRegOperatingHours(e.target.value)}
-                        placeholder="Contoh: Senin–Minggu 08:00 - 23:00 WIB (Respon <10 mnt)"
+                        maxLength={100}
+                        value={regSlogan}
+                        onChange={(e) => setRegSlogan(e.target.value)}
+                        placeholder="Contoh: Fast respon, aman & bergaransi (opsional)"
                       />
                     </div>
                   </div>
 
                   <div className="sform-field">
+                    <label htmlFor="regOperatingHours">Jam Operasional &amp; Estimasi Respon *</label>
+                    <input
+                      id="regOperatingHours"
+                      type="text"
+                      required
+                      value={regOperatingHours}
+                      onChange={(e) => setRegOperatingHours(e.target.value)}
+                      placeholder="Contoh: Setiap hari 08:00 - 22:00 WIB (Respon cepat)"
+                    />
+                    <div className="warranty-chips-row">
+                      {OPERATING_HOURS_SUGGESTIONS.map((text) => (
+                        <button
+                          key={text}
+                          type="button"
+                          className="warranty-chip-btn"
+                          onClick={() => setRegOperatingHours(text)}
+                        >
+                          + {text}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="sform-field">
                     <label htmlFor="regSalesType">
-                      Jenis Penjualan Toko Anda (Ketik &amp; Tulis Sendiri Secara Bebas) *
+                      Jenis Penjualan Toko Anda (Ketik Sendiri atau Pilih Saran) *
                     </label>
                     <textarea
                       id="regSalesType"
                       rows={2}
                       required
-                      minLength={3}
+                      minLength={2}
                       value={regSalesType}
                       onChange={(e) => setRegSalesType(e.target.value)}
-                      placeholder="Tulis sendiri jenis produk atau jasa yang ingin Anda jual, contoh: Jual akun Mobile Legends rank Mythic, Jasa Joki Classic, Akun Netflix Sharing & Private Legal, Top Up Robux..."
+                      placeholder="Tulis sendiri produk atau jasa yang dijual, contoh: Top Up Game MLBB & FF, Akun Streaming Netflix/Spotify, Jasa Joki..."
                     />
                     <div className="warranty-chips-row">
                       {SALES_TYPE_EXAMPLES.map((ex) => (
@@ -1019,54 +999,66 @@ export default function SellerStorePage({
                       ))}
                     </div>
                   </div>
+                </div>
+
+                {/* BAGIAN 3: ASAL STOK, PENGALAMAN & GARANSI TOKO */}
+                <div className="seller-form-step-card">
+                  <div className="step-card-header">
+                    <span className="step-number-pill">3</span>
+                    <div>
+                      <h3>Asal Stok, Pengalaman &amp; Komitmen Garansi</h3>
+                      <p>Beri tahu Admin sedikit tentang stok dagangan dan layanan garansi ke pembeli</p>
+                    </div>
+                  </div>
 
                   <div className="seller-form-grid-2">
                     <div className="sform-field">
-                      <label htmlFor="regStockSource">Asal / Sumber Legalitas Stok Produk (Tulis Sendiri) *</label>
+                      <label htmlFor="regStockSource">Asal / Keterangan Stok Produk *</label>
                       <textarea
                         id="regStockSource"
                         rows={2}
                         required
-                        minLength={4}
+                        minLength={2}
                         value={regStockSource}
                         onChange={(e) => setRegStockSource(e.target.value)}
-                        placeholder="Jelaskan dari mana stok Anda berasal, contoh: Akun pribadi dibuat manual sendiri / Top up resmi distributor berizin / Jasa joki dikerjakan sendiri..."
+                        placeholder="Contoh: Stok pribadi / Supplier resmi / Reseller langsung..."
                       />
+                      <div className="warranty-chips-row">
+                        {STOCK_SOURCE_SUGGESTIONS.map((text) => (
+                          <button
+                            key={text}
+                            type="button"
+                            className="warranty-chip-btn"
+                            onClick={() => setRegStockSource(text)}
+                          >
+                            + {text}
+                          </button>
+                        ))}
+                      </div>
                     </div>
 
                     <div className="sform-field">
-                      <label htmlFor="regExperience">Pengalaman Berjualan Sebelumnya</label>
+                      <label htmlFor="regExperience">Pengalaman Berjualan (Opsional)</label>
                       <textarea
                         id="regExperience"
                         rows={2}
                         value={regExperienceDesc}
                         onChange={(e) => setRegExperienceDesc(e.target.value)}
-                        placeholder="Ceritakan pengalaman jualan Anda (jika baru mulai, tulis: Baru memulai jualan resmi di ChaizStore)"
+                        placeholder="Ceritakan singkat (misal: Baru mulai jualan di ChaizStore / Sudah 1 tahun jualan top up)"
                       />
                     </div>
                   </div>
 
                   <div className="sform-field">
-                    <label htmlFor="regSlogan">Deskripsi Singkat / Slogan Toko</label>
-                    <input
-                      id="regSlogan"
-                      type="text"
-                      maxLength={100}
-                      value={regSlogan}
-                      onChange={(e) => setRegSlogan(e.target.value)}
-                      placeholder="Contoh: Toko Akun & Jasa Terpercaya Sejak 2024 • Aman & Bergaransi Penuh"
-                    />
-                  </div>
-
-                  <div className="sform-field">
-                    <label htmlFor="regWarranty">Kebijakan Garansi &amp; Tanggung Jawab Penjual *</label>
+                    <label htmlFor="regWarranty">Komitmen Garansi &amp; Layanan Pembeli *</label>
                     <textarea
                       id="regWarranty"
                       rows={2}
                       required
+                      minLength={4}
                       value={regWarrantyPolicy}
                       onChange={(e) => setRegWarrantyPolicy(e.target.value)}
-                      placeholder="Tuliskan komitmen garansi & penggantian produk toko Anda (atau pilih saran di bawah)..."
+                      placeholder="Tuliskan komitmen garansi toko Anda (atau klik salah satu saran di bawah)..."
                     />
                     <div className="warranty-chips-row">
                       {WARRANTY_SUGGESTIONS.map((text) => (
@@ -1083,13 +1075,13 @@ export default function SellerStorePage({
                   </div>
                 </div>
 
-                {/* BAGIAN 3: METODE & REKENING PENCAIRAN */}
+                {/* BAGIAN 4: METODE & AKUN PENCAIRAN SALDO */}
                 <div className="seller-form-step-card">
                   <div className="step-card-header">
-                    <span className="step-number-pill">3</span>
+                    <span className="step-number-pill">4</span>
                     <div>
-                      <h3>Metode &amp; Rekening Pencairan Dana Resmi</h3>
-                      <p>Sesuai metode yang tersedia di website ChaizStore. Nama rekening wajib sama dengan Bagian 1.</p>
+                      <h3>Metode &amp; Akun Pencairan Saldo</h3>
+                      <p>Pilih tujuan pencairan hasil jualan &amp; gaji seller sesuai metode di website ChaizStore</p>
                     </div>
                   </div>
 
@@ -1115,7 +1107,7 @@ export default function SellerStorePage({
                         id="regPayoutAcc"
                         type="text"
                         required
-                        minLength={5}
+                        minLength={4}
                         value={regPayoutAccountNumber}
                         onChange={(e) => setRegPayoutAccountNumber(e.target.value)}
                         placeholder={selectedRegMethod.placeholder}
@@ -1128,59 +1120,59 @@ export default function SellerStorePage({
                         id="regPayoutName"
                         type="text"
                         required
-                        minLength={3}
+                        minLength={2}
                         value={regPayoutAccountName}
                         onChange={(e) => setRegPayoutAccountName(e.target.value)}
-                        placeholder="Harus identik dengan Nama Lengkap di Bagian 1"
+                        placeholder="Nama penerima di rekening / akun E-Wallet Anda"
                       />
                     </div>
                   </div>
 
                   <div className="sform-field">
-                    <label htmlFor="regPayoutBranch">Nama Bank / Cabang / Keterangan Tambahan Rekening (Opsional)</label>
+                    <label htmlFor="regPayoutBranch">Nama Bank / Cabang / Catatan Pencairan (Opsional)</label>
                     <input
                       id="regPayoutBranch"
                       type="text"
                       value={regPayoutBankBranch}
                       onChange={(e) => setRegPayoutBankBranch(e.target.value)}
-                      placeholder="Contoh: Bank BCA KCP Malang / Akun DANA Premium Terverifikasi"
+                      placeholder="Contoh: Bank BCA / Akun DANA aktif (opsional)"
                     />
                   </div>
                 </div>
 
-                {/* BAGIAN 4: DOKUMEN KEBIJAKAN LENGKAP (7 PASAL) + PERSETUJUAN */}
+                {/* BAGIAN 5: ATURAN SELLER SIMPEL & PERSETUJUAN */}
                 <div className="seller-form-step-card seller-policy-step-card">
                   <div className="step-card-header">
-                    <span className="step-number-pill">4</span>
+                    <span className="step-number-pill">5</span>
                     <div style={{ flex: 1 }}>
-                      <h3>Membaca Kebijakan Resmi Seller ChaizStore (Pasal 1 s/d Pasal 7)</h3>
-                      <p>Gulir dan baca seluruh pasal kebijakan di bawah ini hingga selesai sebelum mengirim formulir</p>
+                      <h3>Ringkasan Aturan Seller &amp; Persetujuan Sederhana</h3>
+                      <p>Aturan singkat agar jual-beli tetap nyaman untuk Seller &amp; pembeli</p>
                     </div>
                     <span className={`policy-progress-pill ${isAllPoliciesRead ? 'is-complete' : ''}`}>
                       <i className={`fa-solid ${isAllPoliciesRead ? 'fa-circle-check' : 'fa-book-open'}`}></i>
                       <span>
                         {isAllPoliciesRead
-                          ? `7/${totalChapters} Pasal Selesai Dibaca`
-                          : `${readChapterIds.size}/${totalChapters} Pasal Ditandai`}
+                          ? `${totalChapters}/${totalChapters} Bagian Dipahami`
+                          : `${readChapterIds.size}/${totalChapters} Bagian Ditandai`}
                       </span>
                     </span>
                   </div>
 
-                  {/* Dokumen Kebijakan Scrollable */}
+                  {/* Ringkasan Aturan Simpel */}
                   <div
                     ref={policyScrollRef}
                     onScroll={handlePolicyScroll}
                     className="seller-policy-document-box"
                   >
                     <div className="policy-doc-intro">
-                      <strong>DOKUMEN PERJANJIAN &amp; KEBIJAKAN RESMI PENJUAL CHAIZSTORE (VERSI 2026.2)</strong>
+                      <strong>ATURAN RINGKAS SELLER CHAIZSTORE</strong>
                       <p>
-                        Harap membaca dengan saksama seluruh ketentuan hukum, aturan anti-penipuan, garansi pelanggan, penggajian, dan pencairan dana yang mengikat seluruh Seller terdaftar di ChaizStore.
+                        Cukup pahami poin utama di bawah ini: pendaftaran gratis &amp; simpel, produk sesuai deskripsi, siap melayani garansi, dan dana masuk ke Dompet ChaizStore.
                       </p>
                     </div>
 
                     {SELLER_POLICIES_CHAPTERS.map((chap) => {
-                      const isRead = readChapterIds.has(chap.id);
+                      const isRead = agreePolicies || readChapterIds.has(chap.id);
                       return (
                         <article key={chap.id} className={`policy-chapter-card ${isRead ? 'is-read' : ''}`}>
                           <div className="policy-chapter-head">
@@ -1214,73 +1206,64 @@ export default function SellerStorePage({
                       onClick={handleMarkAllChaptersRead}
                     >
                       <i className="fa-solid fa-check-double"></i>
-                      <span>Konfirmasi Saya Sudah Membaca Lengkap Seluruh Pasal 1 – 7</span>
+                      <span>Tandai Semua Aturan Sudah Dibaca</span>
                     </button>
                   </div>
 
-                  {/* 4 Kotak Persetujuan Hukum & Anti-Penipuan */}
+                  {/* 3 Kotak Persetujuan Simpel */}
                   <div className="seller-declarations-stack">
+                    <label className="seller-agree-check">
+                      <input
+                        type="checkbox"
+                        checked={agreePolicies}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setAgreePolicies(checked);
+                          if (checked) {
+                            setReadChapterIds(new Set(SELLER_POLICIES_CHAPTERS.map((c) => c.id)));
+                          }
+                        }}
+                      />
+                      <span>
+                        <strong>[1] Pahami Aturan Seller:</strong> Saya sudah membaca dan menyetujui 5 bagian aturan ringkas Seller ChaizStore di atas.
+                      </span>
+                    </label>
+
                     <label className="seller-agree-check">
                       <input
                         type="checkbox"
                         checked={agreeAccuracy}
                         onChange={(e) => setAgreeAccuracy(e.target.checked)}
-                        required
                       />
                       <span>
-                        <strong>[1] Kebenaran Biodata &amp; Jenis Penjualan:</strong> Saya menjamin seluruh data diri, digit identitas, kontak WhatsApp, serta jenis penjualan dan asal stok yang saya tulis sendiri di atas adalah benar dan asli.
+                        <strong>[2] Data &amp; Rekening Valid:</strong> Saya mengisi data pengelola, nomor WhatsApp, jenis penjualan, dan tujuan pencairan saldo dengan benar.
                       </span>
                     </label>
 
                     <label className="seller-agree-check">
                       <input
                         type="checkbox"
-                        checked={agreeAntiFraud}
-                        onChange={(e) => setAgreeAntiFraud(e.target.checked)}
-                        required
+                        checked={agreeService}
+                        onChange={(e) => setAgreeService(e.target.checked)}
                       />
                       <span>
-                        <strong>[2] Komitmen Produk Legal &amp; Garansi (Anti-Penipuan):</strong> Saya telah membaca Pasal 1–7, tidak akan menjual akun hasil hack/phishing/carding, dan siap melayani garansi pembeli maksimal 1&times;24 jam.
-                      </span>
-                    </label>
-
-                    <label className="seller-agree-check">
-                      <input
-                        type="checkbox"
-                        checked={agreePayoutMatch}
-                        onChange={(e) => setAgreePayoutMatch(e.target.checked)}
-                        required
-                      />
-                      <span>
-                        <strong>[3] Rekening Pencairan Atas Nama Pribadi:</strong> Saya menyatakan rekening/E-Wallet tujuan pencairan pada Bagian 3 adalah milik saya sendiri sesuai nama identitas pada Bagian 1.
-                      </span>
-                    </label>
-
-                    <label className="seller-agree-check">
-                      <input
-                        type="checkbox"
-                        checked={agreeDisputeDeduction}
-                        onChange={(e) => setAgreeDisputeDeduction(e.target.checked)}
-                        required
-                      />
-                      <span>
-                        <strong>[4] Persetujuan Penahanan &amp; Pemotongan Saldo Sengketa:</strong> Saya menyetujui Admin berhak menahan pencairan atau memotong saldo Dompet Seller (Kurangi Saldo) bila terbukti melanggar kebijakan / merugikan pembeli.
+                        <strong>[3] Produk Amanah &amp; Garansi Pembeli:</strong> Saya siap menjual produk/jasa yang jelas sumbernya, memberi deskripsi jujur, dan membantu klaim garansi sesuai aturan toko.
                       </span>
                     </label>
                   </div>
 
                   <div className="sform-field">
                     <label htmlFor="regDigitalSig">
-                      Tanda Tangan Digital (Ketik Nama Lengkap Anda Sebagai Tanda Setuju Resmi) *
+                      Nama Konfirmasi Persetujuan *
                     </label>
                     <input
                       id="regDigitalSig"
                       type="text"
                       required
-                      minLength={3}
+                      minLength={2}
                       value={regDigitalSig}
                       onChange={(e) => setRegDigitalSig(e.target.value)}
-                      placeholder={`Ketik ulang nama lengkap Anda (mis: ${regFullNameLegal || 'Budi Santoso'})`}
+                      placeholder={`Ketik nama Anda sebagai tanda setuju (mis: ${regFullNameLegal || 'Arka'})`}
                     />
                   </div>
 
@@ -1298,13 +1281,13 @@ export default function SellerStorePage({
                     <button
                       type="submit"
                       className="btn-seller-submit-primary"
-                      disabled={isSubmittingReg || !isAllPoliciesRead || !isAllDeclarationsChecked}
+                      disabled={isSubmittingReg}
                     >
                       <i className={`fa-solid ${isSubmittingReg ? 'fa-spinner fa-spin' : 'fa-paper-plane'}`}></i>
                       <span>
                         {isSubmittingReg
-                          ? 'Mengirim Formulir Lengkap...'
-                          : 'Kirim Formulir & Kebijakan ke Admin'}
+                          ? 'Mengirim Pendaftaran Toko...'
+                          : 'Kirim Formulir Pendaftaran Toko'}
                       </span>
                     </button>
                   </div>

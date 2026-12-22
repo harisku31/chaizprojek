@@ -80,7 +80,7 @@ export default function AdminSellerTokoTab({
   const [selectedStoreForReview, setSelectedStoreForReview] = useState(null);
   const [zoomedReviewPhoto, setZoomedReviewPhoto] = useState(null);
   const [rejectStoreReason, setRejectStoreReason] = useState(
-    'Data identitas atau rekening tujuan pencairan belum sesuai. Silakan perbaiki dan ajukan ulang.'
+    'Data pengelola, detail toko, atau rekening tujuan pencairan belum sesuai. Silakan perbaiki dan ajukan ulang.'
   );
   const [isRejectingMode, setIsRejectingMode] = useState(false);
   const [isWorkingStore, setIsWorkingStore] = useState(false);
@@ -723,7 +723,7 @@ export default function AdminSellerTokoTab({
                 ? 'Cari toko, method pencairan, rekening tujuan...'
                 : subTab === 'account_reset'
                 ? 'Cari nama akun, @username, atau toko seller...'
-                : 'Cari nama toko, nama KTP, email, WhatsApp...'
+                : 'Cari nama toko, pengelola, email, WhatsApp...'
             }
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -1102,7 +1102,7 @@ export default function AdminSellerTokoTab({
               <thead>
                 <tr>
                   <th>Toko Seller &amp; Kategori</th>
-                  <th>Identitas Anti-Penipuan &amp; Kontak</th>
+                  <th>Pengelola &amp; Kontak Seller</th>
                   <th>Rekening / Method Pencairan</th>
                   <th>Saldo Dompet</th>
                   <th style={{ textAlign: 'center' }}>Aksi Admin</th>
@@ -1348,8 +1348,9 @@ export default function AdminSellerTokoTab({
           selectedStoreForReview;
         const { store, matchedUser } = liveSelected;
         const validIdentityPhoto = isValidPhotoUrl(store.identityPhotoUrl) ? store.identityPhotoUrl : null;
-        const validProfilePhoto =
-          [matchedUser?.picture, matchedUser?.photoURL, store.avatar].find(isValidPhotoUrl) || null;
+        const validStoreLogo = isValidPhotoUrl(store.avatar) ? store.avatar : null;
+        const validAccountPhoto = [matchedUser?.picture, matchedUser?.photoURL].find(isValidPhotoUrl) || null;
+        const validProfilePhoto = validStoreLogo || validAccountPhoto || null;
         const cleanWaDigits = String(store.phone || '').replace(/\D/g, '');
         const dtSubmitted = formatFullDateTime ? formatFullDateTime(store.createdAt) : null;
         return (
@@ -1361,9 +1362,9 @@ export default function AdminSellerTokoTab({
                     <i className="fa-solid fa-file-shield"></i>
                   </div>
                   <div>
-                    <h3>Tinjau Formulir Seller Anti-Penipuan</h3>
+                    <h3>Tinjau Formulir Pendaftaran Seller</h3>
                     <span className="seller-reader-subtitle">
-                      Periksa keaslian biodata, sumber stok, rekening &amp; foto verifikasi sebelum ACC
+                      Periksa data pengelola, detail toko, metode pencairan &amp; foto toko sebelum ACC
                     </span>
                   </div>
                 </div>
@@ -1402,7 +1403,11 @@ export default function AdminSellerTokoTab({
                   </div>
                   <div className="reader-compliance-badge">
                     <i className="fa-solid fa-shield-check"></i>
-                    <span>{store.policiesReadCount || 7}/7 Pasal Kebijakan Dibaca</span>
+                    <span>
+                      {Number(store.policiesReadCount) >= 7
+                        ? '7/7 Pasal Kebijakan Dibaca'
+                        : `${store.policiesReadCount || 5}/5 Bagian Aturan Disetujui`}
+                    </span>
                   </div>
                 </div>
 
@@ -1426,7 +1431,7 @@ export default function AdminSellerTokoTab({
                       <strong className="reader-value">{store.salesType || store.categoryLabel || '-'}</strong>
                     </div>
                     <div className="reader-field">
-                      <span className="reader-label">Asal / Sumber Legalitas Stok</span>
+                      <span className="reader-label">Asal / Keterangan Stok</span>
                       <strong className="reader-value">{store.stockSource || '-'}</strong>
                     </div>
                     <div className="reader-field">
@@ -1434,7 +1439,7 @@ export default function AdminSellerTokoTab({
                       <strong className="reader-value">{store.experienceDesc || 'Baru mulai'}</strong>
                     </div>
                     <div className="reader-field is-wide">
-                      <span className="reader-label">Domisili / Alamat Lengkap</span>
+                      <span className="reader-label">Kota / Area Domisili</span>
                       <strong className="reader-value">{store.city || '-'}</strong>
                     </div>
                     <div className="reader-field is-wide">
@@ -1444,19 +1449,19 @@ export default function AdminSellerTokoTab({
                   </div>
                 </section>
 
-                {/* Seksi 2: Identitas Penanggung Jawab */}
+                {/* Seksi 2: Data Pengelola & Kontak */}
                 <section className="reader-section-card">
                   <div className="reader-section-title">
-                    <i className="fa-solid fa-id-card"></i>
-                    <span>2. Identitas Penanggung Jawab (Anti-Penipuan)</span>
+                    <i className="fa-solid fa-user-check"></i>
+                    <span>2. Data Pengelola &amp; Kontak Seller</span>
                   </div>
                   <div className="seller-reader-grid">
                     <div className="reader-field">
-                      <span className="reader-label">Nama Lengkap Sesuai Identitas</span>
+                      <span className="reader-label">Nama Lengkap Pengelola</span>
                       <strong className="reader-value">{store.fullNameLegal || store.ownerName || '-'}</strong>
                     </div>
                     <div className="reader-field">
-                      <span className="reader-label">Nama Panggilan / Pengelola</span>
+                      <span className="reader-label">Nama Panggilan / Sapaan</span>
                       <strong className="reader-value">{store.displayName || store.ownerName || '-'}</strong>
                     </div>
                     <div className="reader-field">
@@ -1483,22 +1488,24 @@ export default function AdminSellerTokoTab({
                       <span className="reader-label">Email Akun Terdaftar</span>
                       <strong className="reader-value">{store.ownerEmail || '-'}</strong>
                     </div>
-                    <div className="reader-field">
-                      <span className="reader-label">Kartu Identitas ({store.identityType || 'KTP'})</span>
-                      <strong className="reader-value reader-mono">****{store.identityLastDigits || '-'}</strong>
-                    </div>
+                    {store.identityLastDigits && (
+                      <div className="reader-field">
+                        <span className="reader-label">Catatan Identitas Lama ({store.identityType || 'KTP'})</span>
+                        <strong className="reader-value reader-mono">****{store.identityLastDigits}</strong>
+                      </div>
+                    )}
                     <div className="reader-field is-wide">
                       <span className="reader-label">Akun Sosial Media Pendaftar</span>
-                      <strong className="reader-value">{store.socialLink || 'Tidak dicantumkan'}</strong>
+                      <strong className="reader-value">{store.socialLink || 'Tidak dicantumkan (opsional)'}</strong>
                     </div>
                   </div>
                 </section>
 
-                {/* Seksi 3: Rekening Pencairan & Tanda Tangan */}
+                {/* Seksi 3: Rekening Pencairan & Konfirmasi */}
                 <section className="reader-section-card">
                   <div className="reader-section-title">
                     <i className="fa-solid fa-building-columns"></i>
-                    <span>3. Rekening Pencairan Resmi &amp; Tanda Tangan Digital</span>
+                    <span>3. Metode Pencairan &amp; Persetujuan</span>
                   </div>
                   <div className="seller-reader-grid">
                     <div className="reader-field is-highlight-emerald">
@@ -1518,7 +1525,7 @@ export default function AdminSellerTokoTab({
                       <strong className="reader-value">{store.payoutBankBranch || '-'}</strong>
                     </div>
                     <div className="reader-field is-wide">
-                      <span className="reader-label">Tanda Tangan Digital Persetujuan Kebijakan</span>
+                      <span className="reader-label">Nama Konfirmasi Persetujuan Aturan</span>
                       <strong className="reader-value" style={{ color: '#34d399' }}>
                         <i className="fa-solid fa-signature" style={{ marginRight: '6px' }}></i>
                         {store.digitalSignatureName || store.fullNameLegal || '-'}
@@ -1527,41 +1534,39 @@ export default function AdminSellerTokoTab({
                   </div>
                 </section>
 
-                {/* Seksi 4: Lampiran Foto */}
+                {/* Seksi 4: Logo Toko & Foto Profil */}
                 <section className="reader-section-card">
                   <div className="reader-section-title">
                     <i className="fa-solid fa-images"></i>
-                    <span>4. Lampiran Foto Verifikasi Identitas &amp; Profil</span>
+                    <span>4. Logo Toko &amp; Foto Profil Pendaftar</span>
                   </div>
                   <div className="reader-photo-grid">
                     <div className="reader-photo-box">
                       <div className="reader-photo-box-head">
-                        <span>Foto Kartu Identitas / Selfie Verifikasi</span>
-                        {validIdentityPhoto && (
+                        <span>Logo Toko ({store.storeName})</span>
+                        {validStoreLogo && (
                           <button
                             type="button"
                             className="reader-photo-zoom-btn"
-                            onClick={() => setZoomedReviewPhoto({ src: validIdentityPhoto, title: `Foto Identitas • ${store.storeName}` })}
+                            onClick={() => setZoomedReviewPhoto({ src: validStoreLogo, title: `Logo Toko • ${store.storeName}` })}
                           >
                             <i className="fa-solid fa-magnifying-glass-plus"></i>
                             <span>Perbesar Foto</span>
                           </button>
                         )}
                       </div>
-                      {validIdentityPhoto ? (
+                      {validStoreLogo ? (
                         <div
                           className="reader-photo-frame"
-                          onClick={() => setZoomedReviewPhoto({ src: validIdentityPhoto, title: `Foto Identitas • ${store.storeName}` })}
-                          title="Klik untuk memperbesar foto"
+                          onClick={() => setZoomedReviewPhoto({ src: validStoreLogo, title: `Logo Toko • ${store.storeName}` })}
+                          title="Klik untuk memperbesar logo"
                         >
-                          <img src={validIdentityPhoto} alt="Identitas Seller" />
+                          <img src={validStoreLogo} alt={`Logo ${store.storeName}`} referrerPolicy="no-referrer" />
                         </div>
                       ) : (
                         <div className="reader-photo-missing">
-                          <i className="fa-solid fa-triangle-exclamation" style={{ marginTop: '2px' }}></i>
-                          <span>
-                            Foto verifikasi KTP belum terbaca / tidak terlampir (pendaftar dapat mengunggah ulang dari halaman <strong>Toko Saya</strong>).
-                          </span>
+                          <i className="fa-solid fa-store" style={{ marginTop: '2px' }}></i>
+                          <span>Pendaftar belum mengunggah logo khusus (opsional, pakai inisial toko).</span>
                         </div>
                       )}
                     </div>
@@ -1569,25 +1574,25 @@ export default function AdminSellerTokoTab({
                     <div className="reader-photo-box">
                       <div className="reader-photo-box-head">
                         <span>Foto Profil Akun Pendaftar</span>
-                        {validProfilePhoto && (
+                        {validAccountPhoto && (
                           <button
                             type="button"
                             className="reader-photo-zoom-btn"
-                            onClick={() => setZoomedReviewPhoto({ src: validProfilePhoto, title: `Foto Profil • ${store.fullNameLegal || store.ownerName}` })}
+                            onClick={() => setZoomedReviewPhoto({ src: validAccountPhoto, title: `Foto Profil • ${store.fullNameLegal || store.ownerName}` })}
                           >
                             <i className="fa-solid fa-magnifying-glass-plus"></i>
                             <span>Perbesar Foto</span>
                           </button>
                         )}
                       </div>
-                      {validProfilePhoto ? (
+                      {validAccountPhoto ? (
                         <div
                           className="reader-photo-frame"
-                          onClick={() => setZoomedReviewPhoto({ src: validProfilePhoto, title: `Foto Profil • ${store.fullNameLegal || store.ownerName}` })}
+                          onClick={() => setZoomedReviewPhoto({ src: validAccountPhoto, title: `Foto Profil • ${store.fullNameLegal || store.ownerName}` })}
                           title="Klik untuk memperbesar foto"
                         >
                           <img
-                            src={validProfilePhoto}
+                            src={validAccountPhoto}
                             alt={store.ownerName || store.storeName}
                             referrerPolicy="no-referrer"
                           />
@@ -1599,6 +1604,29 @@ export default function AdminSellerTokoTab({
                         </div>
                       )}
                     </div>
+
+                    {validIdentityPhoto && (
+                      <div className="reader-photo-box">
+                        <div className="reader-photo-box-head">
+                          <span>Lampiran Verifikasi Lama</span>
+                          <button
+                            type="button"
+                            className="reader-photo-zoom-btn"
+                            onClick={() => setZoomedReviewPhoto({ src: validIdentityPhoto, title: `Lampiran • ${store.storeName}` })}
+                          >
+                            <i className="fa-solid fa-magnifying-glass-plus"></i>
+                            <span>Perbesar Foto</span>
+                          </button>
+                        </div>
+                        <div
+                          className="reader-photo-frame"
+                          onClick={() => setZoomedReviewPhoto({ src: validIdentityPhoto, title: `Lampiran • ${store.storeName}` })}
+                          title="Klik untuk memperbesar foto"
+                        >
+                          <img src={validIdentityPhoto} alt="Lampiran Seller" />
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </section>
               </div>

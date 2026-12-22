@@ -167,7 +167,7 @@ export function getSellerProcessBadgeInfo(category = 'akun_premium', deliveryMod
   };
 }
 
-export const SELLER_TERMS_VERSION = '2026.2';
+export const SELLER_TERMS_VERSION = '2026.3';
 
 /**
  * URL Portal Khusus Seller (Halaman/Domain Terpisah dari Toko Utama)
@@ -191,75 +191,49 @@ export function deriveCategoryIdFromSalesType(salesType = '') {
 export const SELLER_POLICIES_CHAPTERS = [
   {
     id: 'pasal-1',
-    chapter: 'Pasal 1',
-    title: 'Ketentuan Umum, Identitas Asli & Verifikasi Manual Admin',
+    chapter: 'Bagian 1',
+    title: 'Pendaftaran Toko Simpel & Tanpa Ribet',
     points: [
-      'Setiap calon Seller wajib mendaftar melalui akun ChaizStore yang aktif dan mengisi seluruh formulir biodata sesuai identitas resmi (KTP / SIM / Paspor / Kartu Pelajar/Mahasiswa) yang berlaku.',
-      'Satu identitas hanya diperkenankan mendaftarkan 1 (satu) toko utama, kecuali mendapat persetujuan tertulis dari Admin ChaizStore.',
-      'Nama Toko wajib unik dan dilarang keras memakai kata "ChaizStore Official", "Admin ChaizStore", "CS Resmi", atau kata yang menyesatkan seolah milik pengelola platform.',
-      'Seluruh pengajuan toko masuk ke status Menunggu Verifikasi (Pending) untuk dibaca dan diperiksa secara manual oleh Admin ChaizStore sebelum toko diaktifkan.'
+      'Pengguna ChaizStore dengan akun aktif dan nomor WhatsApp yang bisa dihubungi dapat mendaftar sebagai Seller secara gratis tanpa perlu unggah foto KTP.',
+      'Nama Toko sebaiknya unik dan tidak memakai nama resmi pengelola seperti "ChaizStore Official" atau "Admin ChaizStore".',
+      'Pengajuan toko akan dicek singkat oleh Admin sebelum etalase toko Anda aktif di website.'
     ]
   },
   {
     id: 'pasal-2',
-    chapter: 'Pasal 2',
-    title: 'Kebijakan Produk Legal, Sumber Stok & Anti-Penipuan',
+    chapter: 'Bagian 2',
+    title: 'Kejujuran Produk, Harga & Stok',
     points: [
-      'Seller wajib menjamin bahwa 100% produk, akun digital, jasa, maupun voucher yang dijual berasal dari sumber legal, halal, dan merupakan hak milik sah atau reseller resmi.',
-      'DILARANG KERAS menjual akun hasil peretasan (hacking), phishing, carding, pencurian data, brute-force, trial ilegal, maupun produk yang melanggar hukum Republik Indonesia.',
-      'Admin ChaizStore berhak meminta bukti kepemilikan akun, riwayat pembuatan, atau faktur resmi apabila ditemukan laporan mencurigakan dari pembeli.',
-      'Segala bentuk modus transaksi fiktif (order sendiri untuk menaikkan reputasi/cuci dana) dilarang mutlak dan berakibat pemblokiran instan.'
+      'Seller wajib menuliskan jenis penjualan, asal stok secara singkat, deskripsi akun/jasa, dan harga dengan jelas serta jujur.',
+      'Hanya diperbolehkan menjual akun, top up, voucher, atau jasa joki yang jelas asalnya, bukan hasil penipuan atau pencurian akun.',
+      'Transaksi pembeli tetap diproses melalui sistem resmi ChaizStore agar pencatatan saldo tercatat aman.'
     ]
   },
   {
     id: 'pasal-3',
-    chapter: 'Pasal 3',
-    title: 'Kejujuran Jenis Penjualan, Deskripsi & Harga Transparan',
+    chapter: 'Bagian 3',
+    title: 'Pelayanan Pembeli & Garansi',
     points: [
-      'Seller wajib menuliskan jenis penjualan dan ruang lingkup dagangan secara jujur, jelas, serta sesuai dengan produk yang benar-benar siap dikirim.',
-      'Judul, deskripsi, batas garansi, sistem akun (private/sharing/legal), dan harga wajib dicantumkan apa adanya tanpa biaya tersembunyi.',
-      'Dilarang mengalihkan transaksi pembayaran pembeli ke luar sistem ChaizStore untuk menghindari pencatatan resmi dan perlindungan garansi.'
+      'Seller diharapkan menjaga WhatsApp atau fitur ChatMe tetap aktif sesuai jam operasional toko yang diisi di formulir.',
+      'Apabila ada kendala produk bukan karena kelalaian pembeli, Seller siap membantu penggantian atau garansi sesuai keterangan produk.'
     ]
   },
   {
     id: 'pasal-4',
-    chapter: 'Pasal 4',
-    title: 'Standar Pelayanan Pembeli & Kewajiban Garansi 1×24 Jam',
+    chapter: 'Bagian 4',
+    title: 'Dompet Seller, Gaji & Pencairan Saldo',
     points: [
-      'Seller wajib menjaga nomor WhatsApp dan kontak cadangan yang didaftarkan agar selalu aktif selama jam operasional toko.',
-      'Klaim garansi dari pembeli wajib direspons maksimal 1×24 jam. Apabila produk bermasalah bukan akibat kelalaian pembeli, Seller wajib mengganti unit baru sesuai masa garansi atau melakukan pengembalian dana.',
-      'Mengabaikan pembeli yang mengajukan komplain garansi dianggap sebagai pelanggaran berat terhadap perlindungan konsumen.'
+      'Hasil penjualan produk maupun gaji/bonus Seller masuk ke saldo Dompet akun ChaizStore Anda.',
+      'Pencairan dana (Withdraw) dikirim sesuai metode yang tersedia di website (DANA, GoPay, OVO, ShopeePay, QRIS, atau Transfer Bank) ke nomor/rekening yang Anda cantumkan.'
     ]
   },
   {
     id: 'pasal-5',
-    chapter: 'Pasal 5',
-    title: 'Keuangan Dompet Seller, Gaji & Pencairan Dana (Withdraw)',
+    chapter: 'Bagian 5',
+    title: 'Penyelesaian Kendala & Privasi Data',
     points: [
-      'Penghasilan penjualan serta gaji Seller dikreditkan ke saldo Dompet ChaizStore milik akun Seller terdaftar.',
-      'Pencairan uang (Withdraw) hanya dapat diajukan menggunakan metode resmi yang tersedia pada website ChaizStore (DANA, GoPay Instant, OVO, ShopeePay, QRIS Instant, Bank Muamalat, atau Transfer Bank BCA/BRI/BNI/Mandiri/Jago).',
-      'Nama pemilik rekening atau akun E-Wallet tujuan pencairan HARUS identik/sesuai dengan Nama Lengkap Identitas Pendaftar di formulir. Pengajuan ke rekening pihak ketiga anonim akan ditolak demi keamanan anti-penipuan.',
-      'Setiap ajuan pencairan uang diperiksa dan dicairkan oleh Admin setelah verifikasi saldo mencukupi.'
-    ]
-  },
-  {
-    id: 'pasal-6',
-    chapter: 'Pasal 6',
-    title: 'Penahanan Dana, Pemotongan Saldo Sengketa & Sanksi',
-    points: [
-      'Apabila terjadi sengketa transaksi atau terbukti penipuan oleh Seller, Admin berhak menahan pencairan dana sementara waktu sampai investigasi selesai.',
-      'Admin berhak menggunakan fitur Kurangi Saldo pada Dompet Seller untuk keperluan pengembalian dana (refund) pembeli yang dirugikan, denda pelanggaran garansi, atau koreksi kesalahan nominal.',
-      'Pelanggaran ringan dapat dikenai peringatan dan penonaktifan toko sementara; pelanggaran berat/penipuan berakibat penutupan toko permanen, blacklist identitas, serta banned permanen akun.'
-    ]
-  },
-  {
-    id: 'pasal-7',
-    chapter: 'Pasal 7',
-    title: 'Kebijakan Privasi, Perlindungan Data & Persetujuan Digital',
-    points: [
-      'Seluruh data biodata, digit identitas, foto verifikasi, kontak, dan detail rekening disimpan terproteksi dan HANYA digunakan untuk verifikasi internal Admin ChaizStore serta pencegahan penipuan.',
-      'ChaizStore tidak akan pernah memperjualbelikan atau mempublikasikan data identitas pribadi Seller kepada pihak umum.',
-      'Dengan menandatangani persetujuan digital pada akhir formulir, pendaftar menyatakan telah membaca lengkap Pasal 1 hingga Pasal 7 dan tunduk pada seluruh kebijakan ChaizStore.'
+      'Jika terjadi komplain pesanan yang belum terselesaikan, Admin berhak membantu mediasi, menahan sementara pencairan terkait, atau menyesuaikan saldo untuk refund pembeli.',
+      'Data kontak, informasi toko, dan tujuan pencairan Anda dijaga privasinya dan hanya dipakai untuk operasional transaksi di ChaizStore.'
     ]
   }
 ];
@@ -267,9 +241,9 @@ export const SELLER_POLICIES_CHAPTERS = [
 export const SELLER_TERMS = [
   {
     id: 'identity',
-    title: 'Identitas Valid & Nama Toko Unik',
-    desc: 'Penjual wajib memakai akun terverifikasi, menyertakan nomor WhatsApp aktif (min. 8 digit), serta dilarang memakai nama toko yang meniru ChaizStore Official atau mengandung unsur SARA/penipuan.',
-    icon: 'fa-solid fa-id-card-clip'
+    title: 'Akun Aktif & Nama Toko Unik',
+    desc: 'Penjual cukup memakai akun aktif, menyertakan nomor WhatsApp aktif (min. 8 digit), serta dilarang memakai nama toko yang meniru ChaizStore Official.',
+    icon: 'fa-solid fa-store'
   },
   {
     id: 'legal_stock',
@@ -550,7 +524,7 @@ export function validateStoreRegistration({
   phone,
   city,
   fullNameLegal,
-  identityLastDigits,
+  identityLastDigits = '',
   stockSource,
   payoutMethodId,
   payoutAccountNumber,
@@ -587,34 +561,31 @@ export function validateStoreRegistration({
   }
 
   const cleanSalesType = String(salesType || '').trim();
-  if (cleanSalesType.length < 3) {
-    return { valid: false, message: 'Tuliskan Jenis Penjualan toko Anda secara mandiri (min. 3 karakter)!' };
+  if (cleanSalesType.length < 2) {
+    return { valid: false, message: 'Tuliskan jenis produk/jasa yang ingin Anda jual!' };
   }
 
   const cleanLegalName = String(fullNameLegal || '').trim();
-  if (cleanLegalName.length < 3) {
-    return { valid: false, message: 'Nama lengkap sesuai identitas / rekening wajib diisi (min. 3 karakter)!' };
+  if (cleanLegalName.length < 2) {
+    return { valid: false, message: 'Nama pengelola toko wajib diisi (min. 2 karakter)!' };
   }
 
   const cleanCity = String(city || '').trim();
-  if (cleanCity.length < 4) {
-    return { valid: false, message: 'Alamat / kota domisili wajib diisi dengan jelas (min. 4 karakter)!' };
+  if (cleanCity.length < 2) {
+    return { valid: false, message: 'Kota / area domisili wajib diisi (min. 2 karakter)!' };
   }
 
   const cleanPhone = String(phone || '').replace(/[^0-9+]/g, '').trim();
   const digits = cleanPhone.replace(/[^0-9]/g, '');
-  if (digits.length < 8 || digits.length > 15) {
-    return { valid: false, message: 'Nomor WhatsApp aktif wajib diisi (8-15 digit, contoh: 081234567890)!' };
+  if (digits.length < 8 || digits.length > 16) {
+    return { valid: false, message: 'Nomor WhatsApp aktif wajib diisi (8-16 digit, contoh: 081234567890)!' };
   }
 
   const cleanIdDigits = String(identityLastDigits || '').replace(/[^a-zA-Z0-9]/g, '').trim();
-  if (cleanIdDigits.length < 4) {
-    return { valid: false, message: 'Masukkan minimal 4-8 digit terakhir identitas (KTP/SIM/Kartu Pelajar) untuk verifikasi anti-penipuan!' };
-  }
 
   const cleanStockSource = String(stockSource || '').trim();
-  if (cleanStockSource.length < 4) {
-    return { valid: false, message: 'Jelaskan asal / sumber legalitas stok produk yang Anda jual!' };
+  if (cleanStockSource.length < 2) {
+    return { valid: false, message: 'Tuliskan keterangan singkat asal stok produk Anda!' };
   }
 
   if (!payoutMethodId) {
@@ -622,27 +593,27 @@ export function validateStoreRegistration({
   }
 
   const cleanPayoutAcc = String(payoutAccountNumber || '').trim();
-  if (cleanPayoutAcc.length < 5) {
-    return { valid: false, message: 'Nomor rekening / E-Wallet pencairan wajib diisi lengkap!' };
+  if (cleanPayoutAcc.length < 4) {
+    return { valid: false, message: 'Nomor rekening / E-Wallet pencairan wajib diisi!' };
   }
 
   const cleanPayoutName = String(payoutAccountName || '').trim();
-  if (cleanPayoutName.length < 3) {
+  if (cleanPayoutName.length < 2) {
     return { valid: false, message: 'Nama pemilik rekening / E-Wallet pencairan wajib diisi!' };
   }
 
   const cleanWarranty = String(warrantyPolicy || '').trim();
-  if (cleanWarranty.length < 8) {
-    return { valid: false, message: 'Tuliskan komitmen garansi toko Anda secara jelas.' };
+  if (cleanWarranty.length < 4) {
+    return { valid: false, message: 'Tuliskan komitmen garansi singkat untuk pembeli toko Anda!' };
   }
 
   if (!agreedTerms) {
-    return { valid: false, message: 'Anda wajib membaca kebijakan lengkap dan mencentang seluruh persetujuan Seller!' };
+    return { valid: false, message: 'Centang persetujuan aturan seller sebelum mengirim formulir!' };
   }
 
   const cleanSig = String(digitalSignatureName || '').trim();
-  if (cleanSig.length < 3) {
-    return { valid: false, message: 'Tuliskan nama lengkap Anda sebagai Tanda Tangan Digital persetujuan kebijakan!' };
+  if (cleanSig.length < 2) {
+    return { valid: false, message: 'Tuliskan nama Anda pada kolom Konfirmasi Persetujuan di bagian bawah!' };
   }
 
   return {
@@ -752,7 +723,7 @@ export async function registerUserStore(userId, {
   city = '',
   displayName = '',
   fullNameLegal = '',
-  identityType = 'KTP',
+  identityType = '',
   identityLastDigits = '',
   identityPhotoUrl = '',
   socialLink = '',
@@ -764,7 +735,7 @@ export async function registerUserStore(userId, {
   payoutAccountName = '',
   payoutBankBranch = '',
   warrantyPolicy = '',
-  policiesReadCount = 7,
+  policiesReadCount = SELLER_POLICIES_CHAPTERS.length,
   digitalSignatureName = '',
   ownerName = '',
   ownerUsername = '',
@@ -813,10 +784,10 @@ export async function registerUserStore(userId, {
     ownerName: ownerName || validation.cleanLegalName,
     ownerUsername: String(ownerUsername || '').replace(/^@+/, ''),
     ownerEmail,
-    avatar: avatar || '',
+    avatar: isValidPhotoUrl(avatar) ? avatar : '',
     fullNameLegal: validation.cleanLegalName,
-    identityType: identityType || 'KTP',
-    identityLastDigits: validation.cleanIdDigits.slice(-8),
+    identityType: String(identityType || '').trim(),
+    identityLastDigits: validation.cleanIdDigits ? validation.cleanIdDigits.slice(-8) : '',
     identityPhotoUrl: isValidPhotoUrl(identityPhotoUrl) ? identityPhotoUrl : null,
     socialLink: String(socialLink || '').trim(),
     stockSource: validation.cleanStockSource,
