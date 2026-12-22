@@ -48,7 +48,6 @@ import BannedNoticeModal from './components/BannedNoticeModal';
 import UnbannedNoticeModal from './components/UnbannedNoticeModal';
 import OrderNotificationModal from './components/OrderNotificationModal';
 import UserNoticeModal from './components/UserNoticeModal';
-import StopBullyingNoticeModal from './components/StopBullyingNoticeModal';
 import StoreClosedNotice from './components/StoreClosedNotice';
 import {
   recordUserLogin,
@@ -254,13 +253,10 @@ function StorefrontApp() {
     () => STORE_CLOSED_CS_ONLY_MODE || !window.location.hash.startsWith('#pembayaran')
   );
 
-  // Jendela Notifikasi Stop Bullying & Anti-Perundungan (muncul setelah intro selesai)
-  const [isStopBullyingOpen, setIsStopBullyingOpen] = useState(
-    () => STORE_CLOSED_CS_ONLY_MODE || !window.location.hash.startsWith('#pembayaran')
+  // Jendela pemberitahuan tutup sementara (jika mode tutup sementara diaktifkan)
+  const [isClosedNoticeOpen, setIsClosedNoticeOpen] = useState(
+    () => STORE_CLOSED_CS_ONLY_MODE || STORE_PURCHASE_CLOSED_MODE
   );
-
-  // Jendela pemberitahuan tutup sementara (muncul otomatis setelah jendela Stop Bullying ditutup)
-  const [isClosedNoticeOpen, setIsClosedNoticeOpen] = useState(false);
   const [csOpenTrigger, setCsOpenTrigger] = useState(0);
   const lockedStoreRef = useRef(null);
 
@@ -2235,7 +2231,7 @@ function StorefrontApp() {
         isStoreClosed={STORE_CLOSED_CS_ONLY_MODE}
         isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
         openTrigger={csOpenTrigger}
-        elevateAboveClosed={STORE_CLOSED_CS_ONLY_MODE && !showIntro && !isStopBullyingOpen}
+        elevateAboveClosed={STORE_CLOSED_CS_ONLY_MODE && !showIntro}
       />
 
       {/* Toast Notifications */}
@@ -2274,25 +2270,10 @@ function StorefrontApp() {
         onContinue={handleContinueNotice}
       />
 
-      {/* Jendela Notifikasi Stop Bullying & Anti-Perundungan (muncul setelah intro logo selesai) */}
-      <StopBullyingNoticeModal
-        isOpen={
-          !showIntro &&
-          isStopBullyingOpen &&
-          (STORE_CLOSED_CS_ONLY_MODE || (!isBannedModalOpen && !activeUserNotice && activeTab !== 'pembayaran'))
-        }
-        onClose={() => {
-          setIsStopBullyingOpen(false);
-          if (STORE_CLOSED_CS_ONLY_MODE || STORE_PURCHASE_CLOSED_MODE) {
-            setIsClosedNoticeOpen(true);
-          }
-        }}
-      />
-
-      {/* Jendela Kedua: Pemberitahuan Tutup Sementara s/d 17 Desember 2026 */}
+      {/* Pemberitahuan Tutup Sementara (hanya tampil jika mode tutup sementara aktif) */}
       {(STORE_CLOSED_CS_ONLY_MODE || STORE_PURCHASE_CLOSED_MODE) && (
         <StoreClosedNotice
-          isOpen={!showIntro && !isStopBullyingOpen && isClosedNoticeOpen}
+          isOpen={!showIntro && isClosedNoticeOpen}
           browseOnlyMode={!STORE_CLOSED_CS_ONLY_MODE && STORE_PURCHASE_CLOSED_MODE}
           reopeningDate={STORE_CLOSURE_CONFIG.reopenDate}
           onClose={() => setIsClosedNoticeOpen(false)}
