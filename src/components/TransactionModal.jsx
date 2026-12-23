@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { formatRupiah, copyToClipboard } from '../utils/format';
+import { STORE_CLOSURE_CONFIG } from '../data/config';
 
 export default function TransactionModal({
   isOpen,
@@ -16,6 +17,10 @@ export default function TransactionModal({
 
   const isCompleted = transaction.status === 'completed';
   const isRejected = transaction.status === 'rejected';
+  const isPendingGroupHold = Boolean(
+    transaction.pendingGroupClosure ||
+      (STORE_CLOSURE_CONFIG.groupClosedPendingOrders && !STORE_CLOSURE_CONFIG.browseOnlyClosed)
+  );
   const creds = transaction.credentials || {};
   const hasAnyCreds = !!(
     creds.account ||
@@ -64,8 +69,14 @@ export default function TransactionModal({
           <h3 className="modal-title-centered">{transaction.productName}</h3>
           <div className="trx-status-pill-row">
             <span className={`trx-status-badge ${isCompleted ? 'status-completed' : isRejected ? 'status-rejected' : 'status-processing'}`}>
-              <i className={`fa-solid ${isCompleted ? 'fa-check-double' : isRejected ? 'fa-circle-xmark' : 'fa-spinner fa-spin'}`}></i>
-              {isCompleted ? 'Pesanan Berhasil / Terkirim' : isRejected ? 'Pesanan Ditolak' : 'Sedang Diproses Admin'}
+              <i className={`fa-solid ${isCompleted ? 'fa-check-double' : isRejected ? 'fa-circle-xmark' : isPendingGroupHold ? 'fa-hourglass-half' : 'fa-spinner fa-spin'}`}></i>
+              {isCompleted
+                ? 'Pesanan Berhasil / Terkirim'
+                : isRejected
+                ? 'Pesanan Ditolak'
+                : isPendingGroupHold
+                ? 'Pending Sementara (Grup Tutup)'
+                : 'Sedang Diproses Admin'}
             </span>
           </div>
         </div>
@@ -308,9 +319,13 @@ export default function TransactionModal({
                   <i className="fa-solid fa-hourglass-half fa-spin"></i>
                 </div>
                 <div className="processing-text">
-                  <strong>Admin Sedang Menyiapkan Akun Anda</strong>
+                  <strong>
+                    {isPendingGroupHold ? 'Pesanan Masuk Antrean Pending Sementara' : 'Admin Sedang Menyiapkan Akun Anda'}
+                  </strong>
                   <p>
-                    Pesanan Anda sedang diproses oleh admin. Akun/key Anda akan langsung muncul di kolom ini begitu proses selesai (estimasi 1–5 menit).
+                    {isPendingGroupHold
+                      ? 'Pembayaran dan pesanan Anda sudah tercatat aman di sistem. Karena grup ChaizStore sedang ditutup sementara, pesanan berada di antrean Pending Sementara dan akan segera diproses saat grup kembali dibuka.'
+                      : 'Pesanan Anda sedang diproses oleh admin. Akun/key Anda akan langsung muncul di kolom ini begitu proses selesai (estimasi 1–5 menit).'}
                   </p>
                 </div>
               </div>

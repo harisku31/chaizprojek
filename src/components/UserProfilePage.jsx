@@ -1587,7 +1587,14 @@ export default function UserProfilePage({
                                   isSuccess ? 'fa-check-circle' : isPending ? 'fa-hourglass-half' : 'fa-times-circle'
                                 }`}
                               ></i>
-                              {isSuccess ? ' Selesai' : isPending ? ' Diproses' : ' Ditolak'}
+                              {isSuccess
+                                ? ' Selesai'
+                                : isPending
+                                ? (order.pendingGroupClosure ||
+                                  (STORE_CLOSURE_CONFIG.groupClosedPendingOrders && !STORE_CLOSURE_CONFIG.browseOnlyClosed)
+                                    ? ' Pending Sementara'
+                                    : ' Diproses')
+                                : ' Ditolak'}
                             </span>
                           </div>
                         </div>
@@ -2159,7 +2166,14 @@ export default function UserProfilePage({
                                   isSuccess ? 'fa-check-circle' : isPending ? 'fa-hourglass-half' : 'fa-times-circle'
                                 }`}
                               ></i>
-                              {isSuccess ? ' Selesai' : isPending ? ' Diproses' : ' Ditolak'}
+                              {isSuccess
+                                ? ' Selesai'
+                                : isPending
+                                ? (order.pendingGroupClosure ||
+                                  (STORE_CLOSURE_CONFIG.groupClosedPendingOrders && !STORE_CLOSURE_CONFIG.browseOnlyClosed)
+                                    ? ' Pending Sementara'
+                                    : ' Diproses')
+                                : ' Ditolak'}
                             </span>
                           </div>
                         </div>

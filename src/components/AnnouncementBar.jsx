@@ -29,12 +29,13 @@ export default function AnnouncementBar({
   onOpenTesti,
   onOpenFaq,
   isPurchaseClosed = false,
+  isGroupClosedPending = Boolean(STORE_CLOSURE_CONFIG.groupClosedPendingOrders && !STORE_CLOSURE_CONFIG.browseOnlyClosed),
   onOpenClosedNotice
 }) {
   const [adIndex, setAdIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
 
-  const isPinnedClosure = isPurchaseClosed;
+  const isPinnedClosure = isPurchaseClosed || isGroupClosedPending;
   const adsSource = TEXT_ADS;
 
   useEffect(() => {
@@ -56,7 +57,7 @@ export default function AnnouncementBar({
     : adsSource[adIndex % adsSource.length];
 
   const handleAdClick = () => {
-    if (isPurchaseClosed && typeof onOpenClosedNotice === 'function') {
+    if ((isPurchaseClosed || isGroupClosedPending) && typeof onOpenClosedNotice === 'function') {
       onOpenClosedNotice();
       return;
     }
@@ -75,7 +76,11 @@ export default function AnnouncementBar({
           onClick={handleAdClick}
           onMouseEnter={() => setIsPaused(true)}
           onMouseLeave={() => setIsPaused(false)}
-          title="Klik untuk lihat promo di katalog"
+          title={
+            isPinnedClosure
+              ? 'Klik untuk baca informasi penutupan grup & status pending pesanan'
+              : 'Klik untuk lihat promo di katalog'
+          }
         >
           <span key={`badge-${adIndex}`} className="announcement-badge announcement-ad-fade">
             <i className="fa-solid fa-bullhorn"></i> {currentAd.badge}

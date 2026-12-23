@@ -106,8 +106,13 @@ import {
 const WEBSITE_TEMPORARILY_CLOSED = false;
 // Mode CS-only mengunci seluruh interaksi halaman dengan inert (harus false agar web bisa dijelajahi)
 const STORE_CLOSED_CS_ONLY_MODE = false;
-// Mode penutupan grup & transaksi: seluruh web bebas dijelajahi, namun pembelian/checkout/isi saldo ditutup sampai 17 Desember 2026
+// Mode penutupan grup dengan pembelian nonaktif (harus false agar sistem tetap aktif)
 const STORE_PURCHASE_CLOSED_MODE = STORE_CLOSURE_CONFIG.browseOnlyClosed;
+// Mode informasi grup ditutup sementara tetapi sistem tetap aktif (yang berbelanja masuk antrean Pending Sementara)
+const STORE_GROUP_CLOSED_PENDING_MODE =
+  !STORE_CLOSED_CS_ONLY_MODE &&
+  !STORE_PURCHASE_CLOSED_MODE &&
+  Boolean(STORE_CLOSURE_CONFIG.groupClosedPendingOrders);
 
 function StorefrontApp() {
   // Product Database & Realtime Stock State
@@ -253,9 +258,9 @@ function StorefrontApp() {
     () => STORE_CLOSED_CS_ONLY_MODE || !window.location.hash.startsWith('#pembayaran')
   );
 
-  // Jendela pemberitahuan tutup sementara (jika mode tutup sementara diaktifkan)
+  // Jendela pemberitahuan info penutupan grup (tampil jika mode tutup sementara atau grup tutup pending aktif)
   const [isClosedNoticeOpen, setIsClosedNoticeOpen] = useState(
-    () => STORE_CLOSED_CS_ONLY_MODE || STORE_PURCHASE_CLOSED_MODE
+    () => STORE_CLOSED_CS_ONLY_MODE || STORE_PURCHASE_CLOSED_MODE || STORE_GROUP_CLOSED_PENDING_MODE
   );
   const [csOpenTrigger, setCsOpenTrigger] = useState(0);
   const lockedStoreRef = useRef(null);
@@ -1673,6 +1678,7 @@ function StorefrontApp() {
           if (el) el.scrollIntoView({ behavior: 'smooth' });
         }}
         isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
+        isGroupClosedPending={STORE_GROUP_CLOSED_PENDING_MODE}
         onOpenClosedNotice={() => setIsClosedNoticeOpen(true)}
       />
 
@@ -2020,6 +2026,7 @@ function StorefrontApp() {
           }}
           onShowToast={showToast}
           isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
+          isGroupClosedPending={STORE_GROUP_CLOSED_PENDING_MODE}
         />
 
         {/* Cart Drawer */}
@@ -2030,6 +2037,7 @@ function StorefrontApp() {
           onRemoveItem={handleRemoveCartItem}
           onCheckout={handleProceedCheckoutFromCart}
           isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
+          isGroupClosedPending={STORE_GROUP_CLOSED_PENDING_MODE}
         />
 
         {/* Login Gate Modal */}
@@ -2230,6 +2238,7 @@ function StorefrontApp() {
         onOpenBannedModal={STORE_CLOSED_CS_ONLY_MODE ? undefined : () => setIsBannedModalOpen(true)}
         isStoreClosed={STORE_CLOSED_CS_ONLY_MODE}
         isPurchaseClosed={STORE_PURCHASE_CLOSED_MODE}
+        isGroupClosedPending={STORE_GROUP_CLOSED_PENDING_MODE}
         openTrigger={csOpenTrigger}
         elevateAboveClosed={STORE_CLOSED_CS_ONLY_MODE && !showIntro}
       />
@@ -2270,11 +2279,12 @@ function StorefrontApp() {
         onContinue={handleContinueNotice}
       />
 
-      {/* Pemberitahuan Tutup Sementara (hanya tampil jika mode tutup sementara aktif) */}
-      {(STORE_CLOSED_CS_ONLY_MODE || STORE_PURCHASE_CLOSED_MODE) && (
+      {/* Pemberitahuan Informasi Penutupan Grup */}
+      {(STORE_CLOSED_CS_ONLY_MODE || STORE_PURCHASE_CLOSED_MODE || STORE_GROUP_CLOSED_PENDING_MODE) && (
         <StoreClosedNotice
           isOpen={!showIntro && isClosedNoticeOpen}
           browseOnlyMode={!STORE_CLOSED_CS_ONLY_MODE && STORE_PURCHASE_CLOSED_MODE}
+          groupClosedPendingMode={STORE_GROUP_CLOSED_PENDING_MODE}
           reopeningDate={STORE_CLOSURE_CONFIG.reopenDate}
           onClose={() => setIsClosedNoticeOpen(false)}
           onOpenCsChat={() => {

@@ -19,6 +19,7 @@ import {
   deleteTransactionProofInSql,
   clearAllTransactionsInSql
 } from './sqlApi.js';
+import { STORE_CLOSURE_CONFIG } from '../data/config.js';
 
 const STORAGE_KEY_TRX = 'chaiz_transactions';
 const STORAGE_KEY_USER_PREFIX = 'chaiz_user_trx_';
@@ -550,7 +551,8 @@ export function createTransaction({
   adminFee = 0,
   gatewayFeeEstimate = 0,
   ownerProfit = 0,
-  sellerPayoutAmount = 0
+  sellerPayoutAmount = 0,
+  pendingGroupClosure = Boolean(STORE_CLOSURE_CONFIG?.groupClosedPendingOrders)
 }) {
   const cleanEmail = (userEmail || (customerEmail && customerEmail !== '-' ? customerEmail : null) || '').toLowerCase().trim() || null;
   const computedUserKey =
@@ -606,7 +608,8 @@ export function createTransaction({
     proofExpired: false,
     proofDeletedReason: null,
     warrantyPeriod,
-    status: 'processing', // Awal: Sedang diproses admin
+    status: 'processing', // Awal: Sedang diproses / Pending sementara jika grup ditutup
+    pendingGroupClosure: Boolean(pendingGroupClosure),
     credentials: {
       account: '',
       password: '',

@@ -16,6 +16,7 @@ import TransactionModal from './TransactionModal';
 import TransactionChatModal from './TransactionChatModal';
 import RatingModal from './RatingModal';
 import { playUserSuccessSound, playUserRejectSound } from '../utils/audioNotification';
+import { STORE_CLOSURE_CONFIG } from '../data/config';
 
 export default function TransactionsPage({
   onBackToStore,
@@ -38,6 +39,9 @@ export default function TransactionsPage({
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [localChatSummaries, setLocalChatSummaries] = useState({});
   const [ratingsTick, setRatingsTick] = useState(0);
+  const isGroupClosedPending = Boolean(
+    STORE_CLOSURE_CONFIG.groupClosedPendingOrders && !STORE_CLOSURE_CONFIG.browseOnlyClosed
+  );
 
   const combinedRatings = useMemo(() => {
     void ratingsTick;
@@ -566,7 +570,9 @@ export default function TransactionsPage({
                 </div>
                 <div className="stat-card-text">
                   <strong className="stat-number">{processingCount} Pesanan</strong>
-                  <span className="stat-label">Sedang Diproses Admin</span>
+                  <span className="stat-label">
+                    {isGroupClosedPending ? 'Pending Sementara' : 'Sedang Diproses Admin'}
+                  </span>
                 </div>
               </div>
 
@@ -597,6 +603,15 @@ export default function TransactionsPage({
       {/* 2. Daftar Transaksi Pelanggan */}
       <section className="trx-main-section">
         <div className="container">
+          {isGroupClosedPending && (
+            <div className="purchase-closed-modal-banner" style={{ marginBottom: '16px' }}>
+              <i className="fa-solid fa-clock"></i>
+              <span>
+                <strong>Informasi Grup Ditutup Sementara:</strong> Sistem website tetap aktif untuk berbelanja, tetapi seluruh pesanan yang belum selesai berada pada status <strong>Pending Sementara</strong> hingga grup kembali aktif.
+              </span>
+            </div>
+          )}
+
           {/* Filter Bar */}
           <div className="trx-filter-row">
             <div className="trx-filter-tabs">
@@ -612,7 +627,7 @@ export default function TransactionsPage({
                 className={`trx-tab-btn ${activeFilter === 'processing' ? 'active' : ''}`}
                 onClick={() => setActiveFilter('processing')}
               >
-                <i className="fa-solid fa-spinner fa-spin text-warning"></i> Sedang Diproses ({processingCount})
+                <i className="fa-solid fa-spinner fa-spin text-warning"></i> {isGroupClosedPending ? 'Pending Sementara' : 'Sedang Diproses'} ({processingCount})
               </button>
               <button
                 type="button"
@@ -637,6 +652,7 @@ export default function TransactionsPage({
               {filteredTransactions.map((trx) => {
                 const isCompleted = trx.status === 'completed';
                 const isRejected = trx.status === 'rejected';
+                const isPendingGroupHold = Boolean(trx.pendingGroupClosure || isGroupClosedPending);
                 const isPaid =
                   Boolean(trx.isGatewayPaid) ||
                   String(trx.paymentStatus || '').toLowerCase().includes('lunas');
@@ -674,8 +690,14 @@ export default function TransactionsPage({
                       </div>
                       <div className="trx-card-right">
                         <span className={`trx-status-badge ${isCompleted ? 'status-completed' : isRejected ? 'status-rejected' : 'status-processing'}`}>
-                          <i className={`fa-solid ${isCompleted ? 'fa-circle-check' : isRejected ? 'fa-circle-xmark' : 'fa-spinner fa-spin'}`}></i>
-                          {isCompleted ? 'Pesanan Berhasil / Terkirim' : isRejected ? 'Pesanan Ditolak' : 'Sedang Diproses Admin'}
+                          <i className={`fa-solid ${isCompleted ? 'fa-circle-check' : isRejected ? 'fa-circle-xmark' : isPendingGroupHold ? 'fa-hourglass-half' : 'fa-spinner fa-spin'}`}></i>
+                          {isCompleted
+                            ? 'Pesanan Berhasil / Terkirim'
+                            : isRejected
+                            ? 'Pesanan Ditolak'
+                            : isPendingGroupHold
+                            ? 'Pending Sementara (Grup Tutup)'
+                            : 'Sedang Diproses Admin'}
                         </span>
                       </div>
                     </div>

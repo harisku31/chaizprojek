@@ -6,7 +6,7 @@ import { playUserNoticeSound, unlockAudio } from '../utils/audioNotification';
 import { generateQrisDataUrl } from '../utils/qrisGateway';
 import { syncUserWalletBalance, deductWalletBalance, computeDompetDeduction } from '../utils/dompet';
 import { QrisLogo, GopayLogo } from './PaymentLogos';
-import { notifyPurchaseClosed } from '../data/config';
+import { STORE_CLOSURE_CONFIG, notifyPurchaseClosed } from '../data/config';
 import { WUWA_SERVERS } from './WutheringWavesBuyModal';
 import { getAccountVerificationBadgeInfo } from '../utils/userAuth';
 import {
@@ -28,7 +28,8 @@ export default function CheckoutModal({
   onGoToDompet,
   onProceedToPayment,
   onShowToast,
-  isPurchaseClosed = false
+  isPurchaseClosed = false,
+  isGroupClosedPending = Boolean(STORE_CLOSURE_CONFIG.groupClosedPendingOrders && !STORE_CLOSURE_CONFIG.browseOnlyClosed)
 }) {
   const [buyerUsername, setBuyerUsername] = useState('');
   const [buyerName, setBuyerName] = useState('');
@@ -654,7 +655,8 @@ export default function CheckoutModal({
         voucherCode: appliedVoucher ? appliedVoucher.code : null,
         voucherDiscount: appliedVoucher ? discountAmount : 0,
         voucherName: appliedVoucher ? appliedVoucher.name : null,
-        voucherDescription: appliedVoucher ? (appliedVoucher.description || appliedVoucher.badge) : null
+        voucherDescription: appliedVoucher ? (appliedVoucher.description || appliedVoucher.badge) : null,
+        pendingGroupClosure: !isPurchaseClosed && isGroupClosedPending
       };
 
       setIsSubmitting(false);
@@ -784,7 +786,8 @@ export default function CheckoutModal({
           proofUrl: dompetSettled ? 'DOMPET_SETTLED' : null,
           proofFileName: dompetSettled ? 'Pembayaran Saldo Dompet' : null,
           proofSize: null,
-          warrantyPeriod: item.warrantyPeriod || `Garansi Full ${item.duration || 'Aktif'}`
+          warrantyPeriod: item.warrantyPeriod || `Garansi Full ${item.duration || 'Aktif'}`,
+          pendingGroupClosure: !isPurchaseClosed && isGroupClosedPending
         });
         if (created?.id) createdOrderIds.push(created.id);
       });
@@ -804,13 +807,21 @@ export default function CheckoutModal({
     onClose();
 
     playUserNoticeSound();
+    const isPendingGroupMode = !isPurchaseClosed && isGroupClosedPending;
     if (dompetSettled) {
       onShowToast(
-        `✅ Pembayaran ${formatRupiah(finalTotal)} via Saldo Dompet berhasil! Sisa saldo: ${formatRupiah(dompetNewBalance)}.`,
+        isPendingGroupMode
+          ? `✅ Pembayaran ${formatRupiah(finalTotal)} via Saldo Dompet berhasil! Pesanan masuk antrean Pending Sementara karena grup sedang ditutup (Sisa saldo: ${formatRupiah(dompetNewBalance)}).`
+          : `✅ Pembayaran ${formatRupiah(finalTotal)} via Saldo Dompet berhasil! Sisa saldo: ${formatRupiah(dompetNewBalance)}.`,
         'fa-wallet text-success'
       );
     } else {
-      onShowToast('🎉 Pesanan berhasil dikirim ke Admin! Anda dapat memantau status pesanan di menu Transaksi.', 'fa-circle-check');
+      onShowToast(
+        isPendingGroupMode
+          ? '⏳ Pesanan berhasil masuk antrean Pending Sementara (grup sedang ditutup)! Pantau statusnya di menu Transaksi.'
+          : '🎉 Pesanan berhasil dikirim ke Admin! Anda dapat memantau status pesanan di menu Transaksi.',
+        isPendingGroupMode ? 'fa-clock text-warning' : 'fa-circle-check'
+      );
     }
   };
 
@@ -1779,6 +1790,14 @@ export default function CheckoutModal({
 
           {/* 5. Submit Order Button */}
           <div className="checkout-order-actions">
+            {!isPurchaseClosed && isGroupClosedPending && (
+              <div className="purchase-closed-modal-banner" style={{ marginBottom: '12px' }}>
+                <i className="fa-solid fa-clock"></i>
+                <span>
+                  <strong>Info Grup Ditutup:</strong> Sistem belanja tetap aktif &amp; transaksi tetap diproses otomatis. Pesanan Anda akan masuk status <strong>Pending Sementara</strong> menunggu grup kembali buka.
+                </span>
+              </div>
+            )}
             {!buyerWa.trim() && (
               <div
                 style={{
@@ -1895,7 +1914,15 @@ export default function CheckoutModal({
           </div>
 
           <p className="order-guarantee-text">
-            <i className="fa-solid fa-shield-check text-success"></i> Transaksi Anda 100% aman & bergaransi penuh. Akun dikirim kilat 1-5 menit.
+            {!isPurchaseClosed && isGroupClosedPending ? (
+              <>
+                <i className="fa-solid fa-clock text-warning"></i> Grup sedang ditutup sementara — sistem tetap aktif &amp; pesanan Anda masuk antrean Pending Sementara.
+              </>
+            ) : (
+              <>
+                <i className="fa-solid fa-shield-check text-success"></i> Transaksi Anda 100% aman & bergaransi penuh. Akun dikirim kilat 1-5 menit.
+              </>
+            )}
           </p>
         </div>
       </div>

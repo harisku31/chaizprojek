@@ -12,6 +12,7 @@ export default function CsChatWidget({
   onOpenBannedModal,
   isStoreClosed = false,
   isPurchaseClosed = false,
+  isGroupClosedPending = false,
   openTrigger = 0,
   elevateAboveClosed = false
 }) {
@@ -44,6 +45,10 @@ Selama penutupan sementara ini, semua fitur dan tombol di website dinonaktifkan 
         ? `Halo${authUser?.name ? ` Kak **${authUser.name}**` : ' kak'}! 👋 Saat ini **grup & pemesanan ChaizStore ditutup sampai tanggal 17 Desember 2026**.
 
 Namun tenang saja, **Anda tetap bebas menjelajahi web kami** (melihat seluruh katalog produk, harga paket, Steam/Roblox/MLBB, FAQ, dan testimoni). Hanya transaksi pembelian, keranjang checkout & isi saldo yang sementara ditutup sampai **17 Desember 2026** ya! ✨`
+        : isGroupClosedPending
+        ? `Halo${authUser?.name ? ` Kak **${authUser.name}**` : ' kak'}! 👋 Saat ini **grup ChaizStore sedang ditutup sementara**, tetapi **sistem website masih aktif berjalan seperti biasa**.
+
+Anda tetap bisa **berbelanja, checkout, top up, dan isi saldo** secara normal — pesanan yang masuk selama grup ditutup akan berstatus **Pending Sementara** dan akan segera diproses setelah grup kembali buka ya! ✨`
         : `Halo${authUser?.name ? ` Kak **${authUser.name}**` : ' kak'}! 👋 Selamat datang di **ChaizStore**.
 
 Aku ChaizBot, asisten AI resmi yang siap nemenin dan bantu kamu 24/7. Mau tanya rekomendasi akun premium, cek harga, cek keranjang belanja, kirim kritik & saran, atau tanya seputar garansi? Langsung ketik di sini ya!`
@@ -204,6 +209,13 @@ ${
 - Jangan mengarahkan user untuk melakukan pembayaran sekarang; beri tahu bahwa web bisa dijelajahi bebas dan pemesanan baru bisa dilakukan kembali setelah dibuka pada 17 Desember 2026.
 
 `
+    : isGroupClosedPending
+    ? `[STATUS GRUP DITUTUP SEMENTARA (SISTEM TETAP AKTIF) — PENTING!]
+- Saat ini grup ChaizStore sedang DITUTUP SEMENTARA, TETAPI seluruh sistem website TETAP AKTIF berjalan normal.
+- Pembeli TETAP BISA berbelanja, checkout, top up, isi saldo, menggunakan keranjang, dan membayar via QRIS/GoPay/Dompet seperti biasa.
+- Namun beri tahu dengan ramah bahwa seluruh pesanan yang masuk selama grup ditutup akan masuk ke status **Pending Sementara** dan akan segera diproses setelah grup kembali aktif.
+
+`
     : ''
 }[KATALOG PRODUK & HARGA SAAT INI]
 ${catalog}
@@ -217,14 +229,19 @@ ${catalog}
   const generateSmartLocalResponse = (query) => {
     const q = query.toLowerCase();
 
-    // 0. Info Website Tutup Sementara & Status Jelajah / CS AI
+    // 0. Info Website / Grup Tutup Sementara & Status Jelajah / Pending Order
     if (
-      (isStoreClosed || isPurchaseClosed) &&
-      /(kapan buka|tutup|ujian|maintenance|kenapa.*tutup|kok.*tutup|gabisa.*beli|tidak bisa beli|ga bisa beli|gabisa.*pencet|tidak.*respon|tombol.*mati|non.?aktif|buka lagi|desember|cs ai|24 jam|jelajah)/i.test(q)
+      (isStoreClosed || isPurchaseClosed || isGroupClosedPending) &&
+      /(kapan buka|tutup|ujian|maintenance|kenapa.*tutup|kok.*tutup|gabisa.*beli|tidak bisa beli|ga bisa beli|gabisa.*pencet|tidak.*respon|tombol.*mati|non.?aktif|buka lagi|desember|cs ai|24 jam|jelajah|grup|pending)/i.test(q)
     ) {
       if (isStoreClosed) {
         return {
           text: 'Saat ini website **ChaizStore memang sedang ditutup sementara** oleh developer dikarenakan sedang sibuk mengikuti ujian dan dijadwalkan **dibuka kembali pada 17 Desember 2026**. 📅\n\nSelama masa penutupan, semua fitur dan tombol website (login, katalog, keranjang, transaksi) dinonaktifkan sementara agar tidak ada aktivitas yang terganggu. **Hanya aku (CS Chaiz AI)** yang aktif **24 jam penuh** untuk menemani kamu ngobrol, tanya estimasi harga produk, info garansi, atau titip pesan ke Admin ya! ✨'
+        };
+      }
+      if (isGroupClosedPending) {
+        return {
+          text: 'Saat ini **grup ChaizStore sedang ditutup sementara**, tetapi **sistem website masih aktif berjalan seperti biasa**. 🛒✨\n\nKamu tetap bisa **berbelanja, mengisi keranjang, dan melakukan pembayaran** langsung di web. Semua pesanan yang masuk selama grup ditutup akan masuk ke antrean **Pending Sementara** dan akan segera diproses setelah grup kembali buka ya! ⏳'
         };
       }
       return {
@@ -590,6 +607,8 @@ ${catalog}
                   ? 'Online 24 Jam • Hanya CS AI yang Aktif'
                   : isPurchaseClosed
                   ? 'Mode Jelajah • Pembelian Tutup s/d 17 Des'
+                  : isGroupClosedPending
+                  ? 'Grup Tutup • Sistem Aktif (Pending Sementara)'
                   : 'Online 24/7 • Siap Bantu Garansi & Komplain'}
               </p>
             </div>
@@ -721,6 +740,45 @@ ${catalog}
                       }
                     >
                       💌 Kirim Kritik & Saran Admin
+                    </button>
+                  </>
+                ) : isGroupClosedPending ? (
+                  <>
+                    <button
+                      type="button"
+                      className="cs-chip"
+                      onClick={() =>
+                        sendMessage('Apakah sistem website masih aktif untuk berbelanja saat grup ditutup?')
+                      }
+                    >
+                      🛒 Status Belanja & Pending Sementara
+                    </button>
+                    <button
+                      type="button"
+                      className="cs-chip"
+                      onClick={() =>
+                        sendMessage('Daftar harga produk terlaris di ChaizStore')
+                      }
+                    >
+                      📋 Daftar Harga Produk
+                    </button>
+                    <button
+                      type="button"
+                      className="cs-chip"
+                      onClick={() =>
+                        sendMessage('Bagaimana sistem garansi akun di ChaizStore?')
+                      }
+                    >
+                      🛡️ Info Garansi Akun
+                    </button>
+                    <button
+                      type="button"
+                      className="cs-chip"
+                      onClick={() =>
+                        sendMessage('Halo ChaizBot, aku mau kasih kritik dan saran untuk toko ChaizStore...')
+                      }
+                    >
+                      💌 Kirim Kritik & Saran
                     </button>
                   </>
                 ) : (

@@ -10,6 +10,7 @@ import { createTransaction } from '../utils/transactions';
 import { markVoucherAsUsed } from '../data/vouchers';
 import { playUserNoticeSound } from '../utils/audioNotification';
 import { QrisLogo, GopayLogo } from './PaymentLogos';
+import { STORE_CLOSURE_CONFIG } from '../data/config';
 import {
   calculateGatewayMarkupPlan,
   calculateSellerAdminFeeBreakdown,
@@ -279,7 +280,11 @@ export default function QrisPaymentPage({
         proofUrl: 'JANSPAYMENT_SETTLED',
         proofFileName: proofFileTitle,
         proofSize: `Lunas (${formatRupiah(payableAmount)})`,
-        warrantyPeriod: it.warrantyPeriod || activeOrder.warrantyPeriod || 'Garansi Penuh'
+        warrantyPeriod: it.warrantyPeriod || activeOrder.warrantyPeriod || 'Garansi Penuh',
+        pendingGroupClosure: Boolean(
+          activeOrder?.pendingGroupClosure ||
+            (STORE_CLOSURE_CONFIG.groupClosedPendingOrders && !STORE_CLOSURE_CONFIG.browseOnlyClosed)
+        )
       });
       if (created?.id) createdOrderIds.push(created.id);
     });
@@ -293,9 +298,15 @@ export default function QrisPaymentPage({
       ).catch(() => {});
     }
 
+    const isGroupPendingMode = Boolean(
+      activeOrder?.pendingGroupClosure ||
+        (STORE_CLOSURE_CONFIG.groupClosedPendingOrders && !STORE_CLOSURE_CONFIG.browseOnlyClosed)
+    );
     playUserNoticeSound();
     onShowToast?.(
-      `🎉 Pembayaran JansPayment ${formatRupiah(payableAmount)} Sukses Terverifikasi! Pesanan otomatis masuk ke halaman admin.`,
+      isGroupPendingMode
+        ? `🎉 Pembayaran JansPayment ${formatRupiah(payableAmount)} Sukses! Pesanan masuk antrean Pending Sementara (grup tutup).`
+        : `🎉 Pembayaran JansPayment ${formatRupiah(payableAmount)} Sukses Terverifikasi! Pesanan otomatis masuk ke halaman admin.`,
       'fa-circle-check text-success'
     );
   };
@@ -486,7 +497,16 @@ export default function QrisPaymentPage({
             </h2>
             <p className="qris-succeed-desc">
               Hore! Pembayaran melalui <strong>{isGopay ? 'GoPay Instant' : 'QRIS Gateway'}</strong> sebesar{' '}
-              <strong className="text-emerald">{formatRupiah(payableAmount)}</strong> telah resmi terverifikasi dan otomatis masuk ke sistem Admin ChaizStore.
+              <strong className="text-emerald">{formatRupiah(payableAmount)}</strong> telah resmi terverifikasi.
+              {(activeOrder?.pendingGroupClosure ||
+                (STORE_CLOSURE_CONFIG.groupClosedPendingOrders && !STORE_CLOSURE_CONFIG.browseOnlyClosed)) ? (
+                <>
+                  {' '}Karena grup sedang ditutup sementara, pesanan Anda masuk status{' '}
+                  <strong className="text-warning">Pending Sementara</strong> dan akan segera diproses saat grup aktif kembali.
+                </>
+              ) : (
+                <> Pesanan otomatis masuk ke sistem Admin ChaizStore.</>
+              )}
             </p>
 
             <div className="qris-succeed-invoice-box">
@@ -726,6 +746,17 @@ export default function QrisPaymentPage({
                 <i className="fa-solid fa-circle-notch fa-spin text-cyan"></i>
                 <span>Menunggu Anda bayar di HP... (Otomatis Lunas &amp; Centang Hijau)</span>
               </div>
+              {Boolean(
+                activeOrder?.pendingGroupClosure ||
+                  (STORE_CLOSURE_CONFIG.groupClosedPendingOrders && !STORE_CLOSURE_CONFIG.browseOnlyClosed)
+              ) && (
+                <div className="purchase-closed-modal-banner" style={{ marginTop: '10px', marginBottom: 0 }}>
+                  <i className="fa-solid fa-clock"></i>
+                  <span>
+                    <strong>Info Grup Ditutup:</strong> Pembayaran tetap aktif otomatis; pesanan yang masuk akan berstatus <strong>Pending Sementara</strong>.
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* 3. Tombol Batalkan */}

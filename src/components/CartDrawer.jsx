@@ -8,7 +8,8 @@ export default function CartDrawer({
   items,
   onRemoveItem,
   onCheckout,
-  isPurchaseClosed = false
+  isPurchaseClosed = false,
+  isGroupClosedPending = Boolean(STORE_CLOSURE_CONFIG.groupClosedPendingOrders && !STORE_CLOSURE_CONFIG.browseOnlyClosed)
 }) {
   if (!isOpen) return null;
 
@@ -70,6 +71,14 @@ export default function CartDrawer({
               <div className="purchase-closed-modal-banner" style={{ marginBottom: '10px' }}>
                 <i className="fa-solid fa-lock"></i>
                 <span>Checkout sementara ditutup hingga <strong>{STORE_CLOSURE_CONFIG.reopenDate}</strong>.</span>
+              </div>
+            )}
+            {!isPurchaseClosed && isGroupClosedPending && (
+              <div className="purchase-closed-modal-banner" style={{ marginBottom: '10px' }}>
+                <i className="fa-solid fa-clock"></i>
+                <span>
+                  <strong>Info Grup Ditutup:</strong> Sistem tetap aktif &amp; Anda tetap bisa checkout — pesanan masuk antrean <strong>Pending Sementara</strong>.
+                </span>
               </div>
             )}
             <div className="cart-total-row">

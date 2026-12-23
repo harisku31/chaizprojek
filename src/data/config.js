@@ -59,13 +59,17 @@ export const FORMSPREE_CONFIG = {
 
 export const STORE_CLOSURE_CONFIG = {
   browseOnlyClosed: false,
-  reopenDate: "17 Desember 2026",
-  shortDate: "17 Des",
-  bannerBadge: "TUTUP s/d 17 DES",
+  groupClosedPendingOrders: true,
+  reopenDate: "Menunggu Grup Buka Kembali",
+  shortDate: "Grup Tutup",
+  bannerBadge: "INFO GRUP TUTUP",
   bannerText:
-    "Grup ini ditutup sampai tanggal 17 Desember 2026 • Anda tetap bisa jelajahi web kami (pembelian sementara ditutup).",
+    "Grup sedang ditutup sementara, tetapi sistem website tetap aktif — pesanan yang masuk akan di-pending sementara.",
+  pendingNoticeTitle: "Grup Ditutup Sementara • Sistem Masih Aktif",
+  pendingNoticeText:
+    "Saat ini grup ChaizStore sedang ditutup, tetapi sistem website tetap aktif berjalan. Pembeli tetap bisa berbelanja seperti biasa dan pesanan akan di-pending sementara.",
   toastMessage:
-    "Grup ini ditutup sampai tanggal 17 Desember 2026. Anda bisa jelajahi web kami, namun pembelian sementara ditutup."
+    "Info: Grup sedang ditutup sementara, tetapi sistem tetap aktif. Pesanan Anda masuk antrean Pending Sementara."
 };
 
 /** Notify visitor cleanly when an action attempts a purchase during browse-only closure. */
