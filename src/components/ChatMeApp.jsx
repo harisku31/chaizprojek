@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import LoginGateModal from './LoginGateModal';
+import ForgotPasswordModal from './ForgotPasswordModal';
 import ToastContainer from './ToastContainer';
 import SellerIncomingOrdersPanel from './SellerIncomingOrdersPanel';
 import {
@@ -24,8 +25,10 @@ import {
   fetchDirectChatThreadsFromSql,
   markDirectChatReadInSql,
   openDirectChatThreadInSql,
-  sendDirectChatMessageInSql
+  sendDirectChatMessageInSql,
+  syncUserToSql
 } from '../utils/sqlApi';
+import { getUniqueUserId, isUserBanned, recordUserLogin } from '../utils/userTracker';
 import {
   subscribeDirectChatInboxSocket,
   subscribeDirectChatSocket,
@@ -100,6 +103,7 @@ export default function ChatMeApp() {
   const [isSending, setIsSending] = useState(false);
   const [securityAlert, setSecurityAlert] = useState('');
   const [isLoginOpen, setIsLoginOpen] = useState(false);
+  const [forgotPasswordIntent, setForgotPasswordIntent] = useState(null);
   const [pendingSelectAfterLogin, setPendingSelectAfterLogin] = useState(null);
   const [toasts, setToasts] = useState([]);
 
@@ -671,7 +675,7 @@ export default function ChatMeApp() {
         }
         showToast(`🛡️ ${msgReason}`, 'fa-shield-halved text-danger');
       } else {
-        showToast(res?.error || 'Gagal mengirim pesan. Pastikan server backend aktif.', 'fa-triangle-exclamation text-danger');
+        showToast(res?.error || 'Gagal mengirim pesan. Periksa koneksi internet & coba lagi.', 'fa-triangle-exclamation text-danger');
       }
     } finally {
       setIsSending(false);
@@ -795,6 +799,17 @@ export default function ChatMeApp() {
               <i className="fa-solid fa-store"></i>
               <span>Toko Saya</span>
             </a>
+          )}
+          {!authUser && (
+            <button
+              type="button"
+              className="chatme-top-btn"
+              onClick={() => setIsLoginOpen(true)}
+              title="Masuk akun untuk chat langsung"
+            >
+              <i className="fa-solid fa-right-to-bracket"></i>
+              <span>Masuk Akun</span>
+            </button>
           )}
           <a href="/" className="chatme-top-btn">
             <i className="fa-solid fa-arrow-left"></i>
@@ -1181,18 +1196,114 @@ export default function ChatMeApp() {
           setIsLoginOpen(false);
           setPendingSelectAfterLogin(null);
         }}
+        onOpenForgotPassword={(initialUsername) => {
+          setIsLoginOpen(false);
+          setForgotPasswordIntent({ initialUsername: initialUsername || '' });
+        }}
         onLoginSuccess={(loggedUser) => {
           if (!loggedUser) return;
-          setAuthUser(loggedUser);
+          const banCheck = isUserBanned(loggedUser);
+          if (banCheck.isBanned) {
+            showToast(
+              `Akun Anda sedang dibekukan Admin: ${banCheck.reason || 'Hubungi CS Chaiz'}`,
+              'fa-ban text-danger'
+            );
+            setIsLoginOpen(false);
+            setPendingSelectAfterLogin(null);
+            return;
+          }
+
+          const cleanUser = {
+            ...loggedUser,
+            id: loggedUser.id || getUniqueUserId(loggedUser),
+            isBanned: false,
+            banStatus: null
+          };
+          setAuthUser(cleanUser);
           try {
-            localStorage.setItem('chaiz_auth_user', JSON.stringify(loggedUser));
+            localStorage.setItem('chaiz_auth_user', JSON.stringify(cleanUser));
           } catch {}
+
+          recordUserLogin(cleanUser)
+            .then((syncedRecord) => {
+              if (syncedRecord && !syncedRecord.isBanned) {
+                const isBlue = Boolean(
+                  syncedRecord.isOfficialVerified ||
+                    syncedRecord.verifiedBadge === 'blue' ||
+                    cleanUser.isOfficialVerified ||
+                    cleanUser.verifiedBadge === 'blue'
+                );
+                const merged = {
+                  ...cleanUser,
+                  username: syncedRecord.username || cleanUser.username,
+                  usernameLower: syncedRecord.usernameLower || cleanUser.usernameLower,
+                  usernameVerified: Boolean(syncedRecord.usernameVerified || cleanUser.usernameVerified),
+                  isOfficialVerified: isBlue,
+                  verifiedBadge: isBlue ? 'blue' : 'green',
+                  mustChangePassword: Boolean(syncedRecord.mustChangePassword || cleanUser.mustChangePassword),
+                  whatsapp: syncedRecord.whatsapp || cleanUser.whatsapp,
+                  chaizMoney:
+                    syncedRecord.chaizMoney != null ? Number(syncedRecord.chaizMoney) : cleanUser.chaizMoney
+                };
+                setAuthUser(merged);
+                try {
+                  localStorage.setItem('chaiz_auth_user', JSON.stringify(merged));
+                } catch {}
+              }
+            })
+            .catch(() => {});
+          syncUserToSql(cleanUser).catch(() => {});
+
           setIsLoginOpen(false);
           if (pendingSelectAfterLogin === 'dev_admin') {
             setSelectedKey('dev_admin');
+          } else if (typeof pendingSelectAfterLogin === 'string' && pendingSelectAfterLogin.startsWith('seller:')) {
+            const targetSid = pendingSelectAfterLogin.slice('seller:'.length).trim();
+            if (targetSid && cleanUser.id) {
+              const tid = buildCustomerSellerThreadId(cleanUser.id, targetSid);
+              const storesMap = getAllStoresLocal() || {};
+              const storeMeta = storesMap[targetSid] || null;
+              const storeName = storeMeta?.storeName || 'Toko Seller';
+              setDraftThread({
+                threadId: tid,
+                threadType: 'customer_seller',
+                viewerRole: 'customer',
+                customerId: cleanUser.id,
+                customerUsername: cleanUser.username || '',
+                customerUsernameLabel: formatCustomerUsernameDisplay(cleanUser.username, cleanUser.name),
+                sellerId: targetSid,
+                sellerStoreName: storeName,
+                lastProductName: '',
+                lastOrderId: '',
+                lastMessageAtMs: 0,
+                peerUnreadCount: 0
+              });
+              setSelectedKey(tid);
+              openDirectChatThreadInSql({
+                threadId: tid,
+                threadType: 'customer_seller',
+                customerId: cleanUser.id,
+                sellerId: targetSid,
+                customerHint: {
+                  name: cleanUser.name,
+                  username: cleanUser.username,
+                  email: cleanUser.email,
+                  picture: cleanUser.picture
+                },
+                sellerHint: { storeName }
+              }).catch(() => {});
+            }
           }
           setPendingSelectAfterLogin(null);
         }}
+        onShowToast={showToast}
+      />
+
+      <ForgotPasswordModal
+        isOpen={Boolean(forgotPasswordIntent)}
+        onClose={() => setForgotPasswordIntent(null)}
+        authUser={authUser}
+        initialUsername={forgotPasswordIntent?.initialUsername || ''}
         onShowToast={showToast}
       />
 

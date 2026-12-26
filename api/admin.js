@@ -18,7 +18,7 @@ function sendJson(res, statusCode, data) {
 function handleCorsAndPreflight(req, res) {
   res.setHeader?.('Access-Control-Allow-Credentials', 'true');
   res.setHeader?.('Access-Control-Allow-Origin', '*');
-  res.setHeader?.('Access-Control-Allow-Methods', 'GET,OPTIONS,POST');
+  res.setHeader?.('Access-Control-Allow-Methods', 'GET,OPTIONS,POST,PUT,PATCH,DELETE');
   res.setHeader?.(
     'Access-Control-Allow-Headers',
     'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
@@ -325,6 +325,17 @@ function resolveAction(req) {
   if (fromQuery) return String(fromQuery).trim().toLowerCase();
 
   const pathname = parsedUrl.pathname || '';
+  if (pathname === '/api/auth') return 'users-auth';
+  if (pathname === '/api/users') return 'users-root';
+  if (pathname.startsWith('/api/users/by-username/')) return 'users-by-username';
+  if (/^\/api\/users\/[^/]+\/ban$/.test(pathname)) return 'users-ban';
+  if (/^\/api\/users\/[^/]+\/verify-badge$/.test(pathname)) return 'users-verify-badge';
+  if (pathname.startsWith('/api/users/')) return 'users-item';
+  if (pathname === '/api/password-resets/active') return 'password-resets-active';
+  if (/^\/api\/password-resets\/[^/]+\/ack$/.test(pathname)) return 'password-resets-ack';
+  if (pathname === '/api/password-resets') return 'password-resets-root';
+  if (pathname === '/api/admin/password-resets/execute') return 'admin-password-resets-execute';
+  if (/^\/api\/admin\/password-resets\/[^/]+\/reject$/.test(pathname)) return 'admin-password-resets-reject';
   if (pathname.startsWith('/api/seller-products/gdrive-status')) return 'gdrive-status';
   if (pathname.startsWith('/api/seller-products/upload-image')) return 'seller-upload-image';
   if (pathname.startsWith('/api/media/gdrive/')) return 'media-gdrive';
@@ -450,10 +461,285 @@ async function callGdriveAppsScript({ webAppUrl, secret, payload, timeoutMs = 24
   return parsed;
 }
 
+function fbSafeKey(raw) {
+  return String(raw || '').trim().replace(/[.#$\[\]\/]/g, '_') || '_';
+}
+
+async function fbGetJson(path) {
+  try {
+    const res = await fetch(`${FIREBASE_DB_URL}/${path}.json?ts=${Date.now()}`, {
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!res.ok) return null;
+    return await res.json().catch(() => null);
+  } catch {
+    return null;
+  }
+}
+
+async function fbWriteJson(path, method, payload) {
+  const res = await fetch(`${FIREBASE_DB_URL}/${path}.json`, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(6000)
+  });
+  return res.ok;
+}
+
+async function fbDeleteJson(path) {
+  const res = await fetch(`${FIREBASE_DB_URL}/${path}.json`, {
+    method: 'DELETE',
+    signal: AbortSignal.timeout(5000)
+  });
+  return res.ok;
+}
+
+function hashUserPasswordSha256(plainPassword, salt = crypto.randomBytes(16).toString('hex')) {
+  const passwordHash = crypto
+    .createHash('sha256')
+    .update(`${salt}:${String(plainPassword)}`, 'utf8')
+    .digest('hex');
+  return { passwordSalt: salt, passwordHash };
+}
+
 export default async function handler(req, res) {
   if (handleCorsAndPreflight(req, res)) return;
 
   const action = resolveAction(req);
+  const parsedUrl = new URL(req.url || '/', 'http://localhost');
+  const pathParts = parsedUrl.pathname.split('/').filter(Boolean);
+
+  // =========================================================================
+  // PUBLIC / CUSTOMER AUTHENTICATION, USERS & FORGOT PASSWORD ROUTES (VERCEL)
+  // =========================================================================
+  if (action === 'users-by-username' && req.method === 'GET') {
+    try {
+      const rawUsername = String(
+        parsedUrl.searchParams.get('username') || req.query?.username || pathParts[3] || ''
+      )
+        .trim()
+        .replace(/^@+/, '')
+        .toLowerCase();
+      if (!rawUsername) {
+        return sendJson(res, 404, { success: false, error: 'Username belum terdaftar.' });
+      }
+      const [usersMap, credsMap] = await Promise.all([
+        fbGetJson('registered_users'),
+        fbGetJson('user_credentials')
+      ]);
+      const credEntry = credsMap?.[fbSafeKey(rawUsername)] || null;
+      const userHit =
+        Object.values(usersMap || {}).find(
+          (u) =>
+            u &&
+            String(u.usernameLower || u.username || '')
+              .trim()
+              .replace(/^@+/, '')
+              .toLowerCase() === rawUsername &&
+            Boolean(u.passwordHash && u.passwordSalt)
+        ) || null;
+
+      let resolved = null;
+      if (userHit && credEntry?.passwordHash && credEntry?.passwordSalt) {
+        const uTs = Math.max(Date.parse(userHit.passwordResetAt || '') || 0, Date.parse(userHit.passwordUpdatedAt || '') || 0);
+        const cTs = Math.max(
+          Date.parse(credEntry.passwordResetAt || '') || 0,
+          Date.parse(credEntry.passwordUpdatedAt || '') || 0,
+          Date.parse(credEntry.updatedAt || '') || 0
+        );
+        resolved = cTs > uTs ? { ...userHit, ...credEntry, id: userHit.id || credEntry.userId } : userHit;
+      } else {
+        resolved = userHit || (credEntry?.passwordHash && credEntry?.passwordSalt ? { ...credEntry, id: credEntry.userId || credEntry.id } : null);
+      }
+      if (!resolved) {
+        return sendJson(res, 404, { success: false, error: 'Username belum terdaftar.' });
+      }
+      return sendJson(res, 200, { success: true, data: resolved });
+    } catch (err) {
+      return sendJson(res, 500, { success: false, error: err?.message || 'Gagal memeriksa username.' });
+    }
+  }
+
+  if ((action === 'users-root' || action === 'users-auth') && (req.method === 'GET' || req.method === 'POST')) {
+    try {
+      if (req.method === 'GET') {
+        const usersMap = (await fbGetJson('registered_users')) || {};
+        const users = Object.values(usersMap)
+          .filter(Boolean)
+          .sort((a, b) => (Number(b.lastHeartbeat) || 0) - (Number(a.lastHeartbeat) || 0));
+        return sendJson(res, 200, { success: true, count: users.length, data: users });
+      }
+
+      const body = await parseBody(req);
+      if (!body || typeof body !== 'object') {
+        return sendJson(res, 400, { success: false, error: 'User data is required' });
+      }
+      const id =
+        body.id ||
+        body.userId ||
+        body.userKey ||
+        (body.email ? `usr_${String(body.email).replace(/[^a-zA-Z0-9]/g, '_')}` : `usr_${Date.now()}`);
+      const safeId = fbSafeKey(id);
+      const existing = (await fbGetJson(`registered_users/${safeId}`)) || {};
+      const nowIso = new Date().toISOString();
+      const merged = {
+        ...existing,
+        ...body,
+        id,
+        email: body.email || existing.email || null,
+        username: body.username || existing.username || null,
+        usernameLower: body.usernameLower || (body.username ? String(body.username).toLowerCase() : existing.usernameLower || null),
+        usernameVerified: Boolean(body.usernameVerified || existing.usernameVerified),
+        passwordSalt: body.passwordSalt || existing.passwordSalt || null,
+        passwordHash: body.passwordHash || existing.passwordHash || null,
+        passwordUpdatedAt: body.passwordUpdatedAt || existing.passwordUpdatedAt || null,
+        chaizMoney:
+          body.chaizMoney != null
+            ? Number(body.chaizMoney) || 0
+            : existing.chaizMoney != null
+            ? Number(existing.chaizMoney) || 0
+            : 0,
+        isOfficialVerified:
+          body.isOfficialVerified !== undefined
+            ? Boolean(body.isOfficialVerified)
+            : Boolean(existing.isOfficialVerified || existing.verifiedBadge === 'blue'),
+        verifiedBadge:
+          body.isOfficialVerified !== undefined
+            ? Boolean(body.isOfficialVerified) || String(body.verifiedBadge || '').toLowerCase() === 'blue'
+              ? 'blue'
+              : 'green'
+            : existing.verifiedBadge || 'green',
+        banStatus: body.banStatus !== undefined ? body.banStatus : existing.banStatus || null,
+        createdAt: existing.createdAt || nowIso,
+        updatedAt: nowIso
+      };
+      await fbWriteJson(`registered_users/${safeId}`, 'PUT', merged);
+      return sendJson(res, 200, { success: true, data: merged, user: merged });
+    } catch (err) {
+      return sendJson(res, 500, { success: false, error: err?.message || 'Gagal menyinkronkan akun pengguna.' });
+    }
+  }
+
+  if (action === 'users-ban' && req.method === 'PUT') {
+    try {
+      const id = String(parsedUrl.searchParams.get('id') || req.query?.id || pathParts[2] || '').trim();
+      const body = await parseBody(req);
+      const safeId = fbSafeKey(id);
+      const existing = (await fbGetJson(`registered_users/${safeId}`)) || { id };
+      const updated = { ...existing, id, banStatus: body, updatedAt: new Date().toISOString() };
+      await fbWriteJson(`registered_users/${safeId}`, 'PATCH', { banStatus: body, updatedAt: updated.updatedAt });
+      return sendJson(res, 200, { success: true, data: updated });
+    } catch (err) {
+      return sendJson(res, 500, { success: false, error: err?.message || 'Gagal memperbarui status ban.' });
+    }
+  }
+
+  if (action === 'users-verify-badge' && req.method === 'PUT') {
+    try {
+      const id = String(parsedUrl.searchParams.get('id') || req.query?.id || pathParts[2] || '').trim();
+      const body = await parseBody(req);
+      const isBlue = Boolean(body?.isOfficialVerified) || String(body?.verifiedBadge || '').toLowerCase() === 'blue';
+      const safeId = fbSafeKey(id);
+      const patch = {
+        isOfficialVerified: isBlue,
+        verifiedBadge: isBlue ? 'blue' : 'green',
+        updatedAt: new Date().toISOString()
+      };
+      const existing = (await fbGetJson(`registered_users/${safeId}`)) || { id };
+      await fbWriteJson(`registered_users/${safeId}`, 'PATCH', patch);
+      return sendJson(res, 200, { success: true, data: { ...existing, ...patch } });
+    } catch (err) {
+      return sendJson(res, 500, { success: false, error: err?.message || 'Gagal memperbarui badge verifikasi.' });
+    }
+  }
+
+  if (action === 'users-item' && req.method === 'DELETE') {
+    try {
+      const id = String(parsedUrl.searchParams.get('id') || req.query?.id || pathParts[2] || '').trim();
+      if (id) await fbDeleteJson(`registered_users/${fbSafeKey(id)}`);
+      return sendJson(res, 200, { success: true });
+    } catch (err) {
+      return sendJson(res, 500, { success: false, error: err?.message || 'Gagal menghapus akun.' });
+    }
+  }
+
+  if (action === 'password-resets-active' && req.method === 'GET') {
+    try {
+      const uid = String(parsedUrl.searchParams.get('userId') || req.query?.userId || '').trim();
+      const email = String(parsedUrl.searchParams.get('email') || req.query?.email || '').toLowerCase().trim();
+      const uname = String(parsedUrl.searchParams.get('username') || req.query?.username || '')
+        .trim()
+        .replace(/^@+/, '')
+        .toLowerCase();
+      const map = (await fbGetJson('password_resets')) || {};
+      const active =
+        Object.values(map)
+          .filter((r) => r && r.status === 'reset_done' && !r.noticeSeen)
+          .sort((a, b) => Date.parse(b.resetAt || b.updatedAt || '') - Date.parse(a.resetAt || a.updatedAt || ''))
+          .find((r) => {
+            if (uid && r.userId === uid) return true;
+            if (email && String(r.userEmail || '').toLowerCase().trim() === email) return true;
+            if (uname && String(r.usernameLower || r.username || '').toLowerCase() === uname) return true;
+            return false;
+          }) || null;
+      return sendJson(res, 200, { success: true, data: active });
+    } catch (err) {
+      return sendJson(res, 500, { success: false, error: err?.message || 'Gagal memuat status reset.' });
+    }
+  }
+
+  if (action === 'password-resets-root' && req.method === 'POST') {
+    try {
+      const body = await parseBody(req);
+      const cleanUsername = String(body?.username || '').trim().replace(/^@+/, '');
+      if (!cleanUsername || cleanUsername.length < 3) {
+        return sendJson(res, 400, { success: false, error: 'Username minimal 3 karakter.' });
+      }
+      const reqId = body.id || `pwr_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+      const now = new Date().toISOString();
+      const record = {
+        id: reqId,
+        userId: body.userId || null,
+        userEmail: body.userEmail || null,
+        accountName: String(body.accountName || cleanUsername).trim(),
+        username: cleanUsername,
+        usernameLower: cleanUsername.toLowerCase(),
+        lastRememberedPassword: String(body.lastRememberedPassword || '').trim(),
+        storeId: body.storeId || null,
+        storeName: body.storeName || null,
+        status: 'pending',
+        tempPassword: null,
+        resetBy: null,
+        resetAt: null,
+        noticeSeen: false,
+        createdAt: now,
+        updatedAt: now
+      };
+      await fbWriteJson(`password_resets/${fbSafeKey(reqId)}`, 'PUT', record);
+      return sendJson(res, 201, { success: true, data: record });
+    } catch (err) {
+      return sendJson(res, 500, { success: false, error: err?.message || 'Gagal menyimpan permintaan reset.' });
+    }
+  }
+
+  if (action === 'password-resets-ack' && req.method === 'POST') {
+    try {
+      const reqId = String(parsedUrl.searchParams.get('id') || req.query?.id || pathParts[2] || '').trim();
+      const body = await parseBody(req);
+      if (reqId) {
+        const patch = {
+          noticeSeen: true,
+          ...(body?.markCompleted ? { status: 'completed', completedAt: new Date().toISOString() } : {}),
+          updatedAt: new Date().toISOString()
+        };
+        await fbWriteJson(`password_resets/${fbSafeKey(reqId)}`, 'PATCH', patch);
+      }
+      return sendJson(res, 200, { success: true });
+    } catch (err) {
+      return sendJson(res, 500, { success: false, error: err?.message || 'Gagal konfirmasi reset.' });
+    }
+  }
 
   // Public Google Drive Bridge status, upload, & image proxy routes
   if (req.method === 'GET' && action === 'gdrive-status') {
@@ -585,7 +871,11 @@ export default async function handler(req, res) {
     }
   }
 
-  if (req.method !== 'POST' && !(req.method === 'GET' && action === 'gdrive-settings')) {
+  if (
+    req.method !== 'POST' &&
+    !(req.method === 'GET' && (action === 'gdrive-settings' || action === 'password-resets-root')) &&
+    !(req.method === 'PATCH' && action === 'admin-password-resets-reject')
+  ) {
     return sendJson(res, 405, { success: false, error: 'Method Not Allowed' });
   }
 
@@ -604,6 +894,121 @@ export default async function handler(req, res) {
     }
 
     const body = req.method === 'POST' ? await parseBody(req) : {};
+
+    if (action === 'password-resets-root' && req.method === 'GET') {
+      const token = extractToken(req, body);
+      const session = verifyAdminSessionToken(token, config);
+      if (!session) {
+        return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
+      }
+      const map = (await fbGetJson('password_resets')) || {};
+      const list = Object.values(map)
+        .filter(Boolean)
+        .sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''));
+      return sendJson(res, 200, { success: true, count: list.length, data: list });
+    }
+
+    if (action === 'admin-password-resets-execute' && req.method === 'POST') {
+      const token = extractToken(req, body);
+      const session = verifyAdminSessionToken(token, config);
+      if (!session) {
+        return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
+      }
+      const {
+        requestId = '',
+        userId = '',
+        username = '',
+        userEmail = '',
+        accountName = '',
+        tempPassword = '123456'
+      } = body || {};
+      const cleanTemp = String(tempPassword || '123456').trim() || '123456';
+      const existingReq = requestId ? await fbGetJson(`password_resets/${fbSafeKey(requestId)}`) : null;
+      const cleanHandle = String(username || existingReq?.username || '').trim().replace(/^@+/, '');
+      const cleanHandleLower = cleanHandle.toLowerCase();
+      const targetUserId = userId || existingReq?.userId || (cleanHandleLower ? `usr_${cleanHandleLower}` : `usr_${Date.now()}`);
+      const safeUid = fbSafeKey(targetUserId);
+      const existingUser = (await fbGetJson(`registered_users/${safeUid}`)) || {};
+      const { passwordSalt, passwordHash } = hashUserPasswordSha256(cleanTemp);
+      const now = new Date().toISOString();
+
+      const updatedUser = {
+        ...existingUser,
+        id: targetUserId,
+        name: existingUser.name || accountName || existingReq?.accountName || cleanHandle,
+        email: existingUser.email || userEmail || existingReq?.userEmail || `${cleanHandleLower}@chaizstore.id`,
+        username: cleanHandle || existingUser.username || cleanHandleLower,
+        usernameLower: cleanHandleLower || existingUser.usernameLower,
+        usernameVerified: true,
+        passwordSalt,
+        passwordHash,
+        passwordUpdatedAt: now,
+        mustChangePassword: true,
+        passwordResetAt: now,
+        updatedAt: now
+      };
+      const updatedReq = {
+        ...(existingReq || { id: requestId || `pwr_${Date.now()}` }),
+        userId: targetUserId,
+        userEmail: updatedUser.email,
+        username: updatedUser.username,
+        usernameLower: updatedUser.usernameLower,
+        status: 'reset_done',
+        tempPassword: cleanTemp,
+        resetBy: session.username || 'Admin ChaizStore',
+        resetAt: now,
+        noticeSeen: false,
+        updatedAt: now
+      };
+      const ops = [
+        fbWriteJson(`registered_users/${safeUid}`, 'PUT', updatedUser),
+        fbWriteJson(`password_resets/${fbSafeKey(updatedReq.id)}`, 'PUT', updatedReq)
+      ];
+      if (updatedUser.usernameLower) {
+        ops.push(
+          fbWriteJson(`user_credentials/${fbSafeKey(updatedUser.usernameLower)}`, 'PUT', {
+            userId: targetUserId,
+            email: updatedUser.email,
+            name: updatedUser.name,
+            username: updatedUser.username,
+            usernameLower: updatedUser.usernameLower,
+            passwordSalt,
+            passwordHash,
+            mustChangePassword: true,
+            passwordUpdatedAt: now,
+            passwordResetAt: now,
+            updatedAt: now
+          })
+        );
+      }
+      await Promise.allSettled(ops);
+      return sendJson(res, 200, {
+        success: true,
+        data: { success: true, user: updatedUser, request: updatedReq, tempPassword: cleanTemp }
+      });
+    }
+
+    if (action === 'admin-password-resets-reject' && req.method === 'PATCH') {
+      const token = extractToken(req, body);
+      const session = verifyAdminSessionToken(token, config);
+      if (!session) {
+        return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
+      }
+      const reqId = String(parsedUrl.searchParams.get('id') || req.query?.id || pathParts[3] || '').trim();
+      const existing = reqId ? await fbGetJson(`password_resets/${fbSafeKey(reqId)}`) : null;
+      if (!existing) {
+        return sendJson(res, 404, { success: false, error: 'Permintaan tidak ditemukan.' });
+      }
+      const updated = {
+        ...existing,
+        status: 'rejected',
+        note: body?.reason || 'Data tidak cocok atau pengajuan ditolak.',
+        resetBy: session.username || 'Admin ChaizStore',
+        updatedAt: new Date().toISOString()
+      };
+      await fbWriteJson(`password_resets/${fbSafeKey(reqId)}`, 'PUT', updated);
+      return sendJson(res, 200, { success: true, data: updated });
+    }
 
     if (action === 'gdrive-settings') {
       const token = extractToken(req, body);

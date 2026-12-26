@@ -109,6 +109,8 @@ import {
   deleteDirectChatMessagesByIds
 } from './db.js';
 import { inspectChatMessageWithSecurityAi } from './chatSecurityAi.js';
+import chatAiApiHandler from '../api/chat.js';
+import robloxUserApiHandler from '../api/roblox-user.js';
 
 const PORT = process.env.PORT || 3005;
 const app = express();
@@ -275,6 +277,10 @@ io.on('connection', (socket) => {
 // ===================================================================
 // REST API ROUTES
 // ===================================================================
+
+// CS AI Chat & Roblox User Lookup (mendukung port 3005 langsung maupun via Vite dev middleware)
+app.post('/api/chat', (req, res) => chatAiApiHandler(req, res));
+app.all('/api/roblox-user', (req, res) => robloxUserApiHandler(req, res));
 
 // Health & Status Check
 app.get('/health', (req, res) => {

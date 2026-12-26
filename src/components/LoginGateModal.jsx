@@ -3,6 +3,7 @@ import {
   getActiveGoogleClientId,
   triggerGooglePopupLogin,
   isGoogleAvailable,
+  ensureGoogleSdkReady,
   isIpAddressHostname
 } from '../utils/googleAuth';
 import { MEMBER_CREDENTIALS } from '../data/config';
@@ -26,7 +27,7 @@ export default function LoginGateModal({
   if (!isOpen) return null;
 
   // 1. Handle Login Google Asli
-  const handleGoogleLogin = () => {
+  const handleGoogleLogin = async () => {
     setAuthError('');
 
     if (isIpAddressHostname()) {
@@ -36,13 +37,18 @@ export default function LoginGateModal({
     }
 
     const clientId = getActiveGoogleClientId();
+    setIsProcessingGoogle(true);
 
     if (!isGoogleAvailable()) {
-      onShowToast('Memuat Google Identity Services... Mohon tunggu 1 detik.', 'fa-circle-notch fa-spin');
-      return;
+      const ready = await ensureGoogleSdkReady(4500);
+      if (!ready) {
+        setIsProcessingGoogle(false);
+        setAuthError('Layanan login Google gagal dimuat (periksa koneksi internet atau matikan ad-blocker, lalu coba lagi).');
+        onShowToast('Google Sign-In belum siap. Silakan coba lagi atau masuk pakai Username.', 'fa-triangle-exclamation');
+        return;
+      }
     }
 
-    setIsProcessingGoogle(true);
     triggerGooglePopupLogin({
       clientId,
       onSuccess: (googleUser) => {

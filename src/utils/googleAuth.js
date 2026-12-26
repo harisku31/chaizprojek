@@ -72,6 +72,34 @@ export function isGoogleAvailable() {
 }
 
 /**
+ * Tunggu SDK Google Identity Services hingga siap (atau suntikkan script jika belum ada).
+ */
+export async function ensureGoogleSdkReady(timeoutMs = 4500) {
+  if (isGoogleAvailable()) return true;
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+
+  const existingScript = Array.from(document.scripts || []).find(
+    (s) => s.src && s.src.includes('accounts.google.com/gsi/client')
+  );
+  if (!existingScript) {
+    try {
+      const script = document.createElement('script');
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.defer = true;
+      document.head.appendChild(script);
+    } catch {}
+  }
+
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (isGoogleAvailable()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  return isGoogleAvailable();
+}
+
+/**
  * Format objek user Google untuk ChaizStore
  */
 export function formatGoogleUser(data) {

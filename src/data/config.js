@@ -59,17 +59,17 @@ export const FORMSPREE_CONFIG = {
 
 export const STORE_CLOSURE_CONFIG = {
   browseOnlyClosed: false,
-  groupClosedPendingOrders: true,
-  reopenDate: "Menunggu Grup Buka Kembali",
-  shortDate: "Grup Tutup",
-  bannerBadge: "INFO GRUP TUTUP",
+  groupClosedPendingOrders: false,
+  reopenDate: "Sudah Dibuka",
+  shortDate: "Buka",
+  bannerBadge: "BUKA NORMAL",
   bannerText:
-    "Grup sedang ditutup sementara, tetapi sistem website tetap aktif — pesanan yang masuk akan di-pending sementara.",
-  pendingNoticeTitle: "Grup Ditutup Sementara • Sistem Masih Aktif",
+    "Website ChaizStore aktif 24 jam — promo akun premium, top up game, dan katalog seller siap dipesan!",
+  pendingNoticeTitle: "Sistem Aktif 24 Jam",
   pendingNoticeText:
-    "Saat ini grup ChaizStore sedang ditutup, tetapi sistem website tetap aktif berjalan. Pembeli tetap bisa berbelanja seperti biasa dan pesanan akan di-pending sementara.",
+    "Website ChaizStore dibuka penuh dan siap melayani pesanan Anda secara normal.",
   toastMessage:
-    "Info: Grup sedang ditutup sementara, tetapi sistem tetap aktif. Pesanan Anda masuk antrean Pending Sementara."
+    "Website ChaizStore aktif normal."
 };
 
 /** Notify visitor cleanly when an action attempts a purchase during browse-only closure. */

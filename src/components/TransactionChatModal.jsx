@@ -221,7 +221,7 @@ export default function TransactionChatModal({
       } else {
         if (typeof customText !== 'string') setInputText(text);
         onShowToast?.(
-          res?.error || 'Gagal mengirim pesan ke server lokal. Pastikan server localhost aktif.',
+          res?.error || 'Gagal mengirim pesan ke server. Pastikan koneksi internet & server aktif.',
           'fa-triangle-exclamation text-warning'
         );
       }

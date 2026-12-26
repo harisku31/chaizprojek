@@ -256,22 +256,11 @@ export async function clearAllTransactionsInSql() {
  */
 export async function syncUserToSql(user) {
   if (!user) return null;
-  const baseUrl = getSqlApiBaseUrl();
-  try {
-    const res = await fetch(`${baseUrl}/api/users`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json'
-      },
-      body: JSON.stringify(user)
-    });
-    if (res.ok) {
-      const data = await res.json();
-      return data?.data || data?.user || null;
-    }
-  } catch (err) {}
-  return null;
+  const res = await fetchSqlJson('/api/users', {
+    method: 'POST',
+    body: JSON.stringify(user)
+  }, 6000);
+  return res?.data || res?.user || null;
 }
 
 export const saveUserToSql = syncUserToSql;
@@ -280,20 +269,8 @@ export const saveUserToSql = syncUserToSql;
  * 8. Ambil Semua Registered Users dari Database Dedicated
  */
 export async function fetchAllUsersFromSql() {
-  const isHealthy = await checkSqlBackendHealth();
-  if (!isHealthy) return null;
-
-  const baseUrl = getSqlApiBaseUrl();
-  try {
-    const res = await fetch(`${baseUrl}/api/users`);
-    if (res.ok) {
-      const data = await res.json();
-      if (data && data.success && Array.isArray(data.data)) {
-        return data.data;
-      }
-    }
-  } catch (err) {}
-  return null;
+  const res = await fetchSqlJson('/api/users', {}, 6000);
+  return res && Array.isArray(res.data) ? res.data : null;
 }
 
 /**
@@ -301,17 +278,11 @@ export async function fetchAllUsersFromSql() {
  */
 export async function banUserInSql(id, banStatus) {
   if (!id) return false;
-  const baseUrl = getSqlApiBaseUrl();
-  try {
-    const res = await fetch(`${baseUrl}/api/users/${encodeURIComponent(id)}/ban`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(banStatus)
-    });
-    return res.ok;
-  } catch (err) {
-    return false;
-  }
+  const res = await fetchSqlJson(`/api/users/${encodeURIComponent(id)}/ban`, {
+    method: 'PUT',
+    body: JSON.stringify(banStatus)
+  }, 6000);
+  return Boolean(res?.success);
 }
 
 /**
@@ -319,23 +290,15 @@ export async function banUserInSql(id, banStatus) {
  */
 export async function updateUserVerifiedBadgeInSql(id, isOfficialVerified) {
   if (!id) return null;
-  const baseUrl = getSqlApiBaseUrl();
   const isBlue = Boolean(isOfficialVerified);
-  try {
-    const res = await fetch(`${baseUrl}/api/users/${encodeURIComponent(id)}/verify-badge`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        isOfficialVerified: isBlue,
-        verifiedBadge: isBlue ? 'blue' : 'green'
-      })
-    });
-    if (res.ok) {
-      const data = await res.json();
-      return data?.data || null;
-    }
-  } catch (err) {}
-  return null;
+  const res = await fetchSqlJson(`/api/users/${encodeURIComponent(id)}/verify-badge`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      isOfficialVerified: isBlue,
+      verifiedBadge: isBlue ? 'blue' : 'green'
+    })
+  }, 6000);
+  return res?.data || null;
 }
 
 /**
@@ -343,15 +306,10 @@ export async function updateUserVerifiedBadgeInSql(id, isOfficialVerified) {
  */
 export async function deleteUserFromSql(id) {
   if (!id) return false;
-  const baseUrl = getSqlApiBaseUrl();
-  try {
-    const res = await fetch(`${baseUrl}/api/users/${encodeURIComponent(id)}`, {
-      method: 'DELETE'
-    });
-    return res.ok;
-  } catch (err) {
-    return false;
-  }
+  const res = await fetchSqlJson(`/api/users/${encodeURIComponent(id)}`, {
+    method: 'DELETE'
+  }, 6000);
+  return Boolean(res?.success);
 }
 
 /**
@@ -1098,11 +1056,11 @@ async function fetchSqlJsonDetailed(path, options = {}, timeoutMs = 15000) {
           ? 'Layanan server tidak ditemukan (HTTP 404).'
           : `Permintaan gagal (HTTP ${res.status}).`
       );
-      if (res.status === 404) {
+      if (res.status === 404 || res.status >= 500) {
         lastErrorPayload = {
           ...(data && typeof data === 'object' ? data : {}),
           success: false,
-          status: 404,
+          status: res.status,
           error: readableErr
         };
         continue;
