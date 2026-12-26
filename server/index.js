@@ -25,6 +25,7 @@ import {
   updateTransaction,
   deleteTransaction,
   clearTransactions,
+  refundOrderInDb,
   getAllUsers,
   saveUser,
   deleteUser,
@@ -711,6 +712,57 @@ const handleUpdateTransaction = (req, res) => {
 app.put('/api/transactions/:id', handleUpdateTransaction);
 app.patch('/api/transactions/:id', handleUpdateTransaction);
 app.patch('/api/transactions', handleUpdateTransaction);
+
+// Refund Dana Pesanan (Kembalikan ke Saldo Dompet atau Tandai Refund Manual)
+app.post('/api/transactions/:id/refund', (req, res) => {
+  try {
+    const orderId = req.params.id;
+    const { amount, refundMethod = 'dompet', note = '', adminName = 'Admin ChaizStore' } = req.body || {};
+    const result = refundOrderInDb({ orderId, amount, refundMethod, note, adminName });
+    if (!result.success) {
+      return res.status(400).json({ success: false, error: result.error });
+    }
+
+    const updated = result.transaction;
+    io.to('admin-room').emit('order:updated', updated);
+    io.emit('order:updated', updated);
+
+    const targetRooms = new Set();
+    if (updated.id) targetRooms.add(`order-${updated.id}`);
+    if (updated.userKey) targetRooms.add(`user-${updated.userKey}`);
+    if (updated.userId) targetRooms.add(`user-${updated.userId}`);
+    if (updated.userEmail && updated.userEmail !== '-') {
+      targetRooms.add(`user-${String(updated.userEmail).toLowerCase().trim()}`);
+    }
+    if (updated.customerEmail && updated.customerEmail !== '-') {
+      targetRooms.add(`user-${String(updated.customerEmail).toLowerCase().trim()}`);
+    }
+    targetRooms.forEach((room) => io.to(room).emit('order:user_updated', updated));
+    io.emit('order:user_updated_global', updated);
+
+    if (result.user) {
+      io.to('admin-room').emit('user:presence_updated', result.user);
+      if (result.user.id) io.to(`user-${result.user.id}`).emit('user:presence_updated', result.user);
+    }
+    if (result.deposit) {
+      io.to('admin-room').emit('deposit:updated', result.deposit);
+      if (result.deposit.userKey) io.to(`user-${result.deposit.userKey}`).emit('deposit:updated', result.deposit);
+    }
+
+    console.log(`💸 [Order Refund]: #${orderId} (${refundMethod}) Rp ${Number(updated.refundAmount || 0).toLocaleString('id-ID')}`);
+    res.json({
+      success: true,
+      data: updated,
+      transaction: updated,
+      user: result.user || null,
+      deposit: result.deposit || null,
+      previousBalance: result.previousBalance ?? 0,
+      newBalance: result.newBalance ?? 0
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
 
 // Hapus Foto Bukti Pembayaran
 app.delete('/api/transactions/:id/proof', (req, res) => {

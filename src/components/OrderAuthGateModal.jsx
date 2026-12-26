@@ -235,10 +235,10 @@ export default function OrderAuthGateModal({
             <i className="fa-solid fa-user-lock text-cyan"></i>
             <h3>
               {mode === 'login'
-                ? 'Masuk Username & Password'
+                ? 'Masuk Username & Password (Seller)'
                 : mode === 'setup'
-                ? 'Wajib Daftar Username & Password'
-                : 'Konfirmasi Akses Pesanan'}
+                ? 'Wajib Daftar Username & Password Seller'
+                : 'Konfirmasi Akses Seller'}
             </h3>
           </div>
           <button

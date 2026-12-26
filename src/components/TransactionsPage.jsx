@@ -765,6 +765,18 @@ export default function TransactionsPage({
                           <i className="fa-solid fa-triangle-exclamation text-danger"></i>
                           <span><strong>Pesanan Ditolak:</strong> {trx.rejectReason || trx.adminNote || 'Pesanan dibatalkan / ditolak oleh admin.'}</span>
                         </div>
+                        {(trx.refunded || Number(trx.refundAmount) > 0) && (
+                          <div className="trx-refunded-pill-box">
+                            <i className="fa-solid fa-rotate-left"></i>
+                            <div className="trx-refunded-pill-text">
+                              <strong>
+                                Dana Di-Refund Admin ({trx.refundMethod === 'manual' ? 'Manual / Transfer' : 'Otomatis ke Dompet'}):{' '}
+                                {formatRupiah(Number(trx.refundAmount) > 0 ? trx.refundAmount : totalNum)}
+                              </strong>
+                              {trx.refundNote && <span>Catatan Refund: {trx.refundNote}</span>}
+                            </div>
+                          </div>
+                        )}
                         <div className="trx-rejected-action-row">
                           <a
                             href={`https://wa.me/6281809730331?text=${encodeURIComponent(`Halo Admin ChaizStore, pesanan saya #${trx.id} (${trx.productName}) ditolak dengan alasan: "${trx.rejectReason || trx.adminNote || '-'}". Mohon info bantuan / pengembalian dana.`)}`}

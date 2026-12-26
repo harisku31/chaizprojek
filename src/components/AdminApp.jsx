@@ -44,6 +44,7 @@ import {
   getTransactions,
   fulfillTransaction,
   rejectTransaction,
+  refundOrderTransaction,
   deleteTransactionProof,
   getProofTimeRemaining,
   clearAllTransactions,
@@ -123,6 +124,7 @@ import AdminBackupTab from './AdminBackupTab';
 import AdminChatTab from './AdminChatTab';
 import AdminDepositSellerPanel from './AdminDepositSellerPanel';
 import AdminSellerTokoTab from './AdminSellerTokoTab';
+import { getAccountVerificationBadgeInfo } from '../utils/userAuth';
 
 // Helper: Bersihkan nomor HP untuk format WhatsApp internasional (62xxxx)
 const cleanPhoneNumber = (phone) => {
@@ -375,6 +377,13 @@ export default function AdminApp() {
   const [proofImgError, setProofImgError] = useState(false);
   const [isFulfilling, setIsFulfilling] = useState(false);
   const [isRefreshingOrders, setIsRefreshingOrders] = useState(false);
+  const [orderMoreMenu, setOrderMoreMenu] = useState(null); // { order, top, left }
+  const [refundTargetOrder, setRefundTargetOrder] = useState(null); // { order, matchedUser, defaultTotal, hasLinkedAccount }
+  const [refundAmountInput, setRefundAmountInput] = useState('');
+  const [refundMethodChoice, setRefundMethodChoice] = useState('dompet');
+  const [refundNoteInput, setRefundNoteInput] = useState('');
+  const [isProcessingRefund, setIsProcessingRefund] = useState(false);
+  const [inspectedCustomerAccount, setInspectedCustomerAccount] = useState(null);
 
   // Live Chat Transaksi State (WhatsApp-Style)
   const [chatThreads, setChatThreads] = useState([]);
@@ -397,6 +406,24 @@ export default function AdminApp() {
   useEffect(() => {
     selectedChatOrderIdRef.current = selectedChatOrderId;
   }, [selectedChatOrderId]);
+
+  useEffect(() => {
+    if (!orderMoreMenu) return undefined;
+    const closeMenu = () => setOrderMoreMenu(null);
+    const onKeyDown = (ev) => {
+      if (ev.key === 'Escape') setOrderMoreMenu(null);
+    };
+    window.addEventListener('click', closeMenu);
+    window.addEventListener('resize', closeMenu);
+    window.addEventListener('scroll', closeMenu, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('click', closeMenu);
+      window.removeEventListener('resize', closeMenu);
+      window.removeEventListener('scroll', closeMenu, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [Boolean(orderMoreMenu)]);
 
   const refreshChatThreads = async () => {
     const res = await fetchAdminChatThreads();
@@ -2299,6 +2326,241 @@ export default function AdminApp() {
     } finally {
       setIsFulfilling(false);
     }
+  };
+
+  // Helper mencocokkan akun pembeli & toko seller dari suatu pesanan
+  const findCustomerAndStoreForOrder = (order) => {
+    if (!order) return { matchedUser: null, sellerStore: null };
+    const cleanEmail = String(
+      order.userEmail || (order.customerEmail && order.customerEmail !== '-' ? order.customerEmail : '') || ''
+    )
+      .toLowerCase()
+      .trim();
+    const cleanUsername = String(order.customerUsername || '').trim().replace(/^@+/, '').toLowerCase();
+    const uid = String(order.userId || order.userKey || '').trim();
+
+    const matchedUser =
+      (Array.isArray(registeredUsers) ? registeredUsers : []).find((u) => {
+        if (!u) return false;
+        if (uid && (String(u.id || '') === uid || String(u.userId || '') === uid || String(u.userKey || '') === uid)) {
+          return true;
+        }
+        if (cleanEmail && String(u.email || '').toLowerCase().trim() === cleanEmail) return true;
+        if (cleanUsername && String(u.username || '').trim().replace(/^@+/, '').toLowerCase() === cleanUsername) {
+          return true;
+        }
+        return false;
+      }) || null;
+
+    const sellerStore =
+      (Array.isArray(allSellerStoresList) ? allSellerStoresList : []).find((st) => {
+        if (!st) return false;
+        const targetUid = matchedUser?.id || uid;
+        if (targetUid && String(st.id || '') === String(targetUid)) return true;
+        const targetEmail = (matchedUser?.email || cleanEmail || '').toLowerCase().trim();
+        if (targetEmail && String(st.ownerEmail || '').toLowerCase().trim() === targetEmail) return true;
+        return false;
+      }) || null;
+
+    return { matchedUser, sellerStore };
+  };
+
+  const handleToggleOrderMoreMenu = (e, order) => {
+    e.stopPropagation();
+    if (!order) return;
+    if (orderMoreMenu && orderMoreMenu.order?.id === order.id) {
+      setOrderMoreMenu(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const menuWidth = 246;
+    const menuHeight = 270;
+    const left = Math.min(Math.max(12, rect.right - menuWidth), Math.max(12, window.innerWidth - menuWidth - 12));
+    const top =
+      rect.bottom + menuHeight > window.innerHeight
+        ? Math.max(12, rect.top - menuHeight)
+        : rect.bottom + 6;
+    setOrderMoreMenu({ order, top, left });
+  };
+
+  const handleOpenRefundModal = (order) => {
+    if (!order) return;
+    setOrderMoreMenu(null);
+    const { matchedUser } = findCustomerAndStoreForOrder(order);
+    const defaultTotal = Math.max(0, Math.floor(Number(order.total ?? order.price ?? 0) || 0));
+    const cleanEmail = String(
+      order.userEmail || (order.customerEmail && order.customerEmail !== '-' ? order.customerEmail : '') || ''
+    ).trim();
+    const hasLinkedAccount = Boolean(
+      matchedUser || order.userId || order.userKey || (cleanEmail && cleanEmail.includes('@'))
+    );
+
+    setRefundMethodChoice(hasLinkedAccount ? 'dompet' : 'manual');
+    setRefundAmountInput(defaultTotal > 0 ? String(defaultTotal) : '');
+    setRefundNoteInput(
+      order.refundNote ||
+        (order.rejectReason
+          ? `Refund pesanan ditolak: ${order.rejectReason}`
+          : 'Dana pesanan dikembalikan karena pesanan dibatalkan / ditolak.')
+    );
+    setRefundTargetOrder({
+      order,
+      matchedUser,
+      defaultTotal,
+      hasLinkedAccount
+    });
+  };
+
+  const handleSubmitOrderRefund = async (e) => {
+    e.preventDefault();
+    if (!refundTargetOrder?.order || isProcessingRefund) return;
+    const order = refundTargetOrder.order;
+    const cleanNum = Math.max(0, Math.floor(Number(String(refundAmountInput || '').replace(/[^0-9]/g, '')) || 0));
+    if (cleanNum <= 0) {
+      showToast('Nominal refund harus lebih dari Rp 0!', 'fa-triangle-exclamation', 'error');
+      return;
+    }
+
+    setIsProcessingRefund(true);
+    try {
+      const res = await refundOrderTransaction(order, {
+        amount: cleanNum,
+        refundMethod: refundMethodChoice,
+        note: refundNoteInput.trim(),
+        adminName: adminSession?.name || 'Admin ChaizStore'
+      });
+
+      if (!res?.success) {
+        showToast(res?.error || 'Gagal memproses refund pesanan.', 'fa-circle-xmark', 'error');
+        return;
+      }
+
+      const updatedTrx = res.transaction || {};
+      setOrdersList((prev) =>
+        prev.map((o) =>
+          o.id === order.id
+            ? {
+                ...o,
+                ...updatedTrx,
+                status: 'rejected',
+                refunded: true,
+                refundAmount: cleanNum,
+                refundMethod: refundMethodChoice,
+                refundNote: refundNoteInput.trim(),
+                refundedAt: updatedTrx.refundedAt || new Date().toISOString()
+              }
+            : o
+        )
+      );
+
+      if (res.updatedUser && res.updatedUser.id) {
+        setRegisteredUsers((prev) => {
+          const exists = prev.some((u) => u && u.id === res.updatedUser.id);
+          const next = exists
+            ? prev.map((u) => (u && u.id === res.updatedUser.id ? { ...u, ...res.updatedUser } : u))
+            : [res.updatedUser, ...prev];
+          try {
+            saveRegisteredUsers(next);
+          } catch {}
+          return next;
+        });
+      } else {
+        syncRegisteredUsersFromCloud()
+          .then((fresh) => {
+            if (Array.isArray(fresh) && fresh.length > 0) setRegisteredUsers(fresh);
+          })
+          .catch(() => {});
+      }
+
+      syncDepositsFromCloud()
+        .then((freshDeps) => {
+          if (Array.isArray(freshDeps)) setDepositsList(freshDeps);
+        })
+        .catch(() => {});
+
+      recordUserActivity(
+        adminSession || { name: 'Admin ChaizStore', email: 'admin@chaizstore.local' },
+        'ORDER_REFUNDED',
+        `Memproses refund #${order.id} sebesar Rp ${cleanNum.toLocaleString('id-ID')} (${refundMethodChoice === 'dompet' ? 'Dompet Akun' : 'Manual Transfer'}) untuk ${order.customerName || 'Pembeli'}`
+      );
+
+      playUserSuccessSound();
+      showToast(
+        `💸 Refund Rp ${cleanNum.toLocaleString('id-ID')} untuk #${order.id} (${refundMethodChoice === 'dompet' ? 'Masuk ke Dompet Pembeli' : 'Manual Transfer'}) berhasil!`,
+        'fa-rotate-left text-success',
+        'success'
+      );
+      setRefundTargetOrder(null);
+    } catch (err) {
+      showToast(`Gagal memproses refund: ${err.message}`, 'fa-circle-xmark', 'error');
+    } finally {
+      setIsProcessingRefund(false);
+    }
+  };
+
+  const handleOpenInspectCustomerAccount = (order) => {
+    if (!order) return;
+    setOrderMoreMenu(null);
+    const { matchedUser, sellerStore } = findCustomerAndStoreForOrder(order);
+    const targetEmail = String(
+      matchedUser?.email ||
+        order.userEmail ||
+        (order.customerEmail && order.customerEmail !== '-' ? order.customerEmail : '') ||
+        ''
+    )
+      .toLowerCase()
+      .trim();
+    const targetUid = String(matchedUser?.id || order.userId || order.userKey || '').trim();
+    const targetUname = String(matchedUser?.username || order.customerUsername || '')
+      .trim()
+      .replace(/^@+/, '')
+      .toLowerCase();
+
+    const customerOrders = (Array.isArray(ordersList) ? ordersList : [])
+      .filter((o) => {
+        if (!o) return false;
+        const oUid = String(o.userId || o.userKey || '').trim();
+        const oEmail = String(o.userEmail || (o.customerEmail && o.customerEmail !== '-' ? o.customerEmail : '') || '')
+          .toLowerCase()
+          .trim();
+        const oUname = String(o.customerUsername || '').trim().replace(/^@+/, '').toLowerCase();
+        if (targetUid && oUid && oUid === targetUid) return true;
+        if (targetEmail && oEmail && oEmail === targetEmail) return true;
+        if (targetUname && oUname && oUname === targetUname) return true;
+        return o.id === order.id;
+      })
+      .slice(0, 8);
+
+    const allCustomerOrders = (Array.isArray(ordersList) ? ordersList : []).filter((o) => {
+      if (!o) return false;
+      const oUid = String(o.userId || o.userKey || '').trim();
+      const oEmail = String(o.userEmail || (o.customerEmail && o.customerEmail !== '-' ? o.customerEmail : '') || '')
+        .toLowerCase()
+        .trim();
+      const oUname = String(o.customerUsername || '').trim().replace(/^@+/, '').toLowerCase();
+      if (targetUid && oUid && oUid === targetUid) return true;
+      if (targetEmail && oEmail && oEmail === targetEmail) return true;
+      if (targetUname && oUname && oUname === targetUname) return true;
+      return o.id === order.id;
+    });
+
+    const stats = {
+      totalOrders: allCustomerOrders.length,
+      completedOrders: allCustomerOrders.filter((o) => o.status === 'completed').length,
+      rejectedOrders: allCustomerOrders.filter((o) => o.status === 'rejected').length,
+      refundedOrders: allCustomerOrders.filter((o) => Boolean(o.refunded || Number(o.refundAmount) > 0)).length,
+      totalSpent: allCustomerOrders
+        .filter((o) => o.status !== 'rejected')
+        .reduce((acc, o) => acc + (Number(o.total ?? o.price ?? 0) || 0), 0)
+    };
+
+    setInspectedCustomerAccount({
+      order,
+      matchedUser,
+      sellerStore,
+      customerOrders,
+      stats
+    });
   };
 
   const handleCopyWaText = () => {
@@ -6333,10 +6595,21 @@ export default function AdminApp() {
                                   <span>Menunggu Diproses</span>
                                 </span>
                               ) : isRejected ? (
-                                <span className="admin-status-badge badge-rejected" style={{ background: 'rgba(239, 68, 68, 0.15)', color: '#f87171', border: '1px solid rgba(239, 68, 68, 0.35)' }}>
-                                  <i className="fa-solid fa-circle-xmark"></i>
-                                  <span>Ditolak</span>
-                                </span>
+                                <div className="admin-status-stack">
+                                  <span className="admin-status-badge badge-rejected" style={{ background: 'rgba(239, 68, 68, 0.15)', color: '#f87171', border: '1px solid rgba(239, 68, 68, 0.35)' }}>
+                                    <i className="fa-solid fa-circle-xmark"></i>
+                                    <span>Ditolak</span>
+                                  </span>
+                                  {(order.refunded || Number(order.refundAmount) > 0) && (
+                                    <span
+                                      className="admin-refund-status-pill"
+                                      title={order.refundNote || `Refund via ${order.refundMethod === 'manual' ? 'Manual Transfer' : 'Dompet ChaizStore'}`}
+                                    >
+                                      <i className="fa-solid fa-rotate-left"></i>
+                                      <span>Refund Rp {Number(order.refundAmount || 0).toLocaleString('id-ID')}</span>
+                                    </span>
+                                  )}
+                                </div>
                               ) : (
                                 <span
                                   className="admin-status-badge badge-completed"
@@ -6442,6 +6715,14 @@ export default function AdminApp() {
                                     <i className="fa-solid fa-camera"></i>
                                   </button>
                                 )}
+                                <button
+                                  type="button"
+                                  className={`btn-admin-order-action-more ${isRejected ? 'is-rejected-accent' : ''} ${orderMoreMenu?.order?.id === order.id ? 'is-open' : ''}`}
+                                  onClick={(e) => handleToggleOrderMoreMenu(e, order)}
+                                  title="Titik Tiga: Refund Dana, Cek Akun Pembeli & Lainnya"
+                                >
+                                  <i className="fa-solid fa-ellipsis-vertical"></i>
+                                </button>
                               </div>
                             </td>
                           </tr>
@@ -6503,7 +6784,15 @@ export default function AdminApp() {
                           {isProcessing ? (
                             <span className="dash-pill is-amber">Menunggu Proses</span>
                           ) : isRejected ? (
-                            <span className="dash-pill is-rose">Ditolak</span>
+                            <div className="admin-status-stack is-right">
+                              <span className="dash-pill is-rose">Ditolak</span>
+                              {(order.refunded || Number(order.refundAmount) > 0) && (
+                                <span className="admin-refund-status-pill">
+                                  <i className="fa-solid fa-rotate-left"></i>
+                                  <span>Refund Rp {Number(order.refundAmount || 0).toLocaleString('id-ID')}</span>
+                                </span>
+                              )}
+                            </div>
                           ) : (
                             <span className="dash-pill is-emerald">
                               {order.deliveryMethod === 'web' ? 'Selesai di Web' : 'Dikirim WA'}
@@ -6653,6 +6942,14 @@ export default function AdminApp() {
                               <i className="fa-solid fa-camera"></i>
                             </button>
                           )}
+                          <button
+                            type="button"
+                            className={`mbtn mbtn-compact mbtn-more ${isRejected ? 'is-rejected-accent' : ''} ${orderMoreMenu?.order?.id === order.id ? 'is-open' : ''}`}
+                            onClick={(e) => handleToggleOrderMoreMenu(e, order)}
+                            title="Titik Tiga: Refund Dana & Cek Akun"
+                          >
+                            <i className="fa-solid fa-ellipsis-vertical"></i>
+                          </button>
                         </div>
                       </article>
                     );
@@ -11067,6 +11364,476 @@ export default function AdminApp() {
                 >
                   Tutup
                 </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Dropdown Popover Titik Tiga Aksi Pesanan */}
+      {orderMoreMenu?.order && (() => {
+        const mOrder = orderMoreMenu.order;
+        const alreadyRefunded = Boolean(mOrder.refunded || Number(mOrder.refundAmount) > 0);
+        const orderAmt = Number(mOrder.total ?? mOrder.price ?? 0) || 0;
+        return (
+          <div
+            className="admin-order-more-popover"
+            style={{ top: `${orderMoreMenu.top}px`, left: `${orderMoreMenu.left}px` }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="admin-order-more-head">
+              <strong>#{mOrder.id}</strong>
+              <span>{mOrder.customerName || 'Pelanggan'}</span>
+            </div>
+
+            {alreadyRefunded ? (
+              <div className="admin-order-more-done-chip">
+                <i className="fa-solid fa-circle-check"></i>
+                <div>
+                  <strong>Sudah Di-Refund</strong>
+                  <small>
+                    Rp {Number(mOrder.refundAmount || orderAmt).toLocaleString('id-ID')} ({mOrder.refundMethod === 'manual' ? 'Manual' : 'Dompet'})
+                  </small>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="admin-order-more-item is-refund"
+                onClick={() => handleOpenRefundModal(mOrder)}
+              >
+                <i className="fa-solid fa-rotate-left"></i>
+                <div>
+                  <strong>Refund Dana Pesanan</strong>
+                  <small>Kembalikan Rp {orderAmt.toLocaleString('id-ID')} ke Pembeli</small>
+                </div>
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="admin-order-more-item"
+              onClick={() => handleOpenInspectCustomerAccount(mOrder)}
+            >
+              <i className="fa-solid fa-id-card-clip text-cyan"></i>
+              <div>
+                <strong>Cek Akun Pembeli</strong>
+                <small>Saldo Dompet, Verifikasi &amp; Riwayat Order</small>
+              </div>
+            </button>
+
+            <div className="admin-order-more-divider"></div>
+
+            <button
+              type="button"
+              className="admin-order-more-item"
+              onClick={() => {
+                setSelectedChatOrderId(mOrder.id);
+                setOrderMoreMenu(null);
+                selectAdminTab('chat');
+              }}
+            >
+              <i className="fa-solid fa-comments text-success"></i>
+              <div>
+                <strong>Buka Chat Pelanggan</strong>
+                <small>Balas obrolan transaksi #{mOrder.id}</small>
+              </div>
+            </button>
+
+            {(mOrder.proofUrl || mOrder.proofImage || mOrder.adminProofUrl) && (
+              <button
+                type="button"
+                className="admin-order-more-item"
+                onClick={() => {
+                  setOrderMoreMenu(null);
+                  if (mOrder.proofUrl || mOrder.proofImage) {
+                    setProofImgError(false);
+                    setSelectedOrderProof(mOrder);
+                  } else if (mOrder.adminProofUrl) {
+                    window.open(mOrder.adminProofUrl, '_blank');
+                  }
+                }}
+              >
+                <i className="fa-solid fa-image text-amber"></i>
+                <div>
+                  <strong>Lihat Bukti Pembayaran</strong>
+                  <small>Periksa foto mutasi / kiriman</small>
+                </div>
+              </button>
+            )}
+
+            {mOrder.status !== 'rejected' && (
+              <button
+                type="button"
+                className="admin-order-more-item is-danger"
+                onClick={() => {
+                  setOrderMoreMenu(null);
+                  handleQuickRejectOrder(mOrder);
+                }}
+              >
+                <i className="fa-solid fa-circle-xmark"></i>
+                <div>
+                  <strong>Tolak Pesanan Ini</strong>
+                  <small>Ubah status menjadi Ditolak terlebih dulu</small>
+                </div>
+              </button>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* Modal Refund Dana Pesanan */}
+      {refundTargetOrder?.order && (() => {
+        const { order, matchedUser, defaultTotal, hasLinkedAccount } = refundTargetOrder;
+        const cleanNumeric = Math.max(0, Math.floor(Number(String(refundAmountInput || '').replace(/[^0-9]/g, '')) || 0));
+        return (
+          <div className="admin-modal-backdrop" onClick={() => !isProcessingRefund && setRefundTargetOrder(null)}>
+            <div className="admin-modal-box" style={{ maxWidth: '540px' }} onClick={(e) => e.stopPropagation()}>
+              <div className="admin-modal-header">
+                <div className="modal-title-wrap">
+                  <i className="fa-solid fa-rotate-left text-emerald"></i>
+                  <h3>Refund Dana Pesanan</h3>
+                </div>
+                <button
+                  type="button"
+                  className="btn-modal-close"
+                  onClick={() => !isProcessingRefund && setRefundTargetOrder(null)}
+                >
+                  <i className="fa-solid fa-xmark"></i>
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmitOrderRefund}>
+                <div className="admin-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                  <div className="admin-refund-summary-box">
+                    <div className="admin-refund-summary-row">
+                      <span>No. Pesanan</span>
+                      <strong>#{order.id}</strong>
+                    </div>
+                    <div className="admin-refund-summary-row">
+                      <span>Produk</span>
+                      <strong>{order.productName || '-'}</strong>
+                    </div>
+                    <div className="admin-refund-summary-row">
+                      <span>Pembeli</span>
+                      <strong>
+                        {order.customerName || 'Pelanggan'}
+                        {(matchedUser?.username || order.customerUsername) ? ` (@${matchedUser?.username || order.customerUsername})` : ''}
+                      </strong>
+                    </div>
+                    <div className="admin-refund-summary-row">
+                      <span>Email / Dompet Saat Ini</span>
+                      <strong>
+                        {matchedUser?.email || (order.customerEmail && order.customerEmail !== '-' ? order.customerEmail : 'Tamu / Tanpa Email')}{' '}
+                        {matchedUser ? `• Rp ${Number(matchedUser.chaizMoney || 0).toLocaleString('id-ID')}` : ''}
+                      </strong>
+                    </div>
+                    <div className="admin-refund-summary-row">
+                      <span>Total Pesanan</span>
+                      <strong className="text-amber">Rp {defaultTotal.toLocaleString('id-ID')}</strong>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="admin-refund-field-label">Pilih Metode Pengembalian Dana (Refund)</label>
+                    <div className="admin-refund-method-grid">
+                      <button
+                        type="button"
+                        disabled={!hasLinkedAccount}
+                        className={`admin-refund-method-card ${refundMethodChoice === 'dompet' ? 'active' : ''}`}
+                        onClick={() => hasLinkedAccount && setRefundMethodChoice('dompet')}
+                      >
+                        <div className="method-head">
+                          <i className="fa-solid fa-wallet"></i>
+                          <strong>Otomatis ke Dompet Web</strong>
+                        </div>
+                        <small>
+                          {hasLinkedAccount
+                            ? 'Saldo Dompet ChaizStore pembeli langsung bertambah otomatis & tercatat di mutasi deposit.'
+                            : 'Tidak tersedia (pesanan tamu tanpa ID/Email akun terdaftar).'}
+                        </small>
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`admin-refund-method-card ${refundMethodChoice === 'manual' ? 'active' : ''}`}
+                        onClick={() => setRefundMethodChoice('manual')}
+                      >
+                        <div className="method-head">
+                          <i className="fa-solid fa-money-bill-transfer"></i>
+                          <strong>Refund Manual / Transfer</strong>
+                        </div>
+                        <small>
+                          Admin transfer manual ke DANA / QRIS / Rekening pembeli, lalu tandai status pesanan Sudah Di-Refund.
+                        </small>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                      <label className="admin-refund-field-label" style={{ marginBottom: 0 }}>
+                        Nominal Dana Refund (Rp)
+                      </label>
+                      {defaultTotal > 0 && (
+                        <button
+                          type="button"
+                          className="admin-refund-quick-pill"
+                          onClick={() => setRefundAmountInput(String(defaultTotal))}
+                        >
+                          100% Penuh (Rp {defaultTotal.toLocaleString('id-ID')})
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="number"
+                      min="1"
+                      className="admin-search-input"
+                      style={{ width: '100%', paddingLeft: '14px' }}
+                      placeholder="Contoh: 25000"
+                      value={refundAmountInput}
+                      onChange={(e) => setRefundAmountInput(e.target.value)}
+                      required
+                    />
+                    {cleanNumeric > 0 && (
+                      <small style={{ color: '#34d399', display: 'block', marginTop: '5px', fontWeight: 600 }}>
+                        Pratinjau nominal dikembalikan: Rp {cleanNumeric.toLocaleString('id-ID')}
+                      </small>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="admin-refund-field-label">Catatan Refund untuk Pembeli</label>
+                    <textarea
+                      rows={3}
+                      className="admin-search-input"
+                      style={{ width: '100%', paddingLeft: '14px', paddingTop: '10px', resize: 'vertical' }}
+                      placeholder="Tulis alasan atau nomor referensi transfer refund..."
+                      value={refundNoteInput}
+                      onChange={(e) => setRefundNoteInput(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="admin-modal-footer" style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                  <button
+                    type="button"
+                    className="btn-modal-cancel"
+                    disabled={isProcessingRefund}
+                    onClick={() => setRefundTargetOrder(null)}
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn-modal-save"
+                    disabled={isProcessingRefund || cleanNumeric <= 0}
+                    style={{ background: 'linear-gradient(135deg, #059669, #10b981)', color: '#fff', border: 'none' }}
+                  >
+                    <i className={`fa-solid ${isProcessingRefund ? 'fa-spinner fa-spin' : 'fa-rotate-left'}`}></i>{' '}
+                    <span>{isProcessingRefund ? 'Memproses Refund...' : `Proses Refund Rp ${cleanNumeric.toLocaleString('id-ID')}`}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal Cek Akun Pembeli dari Pesanan */}
+      {inspectedCustomerAccount?.order && (() => {
+        const { order, matchedUser, sellerStore, customerOrders, stats } = inspectedCustomerAccount;
+        const badgeInfo = getAccountVerificationBadgeInfo(matchedUser || {
+          name: order.customerName,
+          email: order.customerEmail,
+          username: order.customerUsername
+        });
+        const banState = matchedUser ? isUserBanned(matchedUser) : { isBanned: false };
+        const userOnline = matchedUser ? isUserOnline(matchedUser) : false;
+        const displayEmail =
+          matchedUser?.email || (order.customerEmail && order.customerEmail !== '-' ? order.customerEmail : 'Tidak ada email');
+        const displayPhone =
+          matchedUser?.whatsapp || matchedUser?.phone || (order.customerPhone && order.customerPhone !== '-' ? order.customerPhone : '-');
+        const alreadyRefunded = Boolean(order.refunded || Number(order.refundAmount) > 0);
+
+        return (
+          <div className="admin-modal-backdrop" onClick={() => setInspectedCustomerAccount(null)}>
+            <div className="admin-modal-box" style={{ maxWidth: '620px' }} onClick={(e) => e.stopPropagation()}>
+              <div className="admin-modal-header">
+                <div className="modal-title-wrap">
+                  <i className="fa-solid fa-id-card-clip text-cyan"></i>
+                  <h3>Cek Akun Pembeli (#{order.id})</h3>
+                </div>
+                <button
+                  type="button"
+                  className="btn-modal-close"
+                  onClick={() => setInspectedCustomerAccount(null)}
+                >
+                  <i className="fa-solid fa-xmark"></i>
+                </button>
+              </div>
+
+              <div className="admin-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                <div className="admin-inspect-user-hero">
+                  {matchedUser?.picture ? (
+                    <img
+                      src={matchedUser.picture}
+                      alt={matchedUser.name || order.customerName}
+                      className="admin-inspect-avatar"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <div className="admin-inspect-avatar-fallback">
+                      {(matchedUser?.name || order.customerName || 'P').charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="admin-inspect-identity">
+                    <div className="admin-inspect-name-row">
+                      <strong>{matchedUser?.name || order.customerName || 'Pelanggan ChaizStore'}</strong>
+                      <i
+                        className={`${badgeInfo.iconClass} verified-check-icon ${badgeInfo.isBlueVerified ? 'is-blue' : 'is-green'}`}
+                        title={badgeInfo.title}
+                      ></i>
+                      {userOnline ? (
+                        <span className="admin-inspect-pill is-online">Online</span>
+                      ) : (
+                        <span className="admin-inspect-pill is-muted">Offline</span>
+                      )}
+                      {banState.isBanned && (
+                        <span className="admin-inspect-pill is-banned">BANNED</span>
+                      )}
+                    </div>
+                    <div className="admin-inspect-submeta">
+                      <span><i className="fa-solid fa-at"></i> @{matchedUser?.username || order.customerUsername || '-'}</span>
+                      <span>•</span>
+                      <span><i className="fa-regular fa-envelope"></i> {displayEmail}</span>
+                      <span>•</span>
+                      <span><i className="fa-brands fa-whatsapp text-success"></i> {displayPhone}</span>
+                    </div>
+                    <div className="admin-inspect-submeta" style={{ marginTop: '4px' }}>
+                      <span>
+                        <i className="fa-solid fa-shield-halved text-cyan"></i> Verifikasi Username:{' '}
+                        <strong>{matchedUser?.usernameVerified ? 'Aktif Terverifikasi' : 'Belum / Opsional'}</strong>
+                      </span>
+                      {matchedUser && (
+                        <>
+                          <span>•</span>
+                          <span>Total Login: <strong>{matchedUser.loginCount || 1}x</strong></span>
+                          <span>•</span>
+                          <span>ID: <code>{matchedUser.id || '-'}</code></span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {!matchedUser && (
+                  <div className="admin-inspect-warning-note">
+                    <i className="fa-solid fa-circle-info"></i>
+                    <span>
+                      Akun ini belum ditemukan di direktori pengguna terdaftar (kemungkinan checkout tamu atau sinkronisasi nama/email berbeda). Gunakan <strong>Refund Manual</strong> bila perlu pengembalian dana ke rekening/e-wallet pembeli.
+                    </span>
+                  </div>
+                )}
+
+                <div className="admin-inspect-kpi-grid">
+                  <div className="admin-inspect-kpi-card">
+                    <small>Saldo Dompet Web</small>
+                    <strong className="text-emerald">
+                      Rp {Number(matchedUser?.chaizMoney || 0).toLocaleString('id-ID')}
+                    </strong>
+                  </div>
+                  <div className="admin-inspect-kpi-card">
+                    <small>Total Order / Selesai</small>
+                    <strong>{stats.totalOrders} ({stats.completedOrders} sukses)</strong>
+                  </div>
+                  <div className="admin-inspect-kpi-card">
+                    <small>Ditolak / Di-Refund</small>
+                    <strong className="text-rose">{stats.rejectedOrders} ({stats.refundedOrders} refund)</strong>
+                  </div>
+                  <div className="admin-inspect-kpi-card">
+                    <small>Status Toko Seller</small>
+                    <strong className={sellerStore ? 'text-cyan' : ''}>
+                      {sellerStore ? `${sellerStore.storeName} (${sellerStore.status})` : 'Pembeli Biasa'}
+                    </strong>
+                  </div>
+                </div>
+
+                <div>
+                  <h4 style={{ fontSize: '0.86rem', margin: '0 0 8px', color: '#cbd5e1' }}>
+                    <i className="fa-solid fa-clock-rotate-left text-cyan"></i> Riwayat Transaksi Akun Ini ({customerOrders.length} terbaru)
+                  </h4>
+                  <div className="admin-inspect-orders-list">
+                    {customerOrders.map((co) => (
+                      <div key={co.id} className={`admin-inspect-order-row ${co.id === order.id ? 'is-current' : ''}`}>
+                        <div>
+                          <strong>#{co.id}</strong> — <span>{co.productName}</span>
+                          {co.id === order.id && <span className="admin-inspect-current-tag">Dipilih</span>}
+                        </div>
+                        <div className="admin-inspect-order-right">
+                          <span>Rp {Number(co.total ?? co.price ?? 0).toLocaleString('id-ID')}</span>
+                          <span className={`dash-pill ${co.status === 'completed' ? 'is-emerald' : co.status === 'rejected' ? 'is-rose' : 'is-amber'}`}>
+                            {co.status === 'completed' ? 'Selesai' : co.status === 'rejected' ? (co.refunded ? 'Ditolak & Refund' : 'Ditolak') : 'Proses'}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="admin-modal-footer" style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  {matchedUser && (
+                    <button
+                      type="button"
+                      className="btn-modal-cancel"
+                      onClick={() => {
+                        setInspectedCustomerAccount(null);
+                        setUserSearchQuery(matchedUser.email || matchedUser.name || '');
+                        setUserFilter('all');
+                        selectAdminTab('users');
+                        setSelectedUserDetail(matchedUser);
+                      }}
+                    >
+                      <i className="fa-solid fa-users-gear"></i> Kelola di Menu Pengguna
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-modal-cancel"
+                    onClick={() => {
+                      setInspectedCustomerAccount(null);
+                      setSelectedChatOrderId(order.id);
+                      selectAdminTab('chat');
+                    }}
+                  >
+                    <i className="fa-solid fa-comments text-success"></i> Chat Pembeli
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  {!alreadyRefunded && (
+                    <button
+                      type="button"
+                      className="btn-modal-save"
+                      style={{ background: 'linear-gradient(135deg, #059669, #10b981)', color: '#fff', border: 'none' }}
+                      onClick={() => {
+                        setInspectedCustomerAccount(null);
+                        handleOpenRefundModal(order);
+                      }}
+                    >
+                      <i className="fa-solid fa-rotate-left"></i> Refund Pesanan Ini
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-modal-cancel"
+                    onClick={() => setInspectedCustomerAccount(null)}
+                  >
+                    Tutup
+                  </button>
+                </div>
               </div>
             </div>
           </div>

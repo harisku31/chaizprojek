@@ -8,7 +8,11 @@ import {
   loadRecentSearches,
   removeRecentSearch
 } from '../utils/marketplaceSearch';
-import { getAllActiveMarketplaceProducts, getAllRegisteredStoresList } from '../utils/sellerStores';
+import {
+  getAllActiveMarketplaceProducts,
+  getAllRegisteredStoresList,
+  isUserSellerAccount
+} from '../utils/sellerStores';
 import ProductThumbnailImg from './ProductThumbnailImg';
 
 export default function Navbar({
@@ -37,6 +41,9 @@ export default function Navbar({
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isCategoryDropdownOpen, setIsCategoryDropdownOpen] = useState(false);
   const [recentSearches, setRecentSearches] = useState(() => loadRecentSearches());
+  const [sellerRefreshTick, setSellerRefreshTick] = useState(0);
+  const isSellerAccount = Boolean(authUser && isUserSellerAccount(authUser));
+  void sellerRefreshTick;
 
   const desktopSearchRef = useRef(null);
   const mobileSearchRef = useRef(null);
@@ -85,13 +92,16 @@ export default function Navbar({
       setIsMobileSearchOpen(true);
       setTimeout(() => mobileInputRef.current?.focus(), 80);
     };
+    const syncSeller = () => setSellerRefreshTick((t) => t + 1);
     document.addEventListener('mousedown', handleClickOutside);
     window.addEventListener('chaiz_recent_searches_updated', syncRecent);
     window.addEventListener('chaiz_open_mobile_search', openMobileSearch);
+    window.addEventListener('chaiz_seller_updated', syncSeller);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
       window.removeEventListener('chaiz_recent_searches_updated', syncRecent);
       window.removeEventListener('chaiz_open_mobile_search', openMobileSearch);
+      window.removeEventListener('chaiz_seller_updated', syncSeller);
     };
   }, []);
 
@@ -474,7 +484,7 @@ export default function Navbar({
             type="button"
             className={`itemku-action-btn desktop-only-action ${activeTab === 'transaksi' ? 'active' : ''}`}
             onClick={() => onSwitchTab('transaksi')}
-            title="Halaman Pesanan & Transaksi (Wajib Username & Password)"
+            title="Halaman Pesanan & Transaksi"
           >
             <div className="cart-icon-wrap">
               <i className="fa-solid fa-receipt"></i>
@@ -586,8 +596,8 @@ export default function Navbar({
                   {isBanned && (
                     <span className="badge-banned-pill">BANNED</span>
                   )}
-                  {!isBanned && !authUser.usernameVerified && (
-                    <span className="nav-cred-dot" title="Keamanan: Wajib daftar Username & Password di Profil">
+                  {!isBanned && isSellerAccount && !authUser.usernameVerified && (
+                    <span className="nav-cred-dot" title="Keamanan Seller: Wajib daftar Username & Password di Profil">
                       <i className="fa-solid fa-shield-halved"></i> !
                     </span>
                   )}
@@ -759,7 +769,7 @@ export default function Navbar({
 
             {/* ITEMKU SELLER SHORTCUT: MULAI JUALAN / TOKO SAYA */}
             <div style={{ padding: '4px 16px 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              {!authUser.usernameVerified && (
+              {isSellerAccount && !authUser.usernameVerified && (
                 <button
                   type="button"
                   className="navbar-cred-alert-strip"
@@ -770,7 +780,7 @@ export default function Navbar({
                 >
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
                     <i className="fa-solid fa-triangle-exclamation"></i>
-                    <span>Keamanan: Wajib isi Username &amp; Password!</span>
+                    <span>Keamanan Seller: Wajib isi Username &amp; Password!</span>
                   </span>
                   <i className="fa-solid fa-arrow-right"></i>
                 </button>

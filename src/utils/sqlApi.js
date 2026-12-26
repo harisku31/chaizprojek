@@ -221,6 +221,17 @@ export async function updateTransactionInSql(patchData) {
 }
 
 /**
+ * 4B. Refund Dana Pesanan ke Dompet / Manual
+ */
+export async function refundTransactionInSql(orderId, payload = {}) {
+  if (!orderId) return { success: false, error: 'Order ID tidak valid.' };
+  return fetchSqlJsonDetailed(`/api/transactions/${encodeURIComponent(String(orderId).trim())}/refund`, {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  }, 12000);
+}
+
+/**
  * 5. Hapus Foto Bukti di Database Server
  */
 export async function deleteTransactionProofInSql(id) {

@@ -16,6 +16,7 @@ import {
   fetchAllTransactionsFromSql,
   createTransactionInSql,
   updateTransactionInSql,
+  refundTransactionInSql,
   deleteTransactionProofInSql,
   clearAllTransactionsInSql
 } from './sqlApi.js';
@@ -1026,6 +1027,94 @@ export async function rejectTransaction(id, rejectReason = 'Pesanan tidak dapat 
 
   broadcastSync('TRANSACTION_REJECTED', { updatedTrx, userKey });
   return updatedTrx;
+}
+
+/**
+ * Refund Dana Pesanan oleh Admin (Kembalikan ke Dompet Pembeli atau Refund Manual)
+ */
+export async function refundOrderTransaction(
+  order,
+  { amount = null, refundMethod = 'dompet', note = '', adminName = 'Admin ChaizStore' } = {}
+) {
+  const id = typeof order === 'string' ? order : order?.id;
+  if (!id) return { success: false, error: 'ID pesanan tidak valid.' };
+
+  const transactions = getTransactions();
+  const existing = transactions.find((t) => t.id === id) || (typeof order === 'object' ? order : null);
+  const res = await refundTransactionInSql(id, { amount, refundMethod, note, adminName });
+
+  if (!res || !res.success || !res.transaction) {
+    return {
+      success: false,
+      error: res?.error || 'Gagal memproses refund pesanan di server.'
+    };
+  }
+
+  const updatedTrx = res.transaction;
+  const userKey =
+    updatedTrx.userKey ||
+    updatedTrx.userId ||
+    existing?.userKey ||
+    existing?.userId ||
+    (updatedTrx.customerEmail && updatedTrx.customerEmail !== '-'
+      ? getUserKey({ email: updatedTrx.customerEmail, name: updatedTrx.customerName })
+      : null);
+
+  let foundInList = false;
+  const updatedList = transactions.map((trx) => {
+    if (trx.id === id) {
+      foundInList = true;
+      return updatedTrx;
+    }
+    return trx;
+  });
+  if (!foundInList) updatedList.unshift(updatedTrx);
+  saveTransactions(updatedList, { broadcast: false });
+
+  if (userKey) {
+    const userTrxList = getUserTransactions({ id: userKey, email: updatedTrx.customerEmail });
+    let foundInUser = false;
+    const updatedUserList = userTrxList.map((trx) => {
+      if (trx.id === id) {
+        foundInUser = true;
+        return updatedTrx;
+      }
+      return trx;
+    });
+    if (!foundInUser) updatedUserList.unshift(updatedTrx);
+    saveUserTransactions({ id: userKey }, updatedUserList, { broadcast: false });
+  }
+
+  const patchData = {
+    status: updatedTrx.status,
+    rejectReason: updatedTrx.rejectReason || null,
+    rejectedAt: updatedTrx.rejectedAt || null,
+    refunded: true,
+    refundAmount: Number(updatedTrx.refundAmount) || 0,
+    refundMethod: updatedTrx.refundMethod || refundMethod,
+    refundNote: updatedTrx.refundNote || '',
+    refundedAt: updatedTrx.refundedAt || new Date().toISOString(),
+    refundedBy: updatedTrx.refundedBy || adminName,
+    adminNote: updatedTrx.adminNote || '',
+    isRead: false
+  };
+
+  try {
+    await updateInFirebase(`${FIREBASE_PATH_TRX}/${id}`, patchData);
+    if (userKey) {
+      await updateInFirebase(`${FIREBASE_PATH_USER_TRX}/${userKey}/${id}`, patchData);
+    }
+  } catch {}
+
+  broadcastSync('TRANSACTION_REJECTED', { updatedTrx, userKey });
+  return {
+    success: true,
+    transaction: updatedTrx,
+    user: res.user || null,
+    deposit: res.deposit || null,
+    previousBalance: res.previousBalance ?? 0,
+    newBalance: res.newBalance ?? 0
+  };
 }
 
 /**

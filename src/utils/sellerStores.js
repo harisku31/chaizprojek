@@ -657,6 +657,18 @@ export function getUserStore(userId, userEmail = null) {
 }
 
 /**
+ * Cek apakah akun user terdaftar sebagai Seller Toko (pending, open, closed, atau suspended; bukan rejected).
+ * Digunakan agar kewajiban verifikasi Username & Password hanya diberlakukan untuk akun Seller.
+ */
+export function isUserSellerAccount(authUser) {
+  if (!authUser) return false;
+  const uid = authUser.id || authUser.userId || null;
+  const email = authUser.email || null;
+  const store = getUserStore(uid, email);
+  return Boolean(store && store.status && store.status !== 'rejected');
+}
+
+/**
  * Ambil daftar semua toko penjual (default: hanya yang sudah disetujui Admin; includeAllStatuses=true untuk Admin)
  */
 export function getAllRegisteredStoresList({ includeAllStatuses = false } = {}) {

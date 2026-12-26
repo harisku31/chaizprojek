@@ -27966,6 +27966,75 @@ body.auth-locked {
   }
 }
 
+/* ===========================
+   REFUND BADGE & OPTIONAL USER AUTH BADGE
+   =========================== */
+.trx-refunded-pill-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-top: 8px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.38);
+  color: #34d399;
+  text-align: left;
+  font-size: 0.82rem;
+}
+
+.trx-refunded-pill-box.is-modal {
+  margin: 0 0 14px;
+}
+
+.trx-refunded-pill-box > i {
+  margin-top: 2px;
+  font-size: 0.95rem;
+  flex-shrink: 0;
+}
+
+.trx-refunded-pill-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.4;
+}
+
+.trx-refunded-pill-text strong {
+  color: #6ee7b7;
+  font-weight: 800;
+}
+
+.trx-refunded-pill-text span {
+  font-size: 0.78rem;
+  color: #cbd5e1;
+}
+
+[data-theme="light"] .trx-refunded-pill-box {
+  background: #ecfdf5 !important;
+  border-color: #6ee7b7 !important;
+  color: #047857 !important;
+}
+
+[data-theme="light"] .trx-refunded-pill-text strong {
+  color: #065f46 !important;
+}
+
+[data-theme="light"] .trx-refunded-pill-text span {
+  color: #064e3b !important;
+}
+
+.username-status-badge.optional {
+  background: rgba(56, 189, 248, 0.12);
+  color: #0284c7;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+[data-theme="dark"] .username-status-badge.optional {
+  color: #38bdf8;
+}
+
 
 
 

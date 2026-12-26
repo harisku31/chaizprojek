@@ -28,7 +28,12 @@ import SearchResultsPage from './components/SearchResultsPage';
 import SellerProductDetailPage from './components/SellerProductDetailPage';
 import TestimonialsPage from './components/TestimonialsPage';
 import UserProfilePage from './components/UserProfilePage';
-import { getSellerPortalUrl } from './utils/sellerStores';
+import {
+  getSellerPortalUrl,
+  isUserSellerAccount,
+  listenToSellerUpdates,
+  syncSellerStoresFromCloud
+} from './utils/sellerStores';
 import { saveRecentSearch } from './utils/marketplaceSearch';
 import CheckoutModal from './components/CheckoutModal';
 import QrisPaymentPage from './components/QrisPaymentPage';
@@ -320,8 +325,12 @@ function StorefrontApp() {
   const handleSwitchTab = (tab, extraParams = null) => {
     if (STORE_CLOSED_CS_ONLY_MODE) return;
     if (tab === 'transaksi') {
-      if (!authUser || !authUser.usernameVerified || !isPesananSessionUnlocked(authUser)) {
-        setOrderAuthGateIntent({ type: 'transaksi', label: 'Halaman Pesanan' });
+      if (!authUser) {
+        setIsLoginOpen(true);
+        return;
+      }
+      if (isUserSellerAccount(authUser) && (!authUser.usernameVerified || !isPesananSessionUnlocked(authUser))) {
+        setOrderAuthGateIntent({ type: 'transaksi', label: 'Halaman Pesanan Seller' });
         return;
       }
     }
@@ -474,9 +483,27 @@ function StorefrontApp() {
     items: [],
     initialVoucher: null
   });
+  const [sellerGateRefreshTick, setSellerGateRefreshTick] = useState(0);
+
+  useEffect(() => {
+    syncSellerStoresFromCloud()
+      .then(() => setSellerGateRefreshTick((t) => t + 1))
+      .catch(() => {});
+    const onSellerEvt = () => setSellerGateRefreshTick((t) => t + 1);
+    window.addEventListener('chaiz_seller_updated', onSellerEvt);
+    const unsubSeller = listenToSellerUpdates(() => {
+      setSellerGateRefreshTick((t) => t + 1);
+    });
+    return () => {
+      window.removeEventListener('chaiz_seller_updated', onSellerEvt);
+      if (typeof unsubSeller === 'function') unsubSeller();
+    };
+  }, []);
 
   // Check banned strictly via real-time validator (never trapped by stale state)
   const isCurrentBanned = Boolean(authUser && isUserBanned(authUser).isBanned);
+  const isCurrentSellerAccount = Boolean(authUser && isUserSellerAccount(authUser));
+  void sellerGateRefreshTick;
 
   // Check initial auth & verify banned / unbanned status (TIDAK memaksa login di awal agar pengunjung bebas explore katalog)
   useEffect(() => {
@@ -1272,7 +1299,24 @@ function StorefrontApp() {
         notifyPurchaseClosed(showToast);
         setPendingAction(null);
       } else {
-        if (pendingAction.type === 'checkout_single') {
+        const sellerRequiresGate =
+          isUserSellerAccount(cleanUser) &&
+          (!cleanUser.usernameVerified || !isPesananSessionUnlocked(cleanUser));
+        if (sellerRequiresGate && pendingAction.type === 'checkout_single') {
+          const item = pendingAction.item;
+          const voucher = pendingAction.voucher;
+          setOrderAuthGateIntent({
+            type: 'checkout_single',
+            label: `Proses Pesanan Seller (${item.productName || item.name || 'Produk'})`,
+            item,
+            voucher
+          });
+        } else if (sellerRequiresGate && pendingAction.type === 'checkout_cart') {
+          setOrderAuthGateIntent({
+            type: 'checkout_cart',
+            label: `Proses Pesanan Seller Keranjang (${cartItems.length} Produk)`
+          });
+        } else if (pendingAction.type === 'checkout_single') {
           const item = pendingAction.item;
           const voucher = pendingAction.voucher;
           setCheckoutData({
@@ -1289,6 +1333,12 @@ function StorefrontApp() {
           showToast(`${item.productName} (${item.durationName}) dimasukkan ke keranjang!`, 'fa-cart-plus text-success');
         } else if (pendingAction.type === 'checkout_cart') {
           const formatted = cartItems.map((it) => ({
+            productId: it.productId || null,
+            sellerId: it.sellerId || null,
+            sellerStoreName: it.sellerStoreName || null,
+            isSellerProduct: Boolean(it.isSellerProduct),
+            category: it.category || null,
+            deliveryType: it.deliveryType || null,
             name: it.productName,
             duration: it.durationName,
             via: it.viaType,
@@ -1498,11 +1548,21 @@ function StorefrontApp() {
       return;
     }
 
-    // 2. Cek jika belum login ATAU belum verifikasi username/password Pesanan
-    if (!authUser || !authUser.usernameVerified || !isPesananSessionUnlocked(authUser)) {
+    // 2. Cek jika belum login -> buka modal Login biasa. Username & Password wajib HANYA untuk akun Seller!
+    if (!authUser) {
+      setPendingAction({
+        type: 'checkout_single',
+        item: singleItem,
+        voucher: initialVoucher || singleItem.appliedVoucher || null
+      });
+      setIsLoginOpen(true);
+      return;
+    }
+
+    if (isUserSellerAccount(authUser) && (!authUser.usernameVerified || !isPesananSessionUnlocked(authUser))) {
       setOrderAuthGateIntent({
         type: 'checkout_single',
-        label: `Proses Pesanan (${singleItem.productName || singleItem.name || 'Produk'})`,
+        label: `Proses Pesanan Seller (${singleItem.productName || singleItem.name || 'Produk'})`,
         item: singleItem,
         voucher: initialVoucher || singleItem.appliedVoucher || null
       });
@@ -1536,11 +1596,17 @@ function StorefrontApp() {
       return;
     }
 
-    // 2. Cek jika belum login ATAU belum verifikasi username/password Pesanan
-    if (!authUser || !authUser.usernameVerified || !isPesananSessionUnlocked(authUser)) {
+    // 2. Cek jika belum login -> buka modal Login biasa. Username & Password wajib HANYA untuk akun Seller!
+    if (!authUser) {
+      setPendingAction({ type: 'checkout_cart' });
+      setIsLoginOpen(true);
+      return;
+    }
+
+    if (isUserSellerAccount(authUser) && (!authUser.usernameVerified || !isPesananSessionUnlocked(authUser))) {
       setOrderAuthGateIntent({
         type: 'checkout_cart',
-        label: `Proses Pesanan Keranjang (${cartItems.length} Produk)`
+        label: `Proses Pesanan Seller Keranjang (${cartItems.length} Produk)`
       });
       return;
     }
@@ -1823,20 +1889,20 @@ function StorefrontApp() {
             onOpenBannedModal={() => setIsBannedModalOpen(true)}
           />
         ) : activeTab === 'transaksi' ? (
-          (!authUser || !authUser.usernameVerified || !isPesananSessionUnlocked(authUser)) ? (
+          (authUser && isCurrentSellerAccount && (!authUser.usernameVerified || !isPesananSessionUnlocked(authUser))) ? (
             <section className="container" style={{ padding: '48px 16px 80px' }}>
               <div className="profile-login-gate-card" style={{ maxWidth: '520px', margin: '0 auto' }}>
                 <div className="gate-icon-circle">
                   <i className="fa-solid fa-user-lock"></i>
                 </div>
-                <h2>Masukkan Username &amp; Password Pesanan</h2>
+                <h2>Verifikasi Keamanan Akun Seller</h2>
                 <p>
-                  Untuk melihat halaman Pesanan &amp; melakukan proses pesanan, silakan verifikasi dengan Username &amp; Password akun Anda.
+                  Khusus akun Seller: untuk membuka halaman Pesanan &amp; mengelola pesanan, silakan verifikasi menggunakan Username &amp; Password Seller Anda.
                 </p>
                 <button
                   type="button"
                   className="btn btn-primary btn-lg"
-                  onClick={() => setOrderAuthGateIntent({ type: 'transaksi', label: 'Halaman Pesanan' })}
+                  onClick={() => setOrderAuthGateIntent({ type: 'transaksi', label: 'Halaman Pesanan Seller' })}
                 >
                   <i className="fa-solid fa-key"></i>
                   <span>Masukkan Username &amp; Password</span>

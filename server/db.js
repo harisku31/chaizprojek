@@ -616,6 +616,12 @@ try {
   ensureTrxCol('sellerSettlementDepositId', 'TEXT');
   ensureTrxCol('processedBy', 'TEXT');
   ensureTrxCol('adminProofUrl', 'TEXT');
+  ensureTrxCol('refunded', 'INTEGER DEFAULT 0');
+  ensureTrxCol('refundAmount', 'REAL DEFAULT 0');
+  ensureTrxCol('refundMethod', 'TEXT');
+  ensureTrxCol('refundNote', 'TEXT');
+  ensureTrxCol('refundedAt', 'TEXT');
+  ensureTrxCol('refundedBy', 'TEXT');
 } catch (migErr) {
   console.warn('⚠️ [Migration Warning]:', migErr.message);
 }
@@ -692,6 +698,7 @@ export function saveTransaction(trx) {
       adminFee, gatewayFeeEstimate, ownerProfit, sellerPayoutAmount,
       sellerSettled, sellerSettledAt, sellerSettlementDepositId,
       processedBy, adminProofUrl,
+      refunded, refundAmount, refundMethod, refundNote, refundedAt, refundedBy,
       createdAt, updatedAt
     ) VALUES (
       ?, ?, ?, ?, ?, ?, ?,
@@ -705,6 +712,7 @@ export function saveTransaction(trx) {
       ?, ?, ?, ?,
       ?, ?, ?,
       ?, ?,
+      ?, ?, ?, ?, ?, ?,
       ?, ?
     )
     ON CONFLICT(id) DO UPDATE SET
@@ -757,6 +765,12 @@ export function saveTransaction(trx) {
       sellerSettlementDepositId = COALESCE(transactions.sellerSettlementDepositId, excluded.sellerSettlementDepositId),
       processedBy = COALESCE(excluded.processedBy, transactions.processedBy),
       adminProofUrl = COALESCE(excluded.adminProofUrl, transactions.adminProofUrl),
+      refunded = CASE WHEN COALESCE(transactions.refunded, 0) = 1 THEN 1 ELSE excluded.refunded END,
+      refundAmount = CASE WHEN excluded.refundAmount > 0 THEN excluded.refundAmount ELSE transactions.refundAmount END,
+      refundMethod = COALESCE(excluded.refundMethod, transactions.refundMethod),
+      refundNote = COALESCE(excluded.refundNote, transactions.refundNote),
+      refundedAt = COALESCE(excluded.refundedAt, transactions.refundedAt),
+      refundedBy = COALESCE(excluded.refundedBy, transactions.refundedBy),
       updatedAt = excluded.updatedAt
   `);
 
@@ -813,6 +827,12 @@ export function saveTransaction(trx) {
     trx.sellerSettlementDepositId || null,
     trx.processedBy || null,
     trx.adminProofUrl || null,
+    trx.refunded ? 1 : 0,
+    Number(trx.refundAmount) || 0,
+    trx.refundMethod || null,
+    trx.refundNote || null,
+    trx.refundedAt || null,
+    trx.refundedBy || null,
     trx.createdAt || now,
     now
   );
@@ -873,7 +893,145 @@ function formatTrxRow(row) {
     sellerSettledAt: row.sellerSettledAt || null,
     sellerSettlementDepositId: row.sellerSettlementDepositId || null,
     processedBy: row.processedBy || null,
-    adminProofUrl: row.adminProofUrl || null
+    adminProofUrl: row.adminProofUrl || null,
+    refunded: Boolean(row.refunded),
+    refundAmount: Number(row.refundAmount) || 0,
+    refundMethod: row.refundMethod || null,
+    refundNote: row.refundNote || null,
+    refundedAt: row.refundedAt || null,
+    refundedBy: row.refundedBy || null
+  };
+}
+
+export function refundOrderInDb({
+  orderId,
+  amount = null,
+  refundMethod = 'dompet',
+  note = '',
+  adminName = 'Admin ChaizStore'
+}) {
+  if (!orderId) return { success: false, error: 'ID pesanan wajib diisi.' };
+  const trx = getTransactionById(String(orderId).trim());
+  if (!trx) {
+    return { success: false, error: 'Pesanan tidak ditemukan di database.' };
+  }
+
+  const defaultAmt = Math.max(0, Math.floor(Number(trx.total ?? trx.price ?? 0) || 0));
+  const numAmount = amount != null && amount !== '' ? Math.max(0, Math.floor(Number(amount) || 0)) : defaultAmt;
+  if (numAmount <= 0) {
+    return { success: false, error: 'Nominal refund harus lebih dari Rp 0.' };
+  }
+
+  const cleanEmail = String(trx.userEmail || (trx.customerEmail && trx.customerEmail !== '-' ? trx.customerEmail : '') || '')
+    .toLowerCase()
+    .trim();
+  const cleanHandle = String(trx.customerUsername || '').trim().replace(/^@+/, '').toLowerCase();
+  const lookupUserId = trx.userId || trx.userKey || null;
+
+  let existingUser = lookupUserId ? getUserById(lookupUserId) : null;
+  if (!existingUser && cleanEmail) {
+    existingUser = db
+      .prepare("SELECT * FROM registered_users WHERE LOWER(TRIM(COALESCE(email, ''))) = ? LIMIT 1")
+      .get(cleanEmail);
+    if (existingUser) existingUser = formatUserRow(existingUser);
+  }
+  if (!existingUser && cleanHandle) {
+    existingUser = db
+      .prepare("SELECT * FROM registered_users WHERE LOWER(TRIM(COALESCE(usernameLower, username, ''))) = ? LIMIT 1")
+      .get(cleanHandle);
+    if (existingUser) existingUser = formatUserRow(existingUser);
+  }
+
+  const nowIso = new Date().toISOString();
+  const cleanMethod = refundMethod === 'manual' ? 'manual' : 'dompet';
+  let updatedUser = existingUser || null;
+  let savedDeposit = null;
+  let previousBalance = Number(existingUser?.chaizMoney) || 0;
+  let newBalance = previousBalance;
+
+  if (cleanMethod === 'dompet') {
+    const resolvedUid =
+      existingUser?.id ||
+      lookupUserId ||
+      (cleanEmail ? `usr_${cleanEmail.replace(/[^a-zA-Z0-9]/g, '_')}` : null);
+    if (!resolvedUid) {
+      return {
+        success: false,
+        error: 'Akun pembeli tidak terhubung dengan ID/Email terdaftar. Gunakan metode Refund Manual.'
+      };
+    }
+    previousBalance = Number(existingUser?.chaizMoney) || 0;
+    newBalance = previousBalance + numAmount;
+
+    updatedUser = saveUser({
+      ...(existingUser || {}),
+      id: resolvedUid,
+      name: existingUser?.name || trx.customerName || 'Pelanggan ChaizStore',
+      email: existingUser?.email || cleanEmail || null,
+      username: existingUser?.username || (cleanHandle || null),
+      whatsapp: existingUser?.whatsapp || (trx.customerPhone && trx.customerPhone !== '-' ? trx.customerPhone : null),
+      chaizMoney: newBalance,
+      lastActiveTime: nowIso,
+      lastActivitySummary: `Menerima Refund Pesanan #${trx.id} sebesar Rp ${numAmount.toLocaleString('id-ID')}`
+    });
+
+    const depId = `DEP-REFUND-${trx.id}-${Date.now().toString().slice(-4)}`;
+    savedDeposit = saveDeposit({
+      id: depId,
+      userId: updatedUser.id,
+      userKey: updatedUser.id,
+      userName: updatedUser.name || trx.customerName || 'Pelanggan ChaizStore',
+      userEmail: updatedUser.email || cleanEmail || '',
+      userPhone: updatedUser.whatsapp || trx.customerPhone || '',
+      userPicture: updatedUser.picture || null,
+      amount: numAmount,
+      creditedAmount: numAmount,
+      totalPaid: numAmount,
+      taxAmount: 0,
+      paymentMethod: 'Refund Pesanan',
+      gateway: 'order_refund',
+      depositType: 'order_refund',
+      isGatewayPaid: true,
+      paymentId: `REFUND-${trx.id}`,
+      proofImage: null,
+      proofUrl: 'ORDER_REFUND',
+      customerNote: note || `Refund pesanan #${trx.id} (${trx.productName || 'Pesanan'})`,
+      adminNote: `Refund ke Dompet oleh ${adminName} (Pesanan #${trx.id})`,
+      status: 'approved',
+      approvedAt: nowIso,
+      approvedBy: adminName,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    });
+  }
+
+  const finalNote =
+    String(note || '').trim() ||
+    (cleanMethod === 'dompet'
+      ? `Dana Rp ${numAmount.toLocaleString('id-ID')} sudah di-refund ke Saldo Dompet Anda.`
+      : `Dana Rp ${numAmount.toLocaleString('id-ID')} sudah di-refund secara manual oleh Admin.`);
+
+  const updatedTrx = updateTransaction(trx.id, {
+    status: trx.status === 'processing' ? 'rejected' : trx.status,
+    rejectReason: trx.rejectReason || finalNote,
+    rejectedAt: trx.rejectedAt || (trx.status === 'processing' ? nowIso : trx.rejectedAt),
+    refunded: true,
+    refundAmount: numAmount,
+    refundMethod: cleanMethod,
+    refundNote: finalNote,
+    refundedAt: nowIso,
+    refundedBy: adminName,
+    adminNote: finalNote,
+    isRead: false
+  });
+
+  return {
+    success: true,
+    transaction: updatedTrx,
+    user: updatedUser,
+    deposit: savedDeposit,
+    previousBalance,
+    newBalance
   };
 }
 

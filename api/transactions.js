@@ -435,8 +435,138 @@ export default async function handler(req, res) {
       return sendJson(res, 200, { success: true, count: list.length, data: list });
     }
 
-    // 2. POST: Proses Pesanan Seller atau Buat Pesanan Baru
+    // 2. POST: Proses Pesanan Seller, Refund Pesanan, atau Buat Pesanan Baru
     if (req.method === 'POST') {
+      if (actionParam === 'refund' || (pathParts[1] === 'transactions' && pathParts[3] === 'refund')) {
+        const targetId = orderIdParam || pathParts[2];
+        const body = await parseBody(req);
+        const trx = targetId ? await fbGetJson(`transactions/${encodeURIComponent(targetId)}`) : null;
+        if (!trx) {
+          return sendJson(res, 404, { success: false, error: 'Pesanan tidak ditemukan.' });
+        }
+        const defaultAmt = Math.max(0, Math.floor(Number(trx.total ?? trx.price ?? 0) || 0));
+        const numAmount =
+          body.amount != null && body.amount !== ''
+            ? Math.max(0, Math.floor(Number(body.amount) || 0))
+            : defaultAmt;
+        if (numAmount <= 0) {
+          return sendJson(res, 400, { success: false, error: 'Nominal refund harus lebih dari Rp 0.' });
+        }
+        const cleanMethod = body.refundMethod === 'manual' ? 'manual' : 'dompet';
+        const adminName = String(body.adminName || 'Admin ChaizStore').trim();
+        const nowIso = new Date().toISOString();
+        const cleanEmail = String(
+          trx.userEmail || (trx.customerEmail && trx.customerEmail !== '-' ? trx.customerEmail : '') || ''
+        )
+          .toLowerCase()
+          .trim();
+        const cleanHandle = String(trx.customerUsername || '').trim().replace(/^@+/, '').toLowerCase();
+
+        const usersMap = (await fbGetJson('registered_users')) || {};
+        const existingUser =
+          (trx.userId && usersMap[trx.userId]) ||
+          (trx.userKey && usersMap[trx.userKey]) ||
+          Object.values(usersMap).find(
+            (u) =>
+              u &&
+              ((cleanEmail && String(u.email || '').toLowerCase().trim() === cleanEmail) ||
+                (cleanHandle && String(u.usernameLower || u.username || '').toLowerCase().trim() === cleanHandle))
+          ) ||
+          null;
+
+        let updatedUser = existingUser;
+        let savedDeposit = null;
+        let prevBal = Number(existingUser?.chaizMoney) || 0;
+        let nextBal = prevBal;
+
+        if (cleanMethod === 'dompet') {
+          const targetUid =
+            existingUser?.id ||
+            trx.userId ||
+            trx.userKey ||
+            (cleanEmail ? `usr_${cleanEmail.replace(/[^a-zA-Z0-9]/g, '_')}` : null);
+          if (!targetUid) {
+            return sendJson(res, 400, {
+              success: false,
+              error: 'Akun pembeli tidak terdaftar, gunakan metode Refund Manual.'
+            });
+          }
+          prevBal = Number(existingUser?.chaizMoney) || 0;
+          nextBal = prevBal + numAmount;
+          updatedUser = {
+            ...(existingUser || {}),
+            id: targetUid,
+            name: existingUser?.name || trx.customerName || 'Pelanggan ChaizStore',
+            email: existingUser?.email || cleanEmail || null,
+            chaizMoney: nextBal,
+            lastActiveTime: nowIso,
+            lastActivitySummary: `Menerima Refund Pesanan #${trx.id} Rp ${numAmount.toLocaleString('id-ID')}`
+          };
+          const depId = `DEP-REFUND-${trx.id}-${Date.now().toString().slice(-4)}`;
+          savedDeposit = {
+            id: depId,
+            userId: targetUid,
+            userKey: targetUid,
+            userName: updatedUser.name,
+            userEmail: updatedUser.email || cleanEmail || '',
+            userPhone: updatedUser.whatsapp || trx.customerPhone || '',
+            amount: numAmount,
+            creditedAmount: numAmount,
+            totalPaid: numAmount,
+            taxAmount: 0,
+            paymentMethod: 'Refund Pesanan',
+            gateway: 'order_refund',
+            depositType: 'order_refund',
+            isGatewayPaid: true,
+            proofUrl: 'ORDER_REFUND',
+            customerNote: body.note || `Refund pesanan #${trx.id}`,
+            adminNote: `Refund ke Dompet oleh ${adminName}`,
+            status: 'approved',
+            approvedAt: nowIso,
+            approvedBy: adminName,
+            createdAt: nowIso,
+            updatedAt: nowIso
+          };
+          const safeUid = encodeURIComponent(String(targetUid).replace(/[.#$\[\]\/]/g, '_'));
+          await Promise.all([
+            fbWrite(`registered_users/${safeUid}`, 'PUT', updatedUser),
+            fbWrite(`deposits/${encodeURIComponent(depId)}`, 'PUT', savedDeposit),
+            fbWrite(`user_deposits/${safeUid}/${encodeURIComponent(depId)}`, 'PUT', savedDeposit)
+          ]);
+        }
+
+        const finalNote =
+          String(body.note || '').trim() ||
+          (cleanMethod === 'dompet'
+            ? `Dana Rp ${numAmount.toLocaleString('id-ID')} sudah di-refund ke Saldo Dompet Anda.`
+            : `Dana Rp ${numAmount.toLocaleString('id-ID')} sudah di-refund secara manual oleh Admin.`);
+
+        const refundPatch = {
+          status: trx.status === 'processing' ? 'rejected' : trx.status,
+          rejectReason: trx.rejectReason || finalNote,
+          rejectedAt: trx.rejectedAt || (trx.status === 'processing' ? nowIso : null),
+          refunded: true,
+          refundAmount: numAmount,
+          refundMethod: cleanMethod,
+          refundNote: finalNote,
+          refundedAt: nowIso,
+          refundedBy: adminName,
+          adminNote: finalNote,
+          isRead: false,
+          updatedAt: nowIso
+        };
+        await syncTrxEverywhere(targetId, refundPatch, trx);
+        const updatedTrx = { ...trx, ...refundPatch };
+        return sendJson(res, 200, {
+          success: true,
+          data: updatedTrx,
+          transaction: updatedTrx,
+          user: updatedUser,
+          deposit: savedDeposit,
+          previousBalance: prevBal,
+          newBalance: nextBal
+        });
+      }
       if (actionParam === 'seller-process' || (pathParts[1] === 'seller' && pathParts[2] === 'orders' && pathParts[4] === 'process')) {
         return await handleSellerProcessOrder(req, res, orderIdParam);
       }

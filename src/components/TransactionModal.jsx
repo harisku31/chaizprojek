@@ -73,7 +73,9 @@ export default function TransactionModal({
               {isCompleted
                 ? 'Pesanan Berhasil / Terkirim'
                 : isRejected
-                ? 'Pesanan Ditolak'
+                ? (transaction.refunded || Number(transaction.refundAmount) > 0)
+                  ? 'Pesanan Ditolak • Dana Di-Refund'
+                  : 'Pesanan Ditolak'
                 : isPendingGroupHold
                 ? 'Pending Sementara (Grup Tutup)'
                 : 'Sedang Diproses Admin'}
@@ -300,6 +302,18 @@ export default function TransactionModal({
                       "{transaction.rejectReason || transaction.adminNote || 'Bukti transfer tidak valid atau stok produk sedang habis.'}"
                     </p>
                   </div>
+                  {(transaction.refunded || Number(transaction.refundAmount) > 0) && (
+                    <div className="trx-refunded-pill-box is-modal">
+                      <i className="fa-solid fa-rotate-left"></i>
+                      <div className="trx-refunded-pill-text">
+                        <strong>
+                          Dana Sudah Di-Refund ({transaction.refundMethod === 'manual' ? 'Manual / Transfer' : 'Otomatis Masuk Dompet'}):{' '}
+                          {formatRupiah(Number(transaction.refundAmount) > 0 ? transaction.refundAmount : totalAmount)}
+                        </strong>
+                        {transaction.refundNote && <span>Catatan Admin: {transaction.refundNote}</span>}
+                      </div>
+                    </div>
+                  )}
                   <p className="rejected-help-text">
                     Jika Anda memiliki kendala atau ingin melakukan konfirmasi transaksi, silakan hubungi Customer Service kami via WhatsApp.
                   </p>

@@ -961,13 +961,14 @@ export default function UserProfilePage({
   }
 
   const displayUsername = authUser.username || (authUser.name ? authUser.name.toLowerCase().replace(/[^a-z0-9]/g, '_') : 'chaiz_user');
+  const isSellerAccount = Boolean(userStore && userStore.status !== 'rejected');
   const profileBadgeInfo = getAccountVerificationBadgeInfo(authUser);
   const userPhone = authUser.whatsapp || authUser.phone || '-';
   const combinedRatings = getAllCombinedRatingEntries();
   void ratingsTick;
 
   const renderMandatoryCredAlertBanner = () => {
-    if (!authUser || authUser.usernameVerified) return null;
+    if (!authUser || !isSellerAccount || authUser.usernameVerified) return null;
     return (
       <div className="mandatory-cred-banner" style={{ marginBottom: '18px' }}>
         <div className="mandatory-cred-left">
@@ -976,10 +977,10 @@ export default function UserProfilePage({
           </div>
           <div>
             <strong>
-              PERINGATAN KEAMANAN AKUN: WAJIB DAFTAR USERNAME &amp; PASSWORD
+              PERINGATAN KEAMANAN SELLER: WAJIB DAFTAR USERNAME &amp; PASSWORD
             </strong>
             <p>
-              Untuk menjaga keamanan akun &amp; toko Seller Anda: segera daftarkan <strong>@username &amp; password</strong> sekarang agar akun tetap bisa dibuka saat Gmail tidak tersedia serta memverifikasi saat klik <strong>Pesanan / Proses Pesanan</strong>.
+              Khusus akun Seller Toko: segera daftarkan <strong>@username &amp; password</strong> sekarang agar akun tetap bisa dibuka saat Gmail tidak tersedia serta memverifikasi akses Seller &amp; <strong>Proses Pesanan</strong>.
             </p>
           </div>
         </div>
@@ -1243,9 +1244,13 @@ export default function UserProfilePage({
                           <i className={`fa-solid fa-circle-check ${profileBadgeInfo.isBlueVerified ? 'is-blue' : 'is-green'}`}></i>{' '}
                           {profileBadgeInfo.isBlueVerified ? 'Terverifikasi Admin (Biru)' : 'Terverifikasi (Hijau)'}
                         </span>
-                      ) : (
+                      ) : isSellerAccount ? (
                         <span className="username-status-badge unverified">
-                          <i className="fa-solid fa-circle-exclamation"></i> Belum Verifikasi Login
+                          <i className="fa-solid fa-circle-exclamation"></i> Wajib Verifikasi Seller
+                        </span>
+                      ) : (
+                        <span className="username-status-badge optional">
+                          <i className="fa-solid fa-circle-info"></i> Opsional (Pembeli)
                         </span>
                       )}
                     </div>
@@ -1265,10 +1270,10 @@ export default function UserProfilePage({
                           type="button"
                           className="btn-verify-username-inline"
                           onClick={handleOpenVerifyUsernameModal}
-                          title="Verifikasi Username & buat Password Login (minimal 8 karakter)"
+                          title="Buat Username & Password Login alternatif (minimal 8 karakter)"
                         >
                           <i className="fa-solid fa-shield-halved"></i>
-                          <span>Verifikasi</span>
+                          <span>{isSellerAccount ? 'Verifikasi Seller' : 'Atur Login'}</span>
                         </button>
                       )}
                     </div>
@@ -1642,8 +1647,12 @@ export default function UserProfilePage({
                     <span className="sec-label">
                       <i className="fa-solid fa-user-shield text-cyan"></i> Login Username &amp; Password:
                     </span>
-                    <strong className={`sec-val ${authUser.usernameVerified ? 'sec-val-verified' : 'sec-val-unverified'}`}>
-                      {authUser.usernameVerified ? `Aktif (@${displayUsername})` : 'Belum Diverifikasi'}
+                    <strong className={`sec-val ${authUser.usernameVerified ? 'sec-val-verified' : isSellerAccount ? 'sec-val-unverified' : ''}`}>
+                      {authUser.usernameVerified
+                        ? `Aktif (@${displayUsername})`
+                        : isSellerAccount
+                        ? 'Wajib Diisi (Akun Seller)'
+                        : 'Opsional (Bisa Login Google)'}
                     </strong>
                   </div>
 
@@ -1674,7 +1683,7 @@ export default function UserProfilePage({
                       onClick={handleOpenVerifyUsernameModal}
                     >
                       <i className="fa-solid fa-shield-halved"></i>
-                      <span>Verifikasi Username &amp; Password</span>
+                      <span>{isSellerAccount ? 'Verifikasi Username & Password Seller' : 'Buat Username & Password (Opsional)'}</span>
                     </button>
                   )}
 

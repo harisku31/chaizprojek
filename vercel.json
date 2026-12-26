@@ -40,6 +40,7 @@
     { "source": "/api/admin/password-resets/:id/reject", "destination": "/api/admin?action=admin-password-resets-reject&id=:id" },
     { "source": "/api/admin/:action", "destination": "/api/admin?action=:action" },
     { "source": "/api/transactions/seller/:sellerId", "destination": "/api/transactions?sellerId=:sellerId" },
+    { "source": "/api/transactions/:id/refund", "destination": "/api/transactions?action=refund&id=:id" },
     { "source": "/api/seller/orders/:id/process", "destination": "/api/transactions?action=seller-process&id=:id" }
   ],
   "headers": [
