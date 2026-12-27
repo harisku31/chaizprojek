@@ -2,7 +2,7 @@ plugins {
     id 'com.android.application'
 }
 
-def adminUrlProp = (project.findProperty('adminUrl') ?: System.getenv('ADMIN_PORTAL_URL') ?: '').toString().trim()
+def adminUrlProp = (project.findProperty('adminUrl') ?: System.getenv('ADMIN_PORTAL_URL') ?: 'https://chaizstore.online/admin').toString().trim()
 def escapedAdminUrl = adminUrlProp.replace('"', '\\"')
 def releaseKeystoreFile = file('release.jks')
 

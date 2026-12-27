@@ -173,7 +173,7 @@ export default function Footer({ onOpenLogin, onOpenInstall, onOpenTestimonials,
           <div className="terms-link">
             <span>Aman &bull; Cepat &bull; Bergaransi</span>
             <span className="terms-separator">&bull;</span>
-            <a href="/admin.html" target="_blank" rel="noopener noreferrer" className="admin-footer-link" title="Portal Admin">
+            <a href="/admin" target="_blank" rel="noopener noreferrer" className="admin-footer-link" title="Portal Admin">
               <i className="fa-solid fa-shield-halved"></i> Portal Toko
             </a>
           </div>

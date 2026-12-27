@@ -4044,7 +4044,7 @@ export default function AdminApp() {
           <button
             type="button"
             className={`sidebar-install-app-btn ${isAdminPwaInstalled ? 'is-installed' : ''}`}
-            onClick={() => setIsAdminInstallModalOpen(true)}
+            onClick={handleBannerOrNavInstallClick}
             title="Pasang Aplikasi ChaizAdmin di HP atau Desktop"
           >
             <i className="fa-solid fa-mobile-screen-button"></i>
@@ -4058,7 +4058,7 @@ export default function AdminApp() {
               type="button"
               onClick={() => {
                 setIsMobileDrawerOpen(false);
-                setIsAdminInstallModalOpen(true);
+                handleBannerOrNavInstallClick();
               }}
             >
               <i className="fa-solid fa-mobile-screen-button text-emerald"></i>
@@ -4165,7 +4165,7 @@ export default function AdminApp() {
             <button
               type="button"
               className={`admin-nav-btn btn-install-app ${adminDeferredPrompt ? 'is-ready' : ''} ${isAdminPwaInstalled ? 'is-installed' : ''}`}
-              onClick={() => setIsAdminInstallModalOpen(true)}
+              onClick={handleBannerOrNavInstallClick}
               title={isAdminPwaInstalled ? 'Aplikasi ChaizAdmin aktif' : 'Download / Pasang Aplikasi ChaizAdmin ke HP'}
             >
               <i className="fa-solid fa-mobile-screen-button"></i>
@@ -4340,7 +4340,7 @@ export default function AdminApp() {
                 className="mobile-sheet-ctrl-btn is-install-app"
                 onClick={() => {
                   setIsMobileDrawerOpen(false);
-                  setIsAdminInstallModalOpen(true);
+                  handleBannerOrNavInstallClick();
                 }}
               >
                 <i className="fa-solid fa-mobile-screen-button"></i>
@@ -4428,16 +4428,12 @@ export default function AdminApp() {
                 </div>
               </div>
               <div className="admin-install-banner-actions">
-                {isAdminApkReady ? (
+                {!adminDeferredPrompt && isAdminApkReady ? (
                   <a
                     href="/ChaizAdmin.apk"
                     download="ChaizAdmin.apk"
                     className="admin-install-banner-cta"
                     onClick={() => {
-                      try {
-                        const url = `${window.location.origin}${window.location.pathname.startsWith('/admin') ? window.location.pathname : '/admin'}`;
-                        navigator.clipboard?.writeText(url).catch(() => {});
-                      } catch {}
                       showToast('Mengunduh ChaizAdmin.apk ke perangkat Anda...', 'fa-download', 'success');
                     }}
                   >

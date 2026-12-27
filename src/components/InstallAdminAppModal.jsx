@@ -15,7 +15,7 @@ export default function InstallAdminAppModal({
   const isAndroid = /Android/i.test(ua);
   const isInAppBrowser = /(Instagram|FBAN|FBAV|Line|WhatsApp|TikTok|\bwv\b)/i.test(ua);
 
-  const [activeTab, setActiveTab] = useState(() => (isIos ? 'pwa' : 'apk'));
+  const [activeTab, setActiveTab] = useState('pwa');
   const [localPrompt, setLocalPrompt] = useState(() =>
     externalDeferredPrompt || (typeof window !== 'undefined' ? window.deferredAdminPwaPrompt || null : null)
   );
@@ -345,22 +345,8 @@ export default function InstallAdminAppModal({
         </div>
 
         <div className="admin-modal-body admin-install-modal-body">
-          {/* Tab Switcher: Download APK Android vs Pasang Browser (PWA) */}
+          {/* Tab Switcher: Pasang di Chrome (PWA) vs File APK Android */}
           <div className="admin-install-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'apk'}
-              className={`admin-install-tab-btn ${activeTab === 'apk' ? 'is-active' : ''}`}
-              onClick={() => {
-                setActiveTab('apk');
-                setInlineNotice(null);
-              }}
-            >
-              <i className="fa-brands fa-android"></i>
-              <span>File APK (.APK)</span>
-            </button>
-
             <button
               type="button"
               role="tab"
@@ -372,7 +358,21 @@ export default function InstallAdminAppModal({
               }}
             >
               <i className="fa-solid fa-mobile-screen-button"></i>
-              <span>Pasang Browser (PWA)</span>
+              <span>Pasang di Chrome (PWA)</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'apk'}
+              className={`admin-install-tab-btn ${activeTab === 'apk' ? 'is-active' : ''}`}
+              onClick={() => {
+                setActiveTab('apk');
+                setInlineNotice(null);
+              }}
+            >
+              <i className="fa-brands fa-android"></i>
+              <span>File APK Android</span>
             </button>
           </div>
 
