@@ -3,7 +3,7 @@
 // Dedicated mobile Admin application caching & notification handling
 // ===================================================================
 
-const ADMIN_CACHE_NAME = 'chaizadmin-pwa-v2';
+const ADMIN_CACHE_NAME = 'chaizadmin-pwa-v3';
 const ADMIN_ASSETS_TO_CACHE = [
   '/admin',
   '/admin.html',
@@ -53,7 +53,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/api') || url.pathname.startsWith('/socket.io')) {
+  if (url.pathname.startsWith('/api') || url.pathname.startsWith('/socket.io') || url.pathname.endsWith('.apk')) {
     return;
   }
 

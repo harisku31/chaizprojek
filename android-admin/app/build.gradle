@@ -1,0 +1,52 @@
+plugins {
+    id 'com.android.application'
+}
+
+def adminUrlProp = (project.findProperty('adminUrl') ?: System.getenv('ADMIN_PORTAL_URL') ?: '').toString().trim()
+def escapedAdminUrl = adminUrlProp.replace('"', '\\"')
+def releaseKeystoreFile = file('release.jks')
+
+android {
+    namespace 'com.chaizstore.admin'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.chaizstore.admin"
+        minSdk 23
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+        buildConfigField "String", "ADMIN_PORTAL_URL", "\"${escapedAdminUrl}\""
+    }
+
+    signingConfigs {
+        release {
+            if (releaseKeystoreFile.exists()) {
+                storeFile releaseKeystoreFile
+                storePassword (System.getenv('ANDROID_STORE_PASS') ?: 'chaizadmin2026')
+                keyAlias (System.getenv('ANDROID_KEY_ALIAS') ?: 'chaizadmin')
+                keyPassword (System.getenv('ANDROID_KEY_PASS') ?: 'chaizadmin2026')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            if (releaseKeystoreFile.exists()) {
+                signingConfig signingConfigs.release
+            }
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

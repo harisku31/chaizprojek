@@ -3,7 +3,7 @@
 // Enables offline resilience, instant native caching & app installability
 // ===================================================================
 
-const CACHE_NAME = 'chaizstore-pwa-v2';
+const CACHE_NAME = 'chaizstore-pwa-v3';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
@@ -61,8 +61,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Jangan cache API atau socket calls
-  if (url.pathname.startsWith('/api') || url.pathname.startsWith('/socket.io') || url.port === '3001') {
+  // Jangan cache API, socket calls, atau file APK installer
+  if (
+    url.pathname.startsWith('/api') ||
+    url.pathname.startsWith('/socket.io') ||
+    url.pathname.endsWith('.apk') ||
+    url.port === '3001'
+  ) {
     return;
   }
 

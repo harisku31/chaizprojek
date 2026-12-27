@@ -374,6 +374,7 @@ export default function AdminApp() {
   const [adminDeferredPrompt, setAdminDeferredPrompt] = useState(() =>
     typeof window !== 'undefined' ? window.deferredAdminPwaPrompt || null : null
   );
+  const [isAdminApkReady, setIsAdminApkReady] = useState(false);
   const [isAdminPwaInstalled, setIsAdminPwaInstalled] = useState(() => {
     if (typeof window === 'undefined') return false;
     return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
@@ -389,6 +390,14 @@ export default function AdminApp() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
+    fetch('/ChaizAdmin.apk', { method: 'HEAD', cache: 'no-store' })
+      .then((res) => {
+        const ct = String(res.headers.get('content-type') || '').toLowerCase();
+        if (res.ok && !ct.includes('text/html')) {
+          setIsAdminApkReady(true);
+        }
+      })
+      .catch(() => {});
     const onBeforeInstall = (e) => {
       e.preventDefault();
       window.deferredAdminPwaPrompt = e;
@@ -3800,6 +3809,8 @@ export default function AdminApp() {
           deferredPrompt={adminDeferredPrompt}
           isInstalled={isAdminPwaInstalled}
           onClearDeferredPrompt={() => setAdminDeferredPrompt(null)}
+          apkReady={isAdminApkReady}
+          onRefreshApkStatus={setIsAdminApkReady}
         />
 
         {/* Toast Container */}
@@ -4417,14 +4428,32 @@ export default function AdminApp() {
                 </div>
               </div>
               <div className="admin-install-banner-actions">
-                <button
-                  type="button"
-                  className="admin-install-banner-cta"
-                  onClick={handleBannerOrNavInstallClick}
-                >
-                  <i className="fa-solid fa-download"></i>
-                  <span>Download</span>
-                </button>
+                {isAdminApkReady ? (
+                  <a
+                    href="/ChaizAdmin.apk"
+                    download="ChaizAdmin.apk"
+                    className="admin-install-banner-cta"
+                    onClick={() => {
+                      try {
+                        const url = `${window.location.origin}${window.location.pathname.startsWith('/admin') ? window.location.pathname : '/admin'}`;
+                        navigator.clipboard?.writeText(url).catch(() => {});
+                      } catch {}
+                      showToast('Mengunduh ChaizAdmin.apk ke perangkat Anda...', 'fa-download', 'success');
+                    }}
+                  >
+                    <i className="fa-solid fa-download"></i>
+                    <span>Download</span>
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    className="admin-install-banner-cta"
+                    onClick={handleBannerOrNavInstallClick}
+                  >
+                    <i className="fa-solid fa-download"></i>
+                    <span>Download</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="admin-install-banner-close"
@@ -12127,6 +12156,8 @@ export default function AdminApp() {
         deferredPrompt={adminDeferredPrompt}
         isInstalled={isAdminPwaInstalled}
         onClearDeferredPrompt={() => setAdminDeferredPrompt(null)}
+        apkReady={isAdminApkReady}
+        onRefreshApkStatus={setIsAdminApkReady}
       />
 
       {/* Toast Notification Container */}

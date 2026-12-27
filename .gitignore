@@ -11,3 +11,10 @@ server/data/*.db*
 scratch/
 backup_data/
 backroundabstrak.png
+android-admin/.gradle/
+android-admin/build/
+android-admin/app/build/
+android-admin/app/release.jks
+android-admin/app/src/main/res/mipmap-xhdpi/
+android-admin/app/src/main/res/mipmap-xxhdpi/
+android-admin/app/src/main/res/mipmap-xxxhdpi/

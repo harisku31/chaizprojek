@@ -6,14 +6,23 @@ export default function InstallAdminAppModal({
   onShowToast,
   deferredPrompt: externalDeferredPrompt,
   isInstalled: externalIsInstalled,
-  onClearDeferredPrompt
+  onClearDeferredPrompt,
+  apkReady: externalApkReady,
+  onRefreshApkStatus
 }) {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  const isIos = /iPhone|iPad|iPod/i.test(ua);
+  const isAndroid = /Android/i.test(ua);
+  const isInAppBrowser = /(Instagram|FBAN|FBAV|Line|WhatsApp|TikTok|\bwv\b)/i.test(ua);
+
+  const [activeTab, setActiveTab] = useState(() => (isIos ? 'pwa' : 'apk'));
   const [localPrompt, setLocalPrompt] = useState(() =>
     externalDeferredPrompt || (typeof window !== 'undefined' ? window.deferredAdminPwaPrompt || null : null)
   );
   const [isInstalled, setIsInstalled] = useState(Boolean(externalIsInstalled));
-  const [swState, setSwState] = useState('checking'); // 'checking' | 'ready' | 'root-conflict' | 'registering' | 'unsupported'
-  const [inlineNotice, setInlineNotice] = useState(null); // { tone: 'info' | 'warning' | 'success', title: string, message: string }
+  const [apkStatus, setApkStatus] = useState(() => (externalApkReady ? 'ready' : 'checking')); // 'checking' | 'ready' | 'building'
+  const [swState, setSwState] = useState('checking');
+  const [inlineNotice, setInlineNotice] = useState(null);
   const [highlightGuide, setHighlightGuide] = useState(false);
   const [notifPermission, setNotifPermission] = useState(() => {
     try {
@@ -26,12 +35,52 @@ export default function InstallAdminAppModal({
   const guideCardRef = useRef(null);
   const noticeRef = useRef(null);
 
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const pathname =
+    typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')
+      ? window.location.pathname
+      : '/admin';
+  const adminUrl = origin ? `${origin}${pathname}` : '/admin';
+  const hostAndPath = typeof window !== 'undefined' ? `${window.location.host}${pathname}` : '';
+  const chromeIntentUrl =
+    isAndroid && hostAndPath
+      ? `intent://${hostAndPath}#Intent;scheme=${window.location.protocol.replace(':', '') || 'https'};package=com.android.chrome;end`
+      : '';
+
+  const checkApkFile = async (showNotice = false) => {
+    setApkStatus('checking');
+    try {
+      const res = await fetch('/ChaizAdmin.apk', { method: 'HEAD', cache: 'no-store' });
+      const contentType = String(res.headers.get('content-type') || '').toLowerCase();
+      if (res.ok && !contentType.includes('text/html')) {
+        setApkStatus('ready');
+        onRefreshApkStatus?.(true);
+        if (showNotice) {
+          setInlineNotice({
+            tone: 'success',
+            title: 'File ChaizAdmin.apk Siap Di-download!',
+            message: 'Tekan tombol Download ChaizAdmin.apk di atas untuk langsung mengunduh installer ke HP.'
+          });
+        }
+        return true;
+      }
+    } catch {}
+    setApkStatus('building');
+    onRefreshApkStatus?.(false);
+    if (showNotice) {
+      setInlineNotice({
+        tone: 'info',
+        title: 'File .APK Masih Dalam Proses Build di GitHub Actions',
+        message: 'Proses build otomatis memakan waktu ±1-2 menit setelah update. Coba tekan Cek Lagi sebentar lagi atau pakai tab Pasang via Browser (PWA).'
+      });
+    }
+    return false;
+  };
+
   useEffect(() => {
     const syncPrompt = (ev) => {
       const candidate = ev?.detail || externalDeferredPrompt || window.deferredAdminPwaPrompt || null;
-      if (candidate) {
-        setLocalPrompt(candidate);
-      }
+      if (candidate) setLocalPrompt(candidate);
     };
     const handleBeforeInstall = (e) => {
       e.preventDefault();
@@ -66,6 +115,7 @@ export default function InstallAdminAppModal({
     if (!isOpen || typeof window === 'undefined') return undefined;
     setInlineNotice(null);
     setHighlightGuide(false);
+    checkApkFile(false);
 
     const standalone =
       window.matchMedia('(display-mode: standalone)').matches ||
@@ -109,21 +159,6 @@ export default function InstallAdminAppModal({
 
   if (!isOpen) return null;
 
-  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
-  const isIos = /iPhone|iPad|iPod/i.test(ua);
-  const isAndroid = /Android/i.test(ua);
-  const isInAppBrowser = /(Instagram|FBAN|FBAV|Line|WhatsApp|TikTok|\bwv\b)/i.test(ua);
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const pathname =
-    typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')
-      ? window.location.pathname
-      : '/admin';
-  const adminUrl = origin ? `${origin}${pathname}` : '/admin';
-  const hostAndPath = typeof window !== 'undefined' ? `${window.location.host}${pathname}` : '';
-  const chromeIntentUrl =
-    isAndroid && hostAndPath
-      ? `intent://${hostAndPath}#Intent;scheme=${window.location.protocol.replace(':', '') || 'https'};package=com.android.chrome;end`
-      : '';
   const activePrompt = localPrompt || externalDeferredPrompt || (typeof window !== 'undefined' ? window.deferredAdminPwaPrompt : null);
 
   const revealFallbackGuide = (notice) => {
@@ -133,6 +168,20 @@ export default function InstallAdminAppModal({
       noticeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       guideCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }, 60);
+  };
+
+  const handleApkDownloadClick = () => {
+    try {
+      if (origin && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(adminUrl).catch(() => {});
+      }
+    } catch {}
+    setInlineNotice({
+      tone: 'success',
+      title: 'Mengunduh File ChaizAdmin.apk...',
+      message: 'Buka file ChaizAdmin.apk dari bilah unduhan HP lalu tekan Install. Link halaman Admin Anda juga disalin ke clipboard jika dibutuhkan saat membuka pertama kali.'
+    });
+    onShowToast?.('Mengunduh ChaizAdmin.apk ke perangkat Anda...', 'fa-download', 'success');
   };
 
   const handleInstallNow = async () => {
@@ -151,14 +200,14 @@ export default function InstallAdminAppModal({
           setInlineNotice({
             tone: 'info',
             title: 'Pemasangan Dibatalkan',
-            message: 'Anda dapat menekan tombol pasang lagi kapan saja atau lewat menu titik 3 browser.'
+            message: 'Anda dapat mencoba tab File APK (.APK) atau ketuk titik 3 browser.'
           });
         }
       } catch {
         revealFallbackGuide({
           tone: 'warning',
           title: 'Popup Browser Tidak Muncul Otomatis',
-          message: 'Silakan ikuti langkah cepat pasang dari menu browser di bawah ini.'
+          message: 'Gunakan tab Download File APK (.APK) di sebelah atau ikuti panduan menu browser di bawah.'
         });
       }
       setLocalPrompt(null);
@@ -172,9 +221,9 @@ export default function InstallAdminAppModal({
     if (isInAppBrowser) {
       revealFallbackGuide({
         tone: 'warning',
-        title: 'Browser WhatsApp / Sosmed Tidak Mendukung Download App',
+        title: 'Browser WhatsApp / Sosmed Membatasi Install Otomatis',
         message: isAndroid
-          ? 'Ketuk tombol "Buka di Google Chrome" di bawah, lalu pasang ChaizAdmin langsung dari Chrome.'
+          ? 'Ketuk tombol "Buka di Google Chrome" di bawah, atau download File APK (.APK) di tab sebelah.'
           : 'Salin link /admin di bawah lalu buka lewat Safari atau Google Chrome.'
       });
       return;
@@ -191,20 +240,11 @@ export default function InstallAdminAppModal({
       return;
     }
 
-    if (swState === 'root-conflict') {
-      revealFallbackGuide({
-        tone: 'warning',
-        title: 'Perlu Aktivasi Engine Khusus Admin (/admin)',
-        message: 'Tekan tombol "Aktifkan Installer & Segarkan" di bawah agar Chrome mengenali ChaizAdmin sebagai aplikasi terpisah.'
-      });
-      return;
-    }
-
     const chromeMsg =
-      'Ketuk ikon titik 3 (⋮) di pojok kanan atas Chrome -> pilih "Install aplikasi" atau "Tambahkan ke layar utama" untuk memasang ikon ChaizAdmin secara terpisah dari ChaizStore.';
+      'Jika aplikasi toko utama ChaizStore sudah terpasang di HP, Chrome menahan popup otomatis kedua. Gunakan tab Download File APK (.APK) atau ketuk titik 3 Chrome -> Tambahkan ke layar utama.';
     revealFallbackGuide({
       tone: 'info',
-      title: 'Pasang Instan via Menu Browser Chrome',
+      title: 'Gunakan File APK (.APK) atau Menu Browser Chrome',
       message: chromeMsg
     });
     onShowToast?.(chromeMsg, 'fa-circle-info', 'info');
@@ -259,7 +299,7 @@ export default function InstallAdminAppModal({
         }
         onShowToast?.('Notifikasi sistem HP berhasil diaktifkan!', 'fa-bell', 'success');
       } else if (perm === 'denied') {
-        onShowToast?.('Izin notifikasi diblokir. Aktifkan lewat Setelan Situs di browser HP.', 'fa-bell-slash', 'warning');
+        onShowToast?.('Izin notifikasi diblokir. Aktifkan lewat Setelan Izin Situs di browser HP.', 'fa-bell-slash', 'warning');
       }
     } catch {
       onShowToast?.('Gagal mengaktifkan notifikasi di browser ini.', 'fa-triangle-exclamation', 'warning');
@@ -305,83 +345,204 @@ export default function InstallAdminAppModal({
         </div>
 
         <div className="admin-modal-body admin-install-modal-body">
-          {isInAppBrowser && (
-            <div className="admin-install-alert-box">
-              <i className="fa-solid fa-triangle-exclamation"></i>
-              <div>
-                <strong>Dibuka dari browser dalam aplikasi (WA/IG/TikTok)</strong>
-                <p>Pemasangan aplikasi tidak tersedia di browser mini WA/IG. Buka halaman ini di Google Chrome atau Safari.</p>
-                {chromeIntentUrl && (
-                  <a href={chromeIntentUrl} className="admin-install-open-chrome-btn">
-                    <i className="fa-brands fa-chrome"></i>
-                    <span>Buka di Google Chrome Sekarang</span>
-                  </a>
-                )}
-              </div>
-            </div>
-          )}
+          {/* Tab Switcher: Download APK Android vs Pasang Browser (PWA) */}
+          <div className="admin-install-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'apk'}
+              className={`admin-install-tab-btn ${activeTab === 'apk' ? 'is-active' : ''}`}
+              onClick={() => {
+                setActiveTab('apk');
+                setInlineNotice(null);
+              }}
+            >
+              <i className="fa-brands fa-android"></i>
+              <span>File APK (.APK)</span>
+            </button>
 
-          {swState === 'root-conflict' && !isInstalled && (
-            <div className="admin-install-alert-box">
-              <i className="fa-solid fa-arrows-rotate"></i>
-              <div>
-                <strong>Engine ChaizAdmin Perlu Disegarkan 1x</strong>
-                <p>Browser masih memakai cache halaman toko lama. Tekan tombol di bawah agar installer ChaizAdmin aktif.</p>
-                <button
-                  type="button"
-                  className="admin-install-sw-fix-btn"
-                  onClick={handleRepairAndReload}
-                >
-                  <i className="fa-solid fa-bolt"></i>
-                  <span>Aktifkan Installer &amp; Muat Ulang</span>
-                </button>
-              </div>
-            </div>
-          )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'pwa'}
+              className={`admin-install-tab-btn ${activeTab === 'pwa' ? 'is-active' : ''}`}
+              onClick={() => {
+                setActiveTab('pwa');
+                setInlineNotice(null);
+              }}
+            >
+              <i className="fa-solid fa-mobile-screen-button"></i>
+              <span>Pasang Browser (PWA)</span>
+            </button>
+          </div>
 
           <div className="admin-install-perks-grid">
             <div className="admin-install-perk-item">
               <i className="fa-solid fa-layer-group"></i>
               <div>
                 <strong>Terpisah dari Toko</strong>
-                <small>Ikon &amp; shortcut sendiri khusus Admin</small>
+                <small>Ikon &amp; aplikasi khusus Admin</small>
               </div>
             </div>
             <div className="admin-install-perk-item">
               <i className="fa-solid fa-bolt"></i>
               <div>
-                <strong>Shortcut Cepat</strong>
-                <small>Tahan ikon: Pesanan, Chat, Deposit</small>
+                <strong>Fullscreen Admin</strong>
+                <small>Tanpa address bar, cepat &amp; ringan</small>
               </div>
             </div>
             <div className="admin-install-perk-item">
-              <i className="fa-solid fa-maximize"></i>
+              <i className="fa-solid fa-volume-high"></i>
               <div>
-                <strong>Layar Penuh HP</strong>
-                <small>Tanpa address bar, hemat memori</small>
+                <strong>Bel &amp; Notif Realtime</strong>
+                <small>Order masuk &amp; chat langsung bunyi</small>
               </div>
             </div>
           </div>
 
-          <button
-            type="button"
-            className={`admin-install-primary-btn ${isInstalled ? 'is-installed' : ''}`}
-            onClick={handleInstallNow}
-            disabled={isInstalled}
-          >
-            <i className={`fa-solid ${isInstalled ? 'fa-circle-check' : 'fa-download'}`}></i>
-            <span>
-              {isInstalled
-                ? 'Aplikasi ChaizAdmin Sudah Terpasang di Perangkat Ini'
-                : activePrompt
-                ? 'Download & Pasang ChaizAdmin Sekarang'
-                : isIos
-                ? 'Cara Pasang di iPhone (Safari)'
-                : 'Pasang ChaizAdmin ke Layar Utama HP'}
-            </span>
-          </button>
+          {activeTab === 'apk' && (
+            <>
+              {apkStatus === 'ready' ? (
+                <a
+                  href="/ChaizAdmin.apk"
+                  download="ChaizAdmin.apk"
+                  onClick={handleApkDownloadClick}
+                  className="admin-install-primary-btn"
+                >
+                  <i className="fa-solid fa-file-arrow-down"></i>
+                  <span>Download ChaizAdmin.apk Sekarang</span>
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  className="admin-install-primary-btn"
+                  onClick={() => checkApkFile(true)}
+                  disabled={apkStatus === 'checking'}
+                >
+                  <i className={`fa-solid ${apkStatus === 'checking' ? 'fa-spinner fa-spin' : 'fa-arrows-rotate'}`}></i>
+                  <span>
+                    {apkStatus === 'checking'
+                      ? 'Mengecek File ChaizAdmin.apk...'
+                      : 'Cek & Download ChaizAdmin.apk'}
+                  </span>
+                </button>
+              )}
 
-          {inlineNotice && (
+              <div className="admin-install-guide-card">
+                <div className="admin-install-guide-title">
+                  <i className="fa-brands fa-android text-emerald"></i>
+                  <span>Cara Install File ChaizAdmin.apk di HP Android</span>
+                </div>
+                <ul>
+                  <li>
+                    Tekan <strong>Download ChaizAdmin.apk Sekarang</strong> — file otomatis ter-download ke folder <em>Download</em> HP Anda.
+                  </li>
+                  <li>
+                    Buka file tersebut lalu pilih <strong>Install</strong> (jika diminta Chrome, izinkan <em>"Pasang dari sumber ini"</em>).
+                  </li>
+                  <li>
+                    Aplikasi <strong>ChaizAdmin</strong> berdiri sendiri dan tidak bentrok meski aplikasi <strong>ChaizStore</strong> sudah terpasang di HP yang sama.
+                  </li>
+                </ul>
+              </div>
+            </>
+          )}
+
+          {activeTab === 'pwa' && (
+            <>
+              {isInAppBrowser && (
+                <div className="admin-install-alert-box">
+                  <i className="fa-solid fa-triangle-exclamation"></i>
+                  <div>
+                    <strong>Dibuka dari browser dalam aplikasi (WA/IG/TikTok)</strong>
+                    <p>Gunakan tab <strong>File APK (.APK)</strong> atau buka halaman ini di Google Chrome / Safari.</p>
+                    {chromeIntentUrl && (
+                      <a href={chromeIntentUrl} className="admin-install-open-chrome-btn">
+                        <i className="fa-brands fa-chrome"></i>
+                        <span>Buka di Google Chrome Sekarang</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {swState === 'root-conflict' && !isInstalled && (
+                <div className="admin-install-alert-box">
+                  <i className="fa-solid fa-arrows-rotate"></i>
+                  <div>
+                    <strong>Engine ChaizAdmin Perlu Disegarkan 1x</strong>
+                    <p>Browser masih memakai cache halaman toko lama. Tekan tombol di bawah agar installer ChaizAdmin aktif.</p>
+                    <button
+                      type="button"
+                      className="admin-install-sw-fix-btn"
+                      onClick={handleRepairAndReload}
+                    >
+                      <i className="fa-solid fa-bolt"></i>
+                      <span>Aktifkan Installer &amp; Muat Ulang</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="button"
+                className={`admin-install-primary-btn ${isInstalled ? 'is-installed' : ''}`}
+                onClick={handleInstallNow}
+                disabled={isInstalled}
+              >
+                <i className={`fa-solid ${isInstalled ? 'fa-circle-check' : 'fa-download'}`}></i>
+                <span>
+                  {isInstalled
+                    ? 'Aplikasi ChaizAdmin Sudah Terpasang di Perangkat Ini'
+                    : activePrompt
+                    ? 'Pasang ChaizAdmin Sekarang'
+                    : isIos
+                    ? 'Cara Pasang di iPhone (Safari)'
+                    : 'Pasang ChaizAdmin via Chrome'}
+                </span>
+              </button>
+
+              {inlineNotice && (
+                <div ref={noticeRef} className={`admin-install-inline-notice is-${inlineNotice.tone || 'info'}`}>
+                  <i
+                    className={`fa-solid ${
+                      inlineNotice.tone === 'success'
+                        ? 'fa-circle-check'
+                        : inlineNotice.tone === 'warning'
+                        ? 'fa-triangle-exclamation'
+                        : 'fa-circle-info'
+                    }`}
+                  ></i>
+                  <div>
+                    <strong>{inlineNotice.title}</strong>
+                    <p>{inlineNotice.message}</p>
+                  </div>
+                </div>
+              )}
+
+              <div
+                ref={guideCardRef}
+                className={`admin-install-guide-card ${highlightGuide ? 'is-highlighted' : ''}`}
+              >
+                <div className="admin-install-guide-title">
+                  <i className="fa-solid fa-book-open"></i>
+                  <span>Panduan Pasang di HP (iPhone &amp; Android)</span>
+                </div>
+                <ul>
+                  <li>
+                    <strong>Android (Chrome / Edge):</strong> Ketuk ikon titik 3 (⋮) kanan atas &rarr; pilih{' '}
+                    <em>"Install aplikasi"</em> atau <em>"Tambahkan ke layar utama"</em> &rarr; ketuk <strong>Install</strong>.
+                  </li>
+                  <li>
+                    <strong>iPhone / iPad (Safari):</strong> Ketuk tombol <em>Bagikan (Share)</em> di bawah &rarr; pilih{' '}
+                    <em>"Tambah ke Layar Utama"</em> &rarr; beri nama <strong>ChaizAdmin</strong> &rarr; ketuk <strong>Tambah</strong>.
+                  </li>
+                </ul>
+              </div>
+            </>
+          )}
+
+          {activeTab === 'apk' && inlineNotice && (
             <div ref={noticeRef} className={`admin-install-inline-notice is-${inlineNotice.tone || 'info'}`}>
               <i
                 className={`fa-solid ${
@@ -395,16 +556,6 @@ export default function InstallAdminAppModal({
               <div>
                 <strong>{inlineNotice.title}</strong>
                 <p>{inlineNotice.message}</p>
-                {!activePrompt && !isIos && !isInAppBrowser && (
-                  <button
-                    type="button"
-                    className="admin-install-sw-fix-btn"
-                    onClick={handleRepairAndReload}
-                  >
-                    <i className="fa-solid fa-arrows-rotate"></i>
-                    <span>Muat Ulang Halaman / Cek Prompt Lagi</span>
-                  </button>
-                )}
               </div>
             </div>
           )}
@@ -430,26 +581,6 @@ export default function InstallAdminAppModal({
               <i className={`fa-solid ${notifPermission === 'granted' ? 'fa-vial-circle-check' : 'fa-bell'}`}></i>
               <span>{notifPermission === 'granted' ? 'Tes Notif' : 'Aktifkan'}</span>
             </button>
-          </div>
-
-          <div
-            ref={guideCardRef}
-            className={`admin-install-guide-card ${highlightGuide ? 'is-highlighted' : ''}`}
-          >
-            <div className="admin-install-guide-title">
-              <i className="fa-solid fa-book-open"></i>
-              <span>Panduan Pasang di HP (Gratis &amp; Instan)</span>
-            </div>
-            <ul>
-              <li>
-                <strong>Android (Chrome / Edge):</strong> Ketuk ikon titik 3 (⋮) kanan atas &rarr; pilih{' '}
-                <em>"Install aplikasi"</em> atau <em>"Tambahkan ke layar utama"</em> &rarr; ketuk <strong>Install</strong>.
-              </li>
-              <li>
-                <strong>iPhone / iPad (Safari):</strong> Ketuk tombol <em>Bagikan (Share)</em> di bawah &rarr; pilih{' '}
-                <em>"Tambah ke Layar Utama"</em> &rarr; beri nama <strong>ChaizAdmin</strong> &rarr; ketuk <strong>Tambah</strong>.
-              </li>
-            </ul>
           </div>
 
           <div className="admin-install-link-row">
