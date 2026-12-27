@@ -604,11 +604,13 @@ export function subscribeSellerOrdersSocket({ onOrderIncoming, onOrderUpdated, o
     if (payload && typeof onProductUpdated === 'function') onProductUpdated(payload);
   };
 
+  socket.on('seller:order_incoming', incHandler);
   socket.on('order:incoming', incHandler);
   socket.on('order:updated', updHandler);
   socket.on('seller:product_updated', prodHandler);
 
   return () => {
+    socket.off('seller:order_incoming', incHandler);
     socket.off('order:incoming', incHandler);
     socket.off('order:updated', updHandler);
     socket.off('seller:product_updated', prodHandler);

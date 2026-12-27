@@ -248,8 +248,21 @@ export async function deleteTransactionProofInSql(id) {
 }
 
 /**
- * 6. Bersihkan Seluruh Transaksi di Database Server
+ * 6. Hapus Satu Transaksi / Bersihkan Seluruh Transaksi di Database Server
  */
+export async function deleteTransactionInSql(id) {
+  if (!id) return false;
+  const baseUrl = getSqlApiBaseUrl();
+  try {
+    const res = await fetch(`${baseUrl}/api/transactions/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    });
+    return res.ok;
+  } catch (err) {
+    return false;
+  }
+}
+
 export async function clearAllTransactionsInSql() {
   const baseUrl = getSqlApiBaseUrl();
   try {

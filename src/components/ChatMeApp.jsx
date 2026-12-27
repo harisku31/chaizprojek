@@ -38,6 +38,7 @@ import {
 import { formatChatListTimestamp, formatChatTimeHHMM, groupMessagesByDate } from '../utils/transactionChats';
 import { formatCsMarkdown } from '../utils/format';
 import { playUserNoticeSound } from '../utils/audioNotification';
+import { listenToFirebase } from '../utils/firebase';
 import { CS_GEMINI_CONFIG } from '../data/config';
 import { getDatabaseProducts } from '../utils/productDatabase';
 import { buildSmartCsLocalReply } from '../utils/csSmartReply';
@@ -90,6 +91,7 @@ export default function ChatMeApp() {
   const [draftThread, setDraftThread] = useState(null);
   const [selectedKey, setSelectedKey] = useState(''); // '' | 'cs_chaiz' | 'dev_admin' | 'seller_orders' | threadId
   const [searchQuery, setSearchQuery] = useState('');
+  const [mobileInboxTab, setMobileInboxTab] = useState('all'); // 'all' | 'unread' | 'peers' | 'support'
 
   // Pesan ruangan aktif (Developer Admin / Customer <-> Seller)
   const [roomMessages, setRoomMessages] = useState([]);
@@ -107,6 +109,7 @@ export default function ChatMeApp() {
   const [pendingSelectAfterLogin, setPendingSelectAfterLogin] = useState(null);
   const [toasts, setToasts] = useState([]);
 
+  const messagesContainerRef = useRef(null);
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
 
@@ -167,18 +170,31 @@ export default function ChatMeApp() {
       return undefined;
     }
     refreshSellerOrders(true);
-    const unsubSellerOrders = subscribeSellerOrdersSocket({
-      onOrderIncoming: (newTrx) => {
-        const myId = String(sellerStore.id || '').trim();
-        const myName = String(sellerStore.storeName || '').trim().toLowerCase();
-        const isMine =
-          (newTrx?.sellerId && String(newTrx.sellerId).trim() === myId) ||
-          (myName && String(newTrx?.sellerStoreName || '').trim().toLowerCase() === myName);
-        if (!isMine) return;
-        setSellerOrders((prev) => (prev.some((o) => o && o.id === newTrx.id) ? prev : [newTrx, ...prev]));
+
+    const isOrderForMyStore = (trx) => {
+      if (!trx) return false;
+      const myIds = new Set(
+        [sellerStore.id, sellerStore.userId, authUser?.id].filter(Boolean).map((x) => String(x).trim())
+      );
+      const myName = String(sellerStore.storeName || '').trim().toLowerCase();
+      return (
+        (trx.sellerId && myIds.has(String(trx.sellerId).trim())) ||
+        (myName && String(trx.sellerStoreName || '').trim().toLowerCase() === myName)
+      );
+    };
+
+    const handleIncomingOrder = (newTrx) => {
+      if (!newTrx?.id || !isOrderForMyStore(newTrx)) return;
+      setSellerOrders((prev) => {
+        if (prev.some((o) => o && o.id === newTrx.id)) return prev;
         playUserNoticeSound();
         showToast(`🔔 Pesanan masuk baru #${newTrx.id}: ${newTrx.productName}!`, 'fa-bell text-warning');
-      },
+        return [newTrx, ...prev];
+      });
+    };
+
+    const unsubSellerOrders = subscribeSellerOrdersSocket({
+      onOrderIncoming: handleIncomingOrder,
       onOrderUpdated: (updated) => {
         if (!updated?.id) return;
         setSellerOrders((prev) =>
@@ -191,8 +207,66 @@ export default function ChatMeApp() {
         setSellerProducts(getSellerProducts(sellerStore.id));
       }
     });
-    return () => unsubSellerOrders?.();
-  }, [isSeller, sellerStore?.id, sellerStore?.storeName]);
+
+    const handleCustomTrx = (e) => {
+      const type = e?.detail?.type;
+      const newTrx = e?.detail?.data?.newTrx || e?.detail?.newTrx;
+      if (type === 'NEW_TRANSACTION' && newTrx) {
+        handleIncomingOrder(newTrx);
+      } else {
+        refreshSellerOrders(false);
+      }
+    };
+    window.addEventListener('chaiz_trx_updated', handleCustomTrx);
+
+    const handleStorage = (e) => {
+      if (e?.key === 'chaiz_transactions') refreshSellerOrders(false);
+    };
+    window.addEventListener('storage', handleStorage);
+
+    let bc = null;
+    try {
+      if ('BroadcastChannel' in window) {
+        bc = new BroadcastChannel('chaiz_admin_sync');
+        bc.onmessage = (ev) => {
+          const type = ev.data?.type;
+          if (type === 'NEW_TRANSACTION') {
+            const newTrx = ev.data?.data?.newTrx || ev.data?.newTrx;
+            if (newTrx) handleIncomingOrder(newTrx);
+            else refreshSellerOrders(false);
+          } else if (type === 'TRANSACTION_FULFILLED' || type === 'TRANSACTION_REJECTED' || type === 'TRANSACTION_RATED') {
+            refreshSellerOrders(false);
+          }
+        };
+      }
+    } catch {}
+
+    const unsubFirebaseTrx = listenToFirebase('transactions', (cloudData) => {
+      if (!cloudData || typeof cloudData !== 'object') return;
+      const arr = (Array.isArray(cloudData) ? cloudData : Object.values(cloudData))
+        .filter((t) => t && t.id && isOrderForMyStore(t))
+        .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+      setSellerOrders((prev) => {
+        if (prev.length > 0) {
+          const prevIds = new Set(prev.map((p) => p?.id).filter(Boolean));
+          const brandNew = arr.find((o) => !prevIds.has(o.id) && o.status === 'processing');
+          if (brandNew) {
+            playUserNoticeSound();
+            showToast(`🔔 Pesanan masuk baru #${brandNew.id}: ${brandNew.productName}!`, 'fa-bell text-warning');
+          }
+        }
+        return arr;
+      });
+    });
+
+    return () => {
+      unsubSellerOrders?.();
+      unsubFirebaseTrx?.();
+      window.removeEventListener('chaiz_trx_updated', handleCustomTrx);
+      window.removeEventListener('storage', handleStorage);
+      if (bc) bc.close();
+    };
+  }, [isSeller, sellerStore?.id, sellerStore?.userId, sellerStore?.storeName, authUser?.id]);
 
   // Reload riwayat CS AI ketika user berganti
   useEffect(() => {
@@ -450,13 +524,18 @@ export default function ChatMeApp() {
     });
 
     setSecurityAlert('');
-    setTimeout(() => inputRef.current?.focus(), 80);
+    if (typeof window !== 'undefined' && window.innerWidth > 768) {
+      setTimeout(() => inputRef.current?.focus(), 80);
+    }
     return () => unsubRoom?.();
   }, [activeThreadId, authUser?.id, selectedKey]);
 
-  // Auto-scroll ke pesan terbaru
+  // Auto-scroll ke pesan terbaru di dalam kontainer pesan saja (tanpa menggeser header)
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = messagesContainerRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
   }, [roomMessages, csMessages, isCsTyping, selectedKey]);
 
   const handleSelectContact = (key) => {
@@ -749,10 +828,35 @@ export default function ChatMeApp() {
     [isSeller, sellerOrders]
   );
 
+  const totalDirectUnread = useMemo(() => {
+    const devUnread = Number(devThreadObj?.unreadByCustomer) || 0;
+    const peersUnread = peerThreads.reduce((sum, t) => sum + (Number(t?.peerUnreadCount) || 0), 0);
+    return devUnread + peersUnread;
+  }, [devThreadObj, peerThreads]);
+
+  const mobileShellModeClass =
+    selectedKey === 'seller_orders' && isSeller
+      ? 'in-mobile-orders'
+      : selectedKey
+      ? 'in-mobile-room'
+      : 'in-mobile-inbox';
+
   const lastCsMsg = csMessages[csMessages.length - 1];
 
+  const showSupportContacts = mobileInboxTab === 'all' || mobileInboxTab === 'support' || (mobileInboxTab === 'unread' && Number(devThreadObj?.unreadByCustomer) > 0);
+  const showCsContact = mobileInboxTab === 'all' || mobileInboxTab === 'support';
+  const showDevContact = mobileInboxTab === 'all' || mobileInboxTab === 'support' || (mobileInboxTab === 'unread' && Number(devThreadObj?.unreadByCustomer) > 0);
+  const showSellerOrdersCard = isSeller && (mobileInboxTab === 'all' || (mobileInboxTab === 'unread' && pendingSellerOrdersCount > 0));
+  const displayedPeers = useMemo(() => {
+    if (mobileInboxTab === 'support') return [];
+    if (mobileInboxTab === 'unread') {
+      return filteredPeers.filter((t) => Number(t?.peerUnreadCount) > 0);
+    }
+    return filteredPeers;
+  }, [filteredPeers, mobileInboxTab]);
+
   return (
-    <div className={`chatme-shell ${isSeller ? 'theme-seller-orange' : 'theme-buyer-blue'}`} data-theme={theme}>
+    <div className={`chatme-shell ${isSeller ? 'theme-seller-orange' : 'theme-buyer-blue'} ${mobileShellModeClass}`} data-theme={theme}>
       {/* Top Bar ChatMe */}
       <header className="chatme-topbar">
         <div className="chatme-topbar-left">
@@ -763,7 +867,7 @@ export default function ChatMeApp() {
                 <strong>ChatMe</strong>
                 <span className={`chatme-role-pill ${isSeller ? 'is-orange' : 'is-blue'}`}>
                   <i className={`fa-solid ${isSeller ? 'fa-store' : 'fa-comments'}`}></i>
-                  {isSeller ? `Seller • ${sellerStore.storeName}` : 'Pelanggan'}
+                  <span className="chatme-role-text">{isSeller ? `Seller • ${sellerStore.storeName}` : 'Pelanggan'}</span>
                 </span>
               </div>
               <small>ChaizStore Direct Messenger</small>
@@ -803,7 +907,7 @@ export default function ChatMeApp() {
           {!authUser && (
             <button
               type="button"
-              className="chatme-top-btn"
+              className="chatme-top-btn is-login-cta"
               onClick={() => setIsLoginOpen(true)}
               title="Masuk akun untuk chat langsung"
             >
@@ -811,7 +915,7 @@ export default function ChatMeApp() {
               <span>Masuk Akun</span>
             </button>
           )}
-          <a href="/" className="chatme-top-btn">
+          <a href="/" className="chatme-top-btn is-home-btn">
             <i className="fa-solid fa-arrow-left"></i>
             <span>Beranda</span>
           </a>
@@ -831,11 +935,58 @@ export default function ChatMeApp() {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="chatme-search-clear"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Hapus pencarian"
+                >
+                  <i className="fa-solid fa-xmark"></i>
+                </button>
+              )}
+            </div>
+
+            {/* Filter Tab Khusus Layar Hape (<= 768px) */}
+            <div className="chatme-mobile-filter-bar" role="tablist" aria-label="Filter Kontak">
+              <button
+                type="button"
+                className={`chatme-mfilter-pill ${mobileInboxTab === 'all' ? 'active' : ''}`}
+                onClick={() => setMobileInboxTab('all')}
+              >
+                <span>Semua</span>
+              </button>
+              <button
+                type="button"
+                className={`chatme-mfilter-pill ${mobileInboxTab === 'unread' ? 'active' : ''}`}
+                onClick={() => setMobileInboxTab('unread')}
+              >
+                <span>Belum Dibaca</span>
+                {(totalDirectUnread + pendingSellerOrdersCount) > 0 && (
+                  <strong className="chatme-mfilter-badge">{totalDirectUnread + (isSeller ? pendingSellerOrdersCount : 0)}</strong>
+                )}
+              </button>
+              <button
+                type="button"
+                className={`chatme-mfilter-pill ${mobileInboxTab === 'peers' ? 'active' : ''}`}
+                onClick={() => setMobileInboxTab('peers')}
+              >
+                <span>{isSeller ? 'Pembeli' : 'Toko Seller'}</span>
+                {peerThreads.length > 0 && <strong className="chatme-mfilter-badge is-subtle">{peerThreads.length}</strong>}
+              </button>
+              <button
+                type="button"
+                className={`chatme-mfilter-pill ${mobileInboxTab === 'support' ? 'active' : ''}`}
+                onClick={() => setMobileInboxTab('support')}
+              >
+                <span>CS &amp; Admin</span>
+              </button>
             </div>
           </div>
 
           <div className="chatme-contact-list">
             {/* KONTAK 1 (UTAMA): CS CHAIZ */}
+            {showCsContact && (
             <button
               type="button"
               className={`chatme-contact-item ${selectedKey === 'cs_chaiz' ? 'active' : ''}`}
@@ -861,8 +1012,10 @@ export default function ChatMeApp() {
                 </div>
               </div>
             </button>
+            )}
 
             {/* KONTAK 2: DEVELOPER ADMIN */}
+            {showDevContact && (
             <button
               type="button"
               className={`chatme-contact-item ${selectedKey === 'dev_admin' ? 'active' : ''}`}
@@ -890,9 +1043,10 @@ export default function ChatMeApp() {
                 </div>
               </div>
             </button>
+            )}
 
             {/* KHUSUS SELLER ONLY: PESANAN MASUK WARNA OREN (SAMA SEPERTI ADMIN) */}
-            {isSeller && (
+            {showSellerOrdersCard && (
               <button
                 type="button"
                 className={`chatme-contact-item is-seller-orders-item ${selectedKey === 'seller_orders' ? 'active' : ''}`}
@@ -923,69 +1077,75 @@ export default function ChatMeApp() {
             )}
 
             {/* SEKSI 3: KONTAK CUSTOMER / TOKO SELLER (KOSONG SAMPAI ADA CHAT) */}
-            <div className="chatme-section-divider">
-              <span>{isSeller ? 'Chat Pelanggan & Toko' : 'Chat Toko Seller'}</span>
-              {peerThreads.length > 0 && <strong>{peerThreads.length}</strong>}
-            </div>
+            {mobileInboxTab !== 'support' && (
+              <>
+                <div className="chatme-section-divider">
+                  <span>{isSeller ? 'Chat Pelanggan & Toko' : 'Chat Toko Seller'}</span>
+                  {displayedPeers.length > 0 && <strong>{displayedPeers.length}</strong>}
+                </div>
 
-            {filteredPeers.length === 0 ? (
-              <div className="chatme-empty-peers">
-                <i className="fa-regular fa-comments"></i>
-                <p>
-                  {searchQuery
-                    ? 'Tidak ada kontak yang cocok.'
-                    : isSeller
-                    ? 'Belum ada chat dari customer. Saat customer menghubungi toko Anda, @username mereka otomatis muncul di sini.'
-                    : 'Belum ada chat dengan toko seller. Buka produk seller lalu klik "Chat Toko" untuk mulai percakapan.'}
-                </p>
-              </div>
-            ) : (
-              filteredPeers.map((t) => {
-                const amSellerSide = t.viewerRole === 'seller';
-                const contactLabel = amSellerSide ? t.customerUsernameLabel : t.sellerStoreName;
-                const isBlueCheck = amSellerSide ? Boolean(t.customerIsBlue) : Boolean(t.sellerIsBlue);
-                const unread = Number(t.peerUnreadCount) || 0;
-                const peerStoreAvatar = !amSellerSide && t.sellerId ? getAllStoresLocal()?.[t.sellerId]?.avatar : '';
-                const validPeerLogo = isValidPhotoUrl(peerStoreAvatar) ? peerStoreAvatar : '';
+                {displayedPeers.length === 0 ? (
+                  <div className="chatme-empty-peers">
+                    <i className="fa-regular fa-comments"></i>
+                    <p>
+                      {mobileInboxTab === 'unread'
+                        ? 'Semua pesan sudah terbaca!'
+                        : searchQuery
+                        ? 'Tidak ada kontak yang cocok.'
+                        : isSeller
+                        ? 'Belum ada chat dari customer. Saat customer menghubungi toko Anda, @username mereka otomatis muncul di sini.'
+                        : 'Belum ada chat dengan toko seller. Buka produk seller lalu klik "Chat Toko" untuk mulai percakapan.'}
+                    </p>
+                  </div>
+                ) : (
+                  displayedPeers.map((t) => {
+                    const amSellerSide = t.viewerRole === 'seller';
+                    const contactLabel = amSellerSide ? t.customerUsernameLabel : t.sellerStoreName;
+                    const isBlueCheck = amSellerSide ? Boolean(t.customerIsBlue) : Boolean(t.sellerIsBlue);
+                    const unread = Number(t.peerUnreadCount) || 0;
+                    const peerStoreAvatar = !amSellerSide && t.sellerId ? getAllStoresLocal()?.[t.sellerId]?.avatar : '';
+                    const validPeerLogo = isValidPhotoUrl(peerStoreAvatar) ? peerStoreAvatar : '';
 
-                return (
-                  <button
-                    key={t.threadId}
-                    type="button"
-                    className={`chatme-contact-item ${selectedKey === t.threadId ? 'active' : ''}`}
-                    onClick={() => handleSelectContact(t.threadId)}
-                  >
-                    <div className={`chatme-avatar ${amSellerSide ? 'is-buyer' : validPeerLogo ? 'is-seller is-logo' : 'is-seller'}`}>
-                      {validPeerLogo ? (
-                        <img src={validPeerLogo} alt={contactLabel} className="chatme-avatar-img" referrerPolicy="no-referrer" />
-                      ) : (
-                        <i className={`fa-solid ${amSellerSide ? 'fa-user' : 'fa-store'}`}></i>
-                      )}
-                    </div>
-                    <div className="chatme-contact-body">
-                      <div className="chatme-contact-top">
-                        <span className="chatme-contact-name">
-                          {contactLabel}{' '}
-                          <i
-                            className={`fa-solid fa-circle-check verified-check-icon ${
-                              isBlueCheck ? 'is-blue' : 'is-green'
-                            }`}
-                          ></i>
-                        </span>
-                        <span className="chatme-contact-time">
-                          {t.lastMessageAt ? formatChatListTimestamp(t.lastMessageAt) : ''}
-                        </span>
-                      </div>
-                      <div className="chatme-contact-bottom">
-                        <span className="chatme-contact-preview">
-                          {t.lastMessage || (t.lastProductName ? `Tanya: ${t.lastProductName}` : 'Mulai percakapan...')}
-                        </span>
-                        {unread > 0 && <span className="chatme-unread-pill">{unread}</span>}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })
+                    return (
+                      <button
+                        key={t.threadId}
+                        type="button"
+                        className={`chatme-contact-item ${selectedKey === t.threadId ? 'active' : ''}`}
+                        onClick={() => handleSelectContact(t.threadId)}
+                      >
+                        <div className={`chatme-avatar ${amSellerSide ? 'is-buyer' : validPeerLogo ? 'is-seller is-logo' : 'is-seller'}`}>
+                          {validPeerLogo ? (
+                            <img src={validPeerLogo} alt={contactLabel} className="chatme-avatar-img" referrerPolicy="no-referrer" />
+                          ) : (
+                            <i className={`fa-solid ${amSellerSide ? 'fa-user' : 'fa-store'}`}></i>
+                          )}
+                        </div>
+                        <div className="chatme-contact-body">
+                          <div className="chatme-contact-top">
+                            <span className="chatme-contact-name">
+                              {contactLabel}{' '}
+                              <i
+                                className={`fa-solid fa-circle-check verified-check-icon ${
+                                  isBlueCheck ? 'is-blue' : 'is-green'
+                                }`}
+                              ></i>
+                            </span>
+                            <span className="chatme-contact-time">
+                              {t.lastMessageAt ? formatChatListTimestamp(t.lastMessageAt) : ''}
+                            </span>
+                          </div>
+                          <div className="chatme-contact-bottom">
+                            <span className="chatme-contact-preview">
+                              {t.lastMessage || (t.lastProductName ? `Tanya: ${t.lastProductName}` : 'Mulai percakapan...')}
+                            </span>
+                            {unread > 0 && <span className="chatme-unread-pill">{unread}</span>}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </>
             )}
           </div>
         </aside>
@@ -1012,6 +1172,17 @@ export default function ChatMeApp() {
                     <span className="chatme-seller-orders-chip">Khusus Seller</span>
                   </strong>
                   <span>Kelola &amp; kirim akun pesanan (sama seperti fitur Pesanan Masuk Admin)</span>
+                </div>
+                <div className="chatme-room-mobile-actions">
+                  <button
+                    type="button"
+                    className="chatme-room-icon-btn"
+                    onClick={() => refreshSellerOrders(true)}
+                    title="Segarkan Pesanan"
+                    aria-label="Segarkan Pesanan"
+                  >
+                    <i className={`fa-solid fa-arrows-rotate ${isLoadingSellerOrders ? 'fa-spin' : ''}`}></i>
+                  </button>
                 </div>
               </div>
 
@@ -1078,10 +1249,24 @@ export default function ChatMeApp() {
                   </strong>
                   <span>{activeHeaderInfo.sub}</span>
                 </div>
+                <div className="chatme-room-mobile-actions">
+                  <button
+                    type="button"
+                    className="chatme-room-icon-btn"
+                    onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+                    title="Ubah Tema"
+                    aria-label="Ubah Tema"
+                  >
+                    <i className={`fa-solid ${theme === 'dark' ? 'fa-sun' : 'fa-moon'}`}></i>
+                  </button>
+                  <a href="/" className="chatme-room-icon-btn" title="Beranda Toko" aria-label="Beranda">
+                    <i className="fa-solid fa-house"></i>
+                  </a>
+                </div>
               </div>
 
               {/* Area Pesan */}
-              <div className="chatme-messages-scroll">
+              <div className="chatme-messages-scroll" ref={messagesContainerRef}>
                 {selectedKey !== 'cs_chaiz' && (
                   <div className="chatme-security-banner">
                     <i className="fa-solid fa-shield-halved"></i>
@@ -1189,6 +1374,82 @@ export default function ChatMeApp() {
           )}
         </main>
       </div>
+
+      {/* Bottom Navigation Khusus Layar Hape (tampil di Inbox & Pesanan Masuk Seller, disembunyikan saat mengetik di ruang chat) */}
+      <nav className="chatme-mobile-bottom-nav" aria-label="Navigasi ChatMe HP">
+        <button
+          type="button"
+          className={`chatme-mbnav-item ${!selectedKey ? 'active' : ''}`}
+          onClick={() => setSelectedKey('')}
+        >
+          <span className="chatme-mbnav-icon">
+            <i className="fa-solid fa-comments"></i>
+            {totalDirectUnread > 0 && (
+              <span className="chatme-mbnav-badge">{totalDirectUnread > 99 ? '99+' : totalDirectUnread}</span>
+            )}
+          </span>
+          <span>Chat</span>
+        </button>
+
+        {isSeller ? (
+          <button
+            type="button"
+            className={`chatme-mbnav-item is-seller-orders ${selectedKey === 'seller_orders' ? 'active' : ''}`}
+            onClick={() => handleSelectContact('seller_orders')}
+          >
+            <span className="chatme-mbnav-icon">
+              <i className="fa-solid fa-inbox"></i>
+              {pendingSellerOrdersCount > 0 && (
+                <span className="chatme-mbnav-badge is-orange">
+                  {pendingSellerOrdersCount > 99 ? '99+' : pendingSellerOrdersCount}
+                </span>
+              )}
+            </span>
+            <span>Pesanan</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            className={`chatme-mbnav-item ${selectedKey === 'cs_chaiz' ? 'active' : ''}`}
+            onClick={() => handleSelectContact('cs_chaiz')}
+          >
+            <span className="chatme-mbnav-icon">
+              <i className="fa-solid fa-headset"></i>
+            </span>
+            <span>CS AI</span>
+          </button>
+        )}
+
+        {isSeller ? (
+          <a href={getSellerPortalUrl()} className="chatme-mbnav-item">
+            <span className="chatme-mbnav-icon">
+              <i className="fa-solid fa-store"></i>
+            </span>
+            <span>Toko Saya</span>
+          </a>
+        ) : (
+          <button
+            type="button"
+            className={`chatme-mbnav-item ${selectedKey === 'dev_admin' ? 'active' : ''}`}
+            onClick={() => handleSelectContact('dev_admin')}
+          >
+            <span className="chatme-mbnav-icon">
+              <i className="fa-solid fa-user-shield"></i>
+              {Number(devThreadObj?.unreadByCustomer) > 0 && (
+                <span className="chatme-mbnav-badge">{devThreadObj.unreadByCustomer}</span>
+              )}
+            </span>
+            <span>Admin</span>
+          </button>
+        )}
+
+        <a href="/" className="chatme-mbnav-item">
+          <span className="chatme-mbnav-icon">
+            <i className="fa-solid fa-house"></i>
+          </span>
+          <span>Beranda</span>
+        </a>
+      </nav>
 
       <LoginGateModal
         isOpen={isLoginOpen}

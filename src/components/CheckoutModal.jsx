@@ -819,6 +819,8 @@ export default function CheckoutModal({
       onShowToast(
         isPendingGroupMode
           ? '⏳ Pesanan berhasil masuk antrean Pending Sementara (grup sedang ditutup)! Pantau statusnya di menu Transaksi.'
+          : hasOnlySellerItems
+          ? '🎉 Pesanan berhasil dikirim ke Toko Seller! Pantau proses pesanan di menu Transaksi.'
           : '🎉 Pesanan berhasil dikirim ke Admin! Anda dapat memantau status pesanan di menu Transaksi.',
         isPendingGroupMode ? 'fa-clock text-warning' : 'fa-circle-check'
       );

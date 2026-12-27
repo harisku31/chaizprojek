@@ -565,13 +565,17 @@ app.post('/api/midtrans/notification', (req, res) => {
       if (updated.userKey || updated.userId) {
         io.to(`user-${updated.userKey || updated.userId}`).emit('order:user_updated', updated);
       }
-      io.to('admin-room').emit('order:updated', updated);
-      if (isPaid) {
-        io.to('admin-room').emit('order:incoming', {
-          newTrx: updated,
-          timestamp: Date.now(),
-          sound: true
-        });
+      if (!isSellerTransaction(updated)) {
+        io.to('admin-room').emit('order:updated', updated);
+        if (isPaid) {
+          io.to('admin-room').emit('order:incoming', {
+            newTrx: updated,
+            timestamp: Date.now(),
+            sound: true
+          });
+        }
+      } else if (isPaid) {
+        emitSellerOrderIncoming(updated);
       }
     }
 
@@ -607,6 +611,28 @@ app.get('/api/transactions/user/:userKey', (req, res) => {
   }
 });
 
+// Helper deteksi pesanan milik Seller Toko (tidak masuk ke Pesanan Admin)
+function isSellerTransaction(trx) {
+  if (!trx || typeof trx !== 'object') return false;
+  const sid = String(trx.sellerId || '').trim();
+  const sname = String(trx.sellerStoreName || '').trim().toLowerCase();
+  return Boolean(sid || (sname && sname !== 'chaizstore official'));
+}
+
+function emitSellerOrderIncoming(trx) {
+  if (!trx) return;
+  const payload = { newTrx: trx, timestamp: Date.now(), sound: true };
+  const sellerRooms = new Set();
+  if (trx.sellerId) {
+    sellerRooms.add(`user-${trx.sellerId}`);
+    sellerRooms.add(`user-${String(trx.sellerId).toLowerCase().trim()}`);
+  }
+  sellerRooms.forEach((room) => {
+    io.to(room).emit('seller:order_incoming', payload);
+  });
+  io.emit('seller:order_incoming', payload);
+}
+
 // Helper broadcast settlement penjualan seller ke dompet realtime
 function trySettleAndEmitSellerOrder(trx) {
   if (!trx || !trx.id || !trx.sellerId) return trx;
@@ -640,18 +666,24 @@ app.post('/api/transactions', (req, res) => {
     let saved = saveTransaction(trxData);
     saved = trySettleAndEmitSellerOrder(saved);
 
-    // 🚀 PANCARKAN SINYAL WEBSOCKET 0ms KE SELURUH ADMIN:
-    // Memicu bel kasir "Ting-Ting!" seketika tanpa delay dan tanpa kuota!
-    io.to('admin-room').emit('order:incoming', {
-      newTrx: saved,
-      timestamp: Date.now(),
-      sound: true
-    });
-    // Broadcast fallback ke global socket
-    io.emit('order:incoming', { newTrx: saved, timestamp: Date.now(), sound: true });
-    io.emit('order:new_global', saved);
+    if (isSellerTransaction(saved)) {
+      // Pesanan Seller hanya dipancarkan ke halaman Seller, bukan Admin
+      emitSellerOrderIncoming(saved);
+      console.log(`🛍️ [Socket.io Seller Order]: New Seller Order Emitted: ${saved.id} (${saved.productName}) -> Seller ${saved.sellerStoreName || saved.sellerId}`);
+    } else {
+      // 🚀 PANCARKAN SINYAL WEBSOCKET 0ms KE SELURUH ADMIN:
+      // Memicu bel kasir "Ting-Ting!" seketika tanpa delay dan tanpa kuota!
+      io.to('admin-room').emit('order:incoming', {
+        newTrx: saved,
+        timestamp: Date.now(),
+        sound: true
+      });
+      // Broadcast fallback ke global socket
+      io.emit('order:incoming', { newTrx: saved, timestamp: Date.now(), sound: true });
+      io.emit('order:new_global', saved);
 
-    console.log(`🔔 [Socket.io Event]: New Order Emitted: ${saved.id} (${saved.productName}) by ${saved.customerName}`);
+      console.log(`🔔 [Socket.io Event]: New Order Emitted: ${saved.id} (${saved.productName}) by ${saved.customerName}`);
+    }
 
     res.status(201).json({ success: true, data: saved });
   } catch (err) {

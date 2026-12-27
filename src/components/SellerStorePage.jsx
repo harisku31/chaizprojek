@@ -47,6 +47,8 @@ import SellerProductCardItem from './SellerProductCardItem';
 import SellerIncomingOrdersPanel from './SellerIncomingOrdersPanel';
 import { subscribeSellerOrdersSocket } from '../utils/socketClient';
 import { getChatPortalUrl } from '../utils/directChats';
+import { listenToFirebase } from '../utils/firebase';
+import { playUserNoticeSound } from '../utils/audioNotification';
 
 const WARRANTY_SUGGESTIONS = [
   'Garansi ganti akun baru 1x24 jam jika bermasalah (non-human error)',
@@ -99,7 +101,13 @@ export default function SellerStorePage({
   const [userDepositsAll, setUserDepositsAll] = useState([]);
   const [userOrdersAll, setUserOrdersAll] = useState([]);
   const [ratingsTick, setRatingsTick] = useState(0);
-  const [sellerSubTab, setSellerSubTab] = useState('payout');
+  const [sellerSubTab, setSellerSubTab] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const tab = new URLSearchParams(window.location.search).get('tab');
+      if (tab === 'orders' || tab === 'products' || tab === 'payout') return tab;
+    }
+    return 'payout';
+  });
   const [isReapplyingRejected, setIsReapplyingRejected] = useState(false);
 
   // Setup wajib Username & Password langsung dari Portal Seller
@@ -207,33 +215,111 @@ export default function SellerStorePage({
 
   useEffect(() => {
     if (!authUser) return undefined;
-    const unsubOrders = subscribeSellerOrdersSocket({
-      onOrderIncoming: (newTrx) => {
-        const myStoreId = userStore?.id || authUser?.id;
-        const myStoreName = String(userStore?.storeName || '').trim().toLowerCase();
-        const isMine =
-          (newTrx?.sellerId && String(newTrx.sellerId) === String(myStoreId)) ||
-          (myStoreName && String(newTrx?.sellerStoreName || '').trim().toLowerCase() === myStoreName);
-        if (!isMine) return;
-        setIncomingOrders((prev) => {
-          if (prev.some((o) => o.id === newTrx.id)) return prev;
-          return [newTrx, ...prev];
-        });
+    const isOrderForMyStore = (trx) => {
+      if (!trx) return false;
+      const myIds = new Set(
+        [userStore?.id, userStore?.userId, authUser?.id].filter(Boolean).map((x) => String(x).trim())
+      );
+      const myStoreName = String(userStore?.storeName || '').trim().toLowerCase();
+      return (
+        (trx.sellerId && myIds.has(String(trx.sellerId).trim())) ||
+        (myStoreName && String(trx.sellerStoreName || '').trim().toLowerCase() === myStoreName)
+      );
+    };
+
+    const handleNewSellerOrder = (newTrx) => {
+      if (!newTrx?.id || !isOrderForMyStore(newTrx)) return;
+      setIncomingOrders((prev) => {
+        if (prev.some((o) => o && o.id === newTrx.id)) return prev;
+        playUserNoticeSound();
         onShowToast?.(`🔔 Pesanan masuk baru #${newTrx.id}: ${newTrx.productName}!`, 'fa-bell text-warning');
-      },
+        return [newTrx, ...prev];
+      });
+    };
+
+    const unsubOrders = subscribeSellerOrdersSocket({
+      onOrderIncoming: handleNewSellerOrder,
       onOrderUpdated: (updated) => {
         if (!updated?.id) return;
         setIncomingOrders((prev) => {
-          if (!prev.some((o) => o.id === updated.id)) return prev;
-          return prev.map((o) => (o.id === updated.id ? updated : o));
+          if (!prev.some((o) => o && o.id === updated.id)) return prev;
+          return prev.map((o) => (o && o.id === updated.id ? updated : o));
         });
       },
       onProductUpdated: () => {
         refreshSellerData();
       }
     });
-    return () => unsubOrders?.();
-  }, [authUser?.id, userStore?.id, userStore?.storeName]);
+
+    const syncOrdersFromMerged = () => {
+      const targetId = userStore?.id || authUser?.id;
+      if (!targetId) return;
+      fetchSellerIncomingOrdersMerged(targetId, userStore?.storeName || '')
+        .then((list) => {
+          if (Array.isArray(list)) setIncomingOrders(list);
+        })
+        .catch(() => {});
+    };
+
+    const handleCustomTrx = (e) => {
+      const type = e?.detail?.type;
+      const newTrx = e?.detail?.data?.newTrx || e?.detail?.newTrx;
+      if (type === 'NEW_TRANSACTION' && newTrx) {
+        handleNewSellerOrder(newTrx);
+      } else {
+        syncOrdersFromMerged();
+      }
+    };
+    window.addEventListener('chaiz_trx_updated', handleCustomTrx);
+
+    const handleStorage = (e) => {
+      if (e?.key === 'chaiz_transactions') syncOrdersFromMerged();
+    };
+    window.addEventListener('storage', handleStorage);
+
+    let bc = null;
+    try {
+      if ('BroadcastChannel' in window) {
+        bc = new BroadcastChannel('chaiz_admin_sync');
+        bc.onmessage = (ev) => {
+          const type = ev.data?.type;
+          if (type === 'NEW_TRANSACTION') {
+            const newTrx = ev.data?.data?.newTrx || ev.data?.newTrx;
+            if (newTrx) handleNewSellerOrder(newTrx);
+            else syncOrdersFromMerged();
+          } else if (type === 'TRANSACTION_FULFILLED' || type === 'TRANSACTION_REJECTED' || type === 'TRANSACTION_RATED') {
+            syncOrdersFromMerged();
+          }
+        };
+      }
+    } catch {}
+
+    const unsubFirebaseTrx = listenToFirebase('transactions', (cloudData) => {
+      if (!cloudData || typeof cloudData !== 'object') return;
+      const arr = (Array.isArray(cloudData) ? cloudData : Object.values(cloudData))
+        .filter((t) => t && t.id && isOrderForMyStore(t))
+        .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+      setIncomingOrders((prev) => {
+        if (prev.length > 0) {
+          const prevIds = new Set(prev.map((p) => p?.id).filter(Boolean));
+          const brandNew = arr.find((o) => !prevIds.has(o.id) && o.status === 'processing');
+          if (brandNew) {
+            playUserNoticeSound();
+            onShowToast?.(`🔔 Pesanan masuk baru #${brandNew.id}: ${brandNew.productName}!`, 'fa-bell text-warning');
+          }
+        }
+        return arr;
+      });
+    });
+
+    return () => {
+      unsubOrders?.();
+      unsubFirebaseTrx?.();
+      window.removeEventListener('chaiz_trx_updated', handleCustomTrx);
+      window.removeEventListener('storage', handleStorage);
+      if (bc) bc.close();
+    };
+  }, [authUser?.id, userStore?.id, userStore?.userId, userStore?.storeName]);
 
   useEffect(() => {
     if (!authUser) return undefined;

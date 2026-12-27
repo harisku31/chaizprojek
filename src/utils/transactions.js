@@ -18,6 +18,7 @@ import {
   updateTransactionInSql,
   refundTransactionInSql,
   deleteTransactionProofInSql,
+  deleteTransactionInSql,
   clearAllTransactionsInSql
 } from './sqlApi.js';
 import { STORE_CLOSURE_CONFIG } from '../data/config.js';
@@ -134,6 +135,17 @@ export function isOrderBelongsToSession(trx, user) {
   const recentIds = getRecentOrderIds();
   if (recentIds.includes(trx.id)) return true;
   return false;
+}
+
+/**
+ * Cek apakah sebuah transaksi merupakan pesanan produk Toko Seller (bukan produk resmi Admin).
+ * Pesanan Seller hanya masuk ke halaman Seller (tidak masuk ke daftar Pesanan Masuk Admin).
+ */
+export function isSellerOrder(trx) {
+  if (!trx || typeof trx !== 'object') return false;
+  const sid = String(trx.sellerId || '').trim();
+  const sname = String(trx.sellerStoreName || '').trim().toLowerCase();
+  return Boolean(sid || (sname && sname !== 'chaizstore official'));
 }
 
 // Helper: Broadcast Channel & Custom Event
@@ -729,6 +741,38 @@ export function clearAllTransactions() {
 
   broadcastSync('TRANSACTIONS_UPDATED', []);
   return [];
+}
+
+/**
+ * Bersihkan hanya riwayat pesanan resmi Admin (pesanan Seller tetap dipertahankan aman)
+ */
+export function clearAdminOnlyTransactions(currentList = null) {
+  const all = Array.isArray(currentList) ? currentList : getTransactions();
+  const sellerOnly = all.filter((t) => t && isSellerOrder(t));
+  if (sellerOnly.length === 0) {
+    return clearAllTransactions();
+  }
+
+  const adminOnly = all.filter((t) => t && !isSellerOrder(t));
+  saveTransactions(sellerOnly, { broadcast: false });
+
+  adminOnly.forEach((trx) => {
+    if (!trx?.id) return;
+    deleteFromFirebase(`${FIREBASE_PATH_TRX}/${trx.id}`);
+    deleteTransactionInSql(trx.id).catch(() => {});
+    const uKey =
+      trx.userKey ||
+      trx.userId ||
+      (trx.customerEmail && trx.customerEmail !== '-'
+        ? getUserKey({ email: trx.customerEmail, name: trx.customerName })
+        : null);
+    if (uKey) {
+      deleteFromFirebase(`${FIREBASE_PATH_USER_TRX}/${uKey}/${trx.id}`);
+    }
+  });
+
+  broadcastSync('TRANSACTIONS_UPDATED', sellerOnly);
+  return sellerOnly;
 }
 
 /**

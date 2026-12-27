@@ -1,9 +1,11 @@
 /* ==========================================================================
    CHAIZSTORE CHATME (/chat) — WHATSAPP-STYLE DEDICATED MESSENGER
    ========================================================================== */
+html:has(.chatme-portal-body),
 .chatme-portal-body {
   margin: 0;
-  overflow: hidden;
+  height: 100%;
+  overflow: hidden !important;
 }
 
 .chatme-shell {
@@ -181,8 +183,10 @@
 .chatme-workspace {
   flex: 1;
   display: grid;
-  grid-template-columns: 340px 1fr;
+  grid-template-columns: 340px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   min-height: 0;
+  min-width: 0;
   overflow: hidden;
 }
 
@@ -193,6 +197,9 @@
   background: #ffffff;
   border-right: 1px solid #e2e8f0;
   min-height: 0;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
 }
 
 .chatme-shell[data-theme="dark"] .chatme-sidebar {
@@ -441,6 +448,9 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
   background: #e9eff7;
 }
 
@@ -524,8 +534,11 @@
 .chatme-room {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   height: 100%;
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .chatme-room-header {
@@ -564,8 +577,11 @@
 }
 
 .chatme-messages-scroll {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 18px 20px;
   display: flex;
   flex-direction: column;
@@ -733,30 +749,21 @@
   cursor: not-allowed;
 }
 
-@media (max-width: 768px) {
-  .chatme-workspace {
-    grid-template-columns: 1fr;
-  }
+.chatme-search-clear {
+  border: none;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  padding: 2px 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 
-  .chatme-workspace.has-active-room .chatme-sidebar {
-    display: none;
-  }
-
-  .chatme-workspace:not(.has-active-room) .chatme-main-pane {
-    display: none;
-  }
-
-  .chatme-mobile-back {
-    display: inline-flex;
-  }
-
-  .chatme-top-btn span {
-    display: none;
-  }
-
-  .chatme-bubble {
-    max-width: 86%;
-  }
+.chatme-mobile-filter-bar,
+.chatme-room-mobile-actions,
+.chatme-mobile-bottom-nav {
+  display: none;
 }
 
 .chatme-security-banner {
@@ -851,8 +858,11 @@
 .chatme-orders-workspace {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   height: 100%;
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
   background: #f4f7fb;
 }
 
@@ -861,23 +871,534 @@
 }
 
 .chatme-orders-scroll {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 16px;
 }
 
+/* ==========================================================================
+   DEDICATED MOBILE DESIGN (<= 768px) — WHATSAPP / SHOPEE SELLER CHAT APP
+   ========================================================================== */
 @media (max-width: 768px) {
-  .chatme-top-btn.is-seller-orders-orange .chatme-orange-btn-label {
+  .chatme-shell {
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  /* Di ruang chat aktif / pesanan masuk, sembunyikan topbar global agar tidak double-header */
+  .chatme-shell.in-mobile-room .chatme-topbar,
+  .chatme-shell.in-mobile-orders .chatme-topbar {
+    display: none;
+  }
+
+  /* Topbar khusus Mobile Inbox */
+  .chatme-topbar {
+    padding: 10px 14px;
+    gap: 8px;
+  }
+
+  .chatme-topbar-left {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .chatme-logo-img {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+  }
+
+  .chatme-brand-text {
+    min-width: 0;
+  }
+
+  .chatme-brand-text small {
+    display: none;
+  }
+
+  .chatme-role-pill {
+    max-width: 155px;
+    overflow: hidden;
+  }
+
+  .chatme-role-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .chatme-topbar-right {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  /* Tombol navigasi yang pindah ke Bottom Nav disembunyikan dari topbar mobile */
+  .chatme-top-btn.is-seller-orders-orange,
+  .chatme-top-btn.is-seller-link,
+  .chatme-top-btn.is-home-btn {
+    display: none;
+  }
+
+  .chatme-top-btn {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 10px;
+  }
+
+  .chatme-top-btn span {
+    display: none;
+  }
+
+  .chatme-top-btn.is-login-cta {
+    width: auto;
+    padding: 0 11px;
+    font-size: 0.76rem;
+  }
+
+  .chatme-top-btn.is-login-cta span {
     display: inline;
-    font-size: 0.74rem;
   }
 
-  .chatme-top-btn.is-seller-orders-orange {
+  /* Workspace 1-pane Mobile */
+  .chatme-workspace {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .chatme-sidebar,
+  .chatme-main-pane {
+    flex: 1 1 auto;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .chatme-workspace.has-active-room .chatme-sidebar {
+    display: none;
+  }
+
+  .chatme-workspace:not(.has-active-room) .chatme-main-pane {
+    display: none;
+  }
+
+  .chatme-contact-item {
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  /* Sidebar Mobile Inbox */
+  .chatme-sidebar {
+    border-right: none;
+  }
+
+  .chatme-sidebar-head {
+    padding: 10px 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  .chatme-search-box {
+    padding: 9px 12px;
+    border-radius: 12px;
+  }
+
+  .chatme-search-box input {
+    font-size: 15px;
+  }
+
+  /* Filter Pills Horizontal khusus Hape */
+  .chatme-mobile-filter-bar {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+
+  .chatme-mobile-filter-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .chatme-mfilter-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #475569;
+    font-size: 0.78rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .chatme-shell[data-theme="dark"] .chatme-mfilter-pill {
+    background: #1e293b;
+    border-color: #334155;
+    color: #cbd5e1;
+  }
+
+  .chatme-mfilter-pill.active {
+    background: linear-gradient(135deg, #4f46e5, #2563eb);
+    border-color: transparent;
+    color: #ffffff;
+  }
+
+  .chatme-shell.theme-seller-orange .chatme-mfilter-pill.active {
+    background: linear-gradient(135deg, #ff7a00, #ea580c);
+    color: #ffffff;
+  }
+
+  .chatme-mfilter-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: #ef4444;
+    color: #ffffff;
+    font-size: 0.66rem;
+    font-weight: 800;
+  }
+
+  .chatme-mfilter-badge.is-subtle {
+    background: rgba(100, 116, 139, 0.22);
+    color: inherit;
+  }
+
+  .chatme-contact-list {
+    padding: 8px 10px 14px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .chatme-contact-item {
+    padding: 12px 11px;
+    min-height: 68px;
+    border-radius: 14px;
+    margin-bottom: 4px;
+  }
+
+  .chatme-avatar {
+    width: 46px;
+    height: 46px;
+  }
+
+  /* Header Ruang Chat & Pesanan Masuk Mobile */
+  .chatme-room-header {
+    padding: 10px 12px;
+    gap: 9px;
+    min-height: 58px;
+  }
+
+  .chatme-mobile-back {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: #f1f5f9;
+    color: #0f172a;
+    flex-shrink: 0;
+  }
+
+  .chatme-shell[data-theme="dark"] .chatme-mobile-back {
+    background: #1e293b;
+    color: #f8fafc;
+  }
+
+  .chatme-room-head-info {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .chatme-room-head-info strong {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.92rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .chatme-room-head-info .chatme-seller-orders-chip {
+    display: none;
+  }
+
+  .chatme-room-head-info > span {
+    display: block;
+    font-size: 0.72rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .chatme-room-mobile-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .chatme-room-icon-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    border: 1px solid #e2e8f0;
+    background: #f8fafc;
+    color: #334155;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+    cursor: pointer;
+    font-size: 0.88rem;
+  }
+
+  .chatme-shell[data-theme="dark"] .chatme-room-icon-btn {
+    background: #1e293b;
+    border-color: #334155;
+    color: #e2e8f0;
+  }
+
+  /* Area Pesan Mobile */
+  .chatme-messages-scroll {
+    padding: 12px 12px 14px;
+    gap: 6px;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
+
+  .chatme-security-banner {
     padding: 7px 10px;
+    font-size: 0.72rem;
+    line-height: 1.35;
+    margin-bottom: 6px;
+    border-radius: 10px;
   }
 
+  .chatme-bubble {
+    max-width: 85%;
+    padding: 9px 12px;
+    border-radius: 16px;
+    font-size: 0.9rem;
+    line-height: 1.44;
+  }
+
+  /* Composer Mobile (anti-zoom iOS 16px + safe area) */
+  .chatme-composer {
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+    gap: 8px;
+  }
+
+  .chatme-composer-input {
+    font-size: 16px;
+    line-height: 1.35;
+    border-radius: 22px;
+    padding: 10px 14px;
+    min-height: 42px;
+  }
+
+  .chatme-send-btn {
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+  }
+
+  /* Seller Orders Workspace di ChatMe Mobile */
   .chatme-orders-scroll {
+    padding: 10px 10px 16px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .chatme-orders-scroll .sip-hero-bar {
     padding: 12px;
+    gap: 10px;
+  }
+
+  .chatme-orders-scroll .sip-hero-text p {
+    display: none;
+  }
+
+  .chatme-orders-scroll .sip-hero-title-row h2 {
+    font-size: 0.96rem;
+  }
+
+  .chatme-orders-scroll .sip-hero-text,
+  .chatme-orders-scroll .sip-search-box,
+  .chatme-orders-scroll .sip-stat-card,
+  .chatme-orders-scroll .sip-mobile-card {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .chatme-orders-scroll .sip-controls-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .chatme-orders-scroll .sip-search-box {
+    width: 100%;
+  }
+
+  .chatme-orders-scroll .sip-search-box input {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .chatme-orders-scroll .sip-count-pill {
+    align-self: flex-start;
+  }
+
+  .chatme-orders-scroll .sip-stat-card {
+    padding: 10px;
+    gap: 8px;
+  }
+
+  .chatme-orders-scroll .sip-stat-icon {
+    width: 34px;
+    height: 34px;
+    font-size: 0.9rem;
+    border-radius: 10px;
+  }
+
+  .chatme-orders-scroll .sip-stat-card strong {
+    font-size: 0.95rem;
+  }
+
+  .chatme-orders-scroll .sip-stat-card small {
+    display: none;
+  }
+
+  /* Bottom Navigation Bar Khusus Hape */
+  .chatme-mobile-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    background: #ffffff;
+    border-top: 1px solid #e2e8f0;
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+    flex-shrink: 0;
+    z-index: 25;
+  }
+
+  .chatme-shell[data-theme="dark"] .chatme-mobile-bottom-nav {
+    background: #0f172a;
+    border-top-color: rgba(148, 163, 184, 0.16);
+  }
+
+  /* Sembunyikan bottom nav saat sedang chat aktif agar keyboard & input leluasa */
+  .chatme-shell.in-mobile-room .chatme-mobile-bottom-nav {
+    display: none;
+  }
+
+  .chatme-mbnav-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 5px 4px;
+    border: none;
+    background: transparent;
+    color: #64748b;
+    font-size: 0.69rem;
+    font-weight: 700;
+    text-decoration: none;
+    cursor: pointer;
+    border-radius: 10px;
+    transition: color 0.15s ease, background 0.15s ease;
+  }
+
+  .chatme-shell[data-theme="dark"] .chatme-mbnav-item {
+    color: #94a3b8;
+  }
+
+  .chatme-mbnav-item.active {
+    color: #4f46e5;
+    background: rgba(79, 70, 229, 0.08);
+  }
+
+  .chatme-shell.theme-seller-orange .chatme-mbnav-item.active {
+    color: #ea580c;
+    background: rgba(249, 115, 22, 0.11);
+  }
+
+  .chatme-mbnav-item.is-seller-orders {
+    color: #ea580c;
+  }
+
+  .chatme-mbnav-item.is-seller-orders.active {
+    background: linear-gradient(135deg, rgba(255, 122, 0, 0.18), rgba(234, 88, 12, 0.12));
+    color: #ea580c;
+  }
+
+  .chatme-mbnav-icon {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.08rem;
+    line-height: 1;
+  }
+
+  .chatme-mbnav-badge {
+    position: absolute;
+    top: -6px;
+    right: -11px;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: #10b981;
+    color: #ffffff;
+    font-size: 0.62rem;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1.5px solid #ffffff;
+  }
+
+  .chatme-shell[data-theme="dark"] .chatme-mbnav-badge {
+    border-color: #0f172a;
+  }
+
+  .chatme-mbnav-badge.is-orange {
+    background: #ea580c;
+  }
+}
+
+@media (max-width: 390px) {
+  .chatme-role-pill {
+    max-width: 120px;
+    font-size: 0.67rem;
+    padding: 2px 7px;
+  }
+
+  .chatme-bubble {
+    max-width: 88%;
   }
 }

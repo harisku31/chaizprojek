@@ -48,8 +48,10 @@ import {
   deleteTransactionProof,
   getProofTimeRemaining,
   clearAllTransactions,
+  clearAdminOnlyTransactions,
   syncTransactionsFromCloud,
-  listenToAllTransactions
+  listenToAllTransactions,
+  isSellerOrder
 } from '../utils/transactions';
 import {
   getDeposits,
@@ -347,6 +349,11 @@ export default function AdminApp() {
  
   // Orders / Transaksi Masuk State (Menu 4)
   const [ordersList, setOrdersList] = useState(() => getTransactions());
+  // Pesanan khusus halaman Admin (eksklusif non-seller; pesanan Seller hanya masuk ke halaman Seller)
+  const adminOrdersList = useMemo(
+    () => (Array.isArray(ordersList) ? ordersList.filter((o) => o && !isSellerOrder(o)) : []),
+    [ordersList]
+  );
   const [isServerOnline, setIsServerOnline] = useState(false);
   const [orderFilter, setOrderFilter] = useState('all'); // 'all' | 'processing' | 'completed' | 'rejected'
   const [orderSearch, setOrderSearch] = useState('');
@@ -509,7 +516,7 @@ export default function AdminApp() {
       map.set(key, entry);
     }
 
-    (Array.isArray(ordersList) ? ordersList : []).forEach((o) => {
+    (Array.isArray(adminOrdersList) ? adminOrdersList : []).forEach((o) => {
       if (!o || o.status === 'rejected') return;
       const dt = new Date(o.createdAt || 0);
       if (isNaN(dt.getTime())) return;
@@ -538,7 +545,7 @@ export default function AdminApp() {
     const total7Orders = days.reduce((s, x) => s + x.orders, 0);
 
     return { days, maxRev, total7Rev, total7Orders };
-  }, [ordersList, depositsList]);
+  }, [adminOrdersList, depositsList]);
 
   // Modals State
   const [selectedUserForHistory, setSelectedUserForHistory] = useState(null);
@@ -723,7 +730,11 @@ export default function AdminApp() {
         setOrdersList(fresh);
         try {
           const hasNew = fresh.some(
-            (o) => !knownOrderIdsRef.current.has(o.id) && (o.status === 'processing' || o.status === 'pending')
+            (o) =>
+              o &&
+              !isSellerOrder(o) &&
+              !knownOrderIdsRef.current.has(o.id) &&
+              (o.status === 'processing' || o.status === 'pending')
           );
           if (hasNew) {
             playAdminOrderSound();
@@ -792,8 +803,10 @@ export default function AdminApp() {
             } else {
               setOrdersList(getTransactions());
             }
-            playAdminOrderSound();
-            showToast('🔔 Pesanan baru masuk dari pelanggan!', 'fa-bell text-warning', 'success');
+            if (!newTrx || !isSellerOrder(newTrx)) {
+              playAdminOrderSound();
+              showToast('🔔 Pesanan baru masuk dari pelanggan!', 'fa-bell text-warning', 'success');
+            }
           } else if (type === 'TRANSACTION_FULFILLED') {
             const updated = ev.data?.data?.updatedTrx || ev.data?.updatedTrx;
             if (updated && updated.id) {
@@ -801,7 +814,9 @@ export default function AdminApp() {
             } else {
               setOrdersList(getTransactions());
             }
-            showToast('Pesanan berhasil diproses & akun terkirim!', 'fa-circle-check', 'success');
+            if (!updated || !isSellerOrder(updated)) {
+              showToast('Pesanan berhasil diproses & akun terkirim!', 'fa-circle-check', 'success');
+            }
           } else if (type === 'TRANSACTION_REJECTED') {
             const updated = ev.data?.data?.updatedTrx || ev.data?.updatedTrx;
             if (updated && updated.id) {
@@ -869,8 +884,10 @@ export default function AdminApp() {
         } else {
           setOrdersList(getTransactions());
         }
-        playAdminOrderSound();
-        showToast('🔔 Pesanan baru masuk dari pelanggan!', 'fa-bell text-warning', 'success');
+        if (!newTrx || !isSellerOrder(newTrx)) {
+          playAdminOrderSound();
+          showToast('🔔 Pesanan baru masuk dari pelanggan!', 'fa-bell text-warning', 'success');
+        }
       }
     };
 
@@ -891,7 +908,9 @@ export default function AdminApp() {
     const unsubscribeAllTrx = listenToAllTransactions((liveOrders) => {
       if (Array.isArray(liveOrders)) {
         if (isInitialLoadRef.current) {
-          const pendingCount = liveOrders.filter((o) => o && o.status === 'processing').length;
+          const pendingCount = liveOrders.filter(
+            (o) => o && !isSellerOrder(o) && o.status === 'processing'
+          ).length;
           if (pendingCount > 0) {
             playAdminOrderSound();
             showToast(`🔔 Ada ${pendingCount} pesanan masuk yang sedang menunggu diproses!`, 'fa-bell text-warning', 'info');
@@ -900,7 +919,11 @@ export default function AdminApp() {
           isInitialLoadRef.current = false;
         } else {
           const hasNewOrder = liveOrders.some(
-            (o) => !knownOrderIdsRef.current.has(o.id) && (o.status === 'processing' || o.status === 'pending')
+            (o) =>
+              o &&
+              !isSellerOrder(o) &&
+              !knownOrderIdsRef.current.has(o.id) &&
+              (o.status === 'processing' || o.status === 'pending')
           );
           if (hasNewOrder) {
             playAdminOrderSound();
@@ -923,7 +946,11 @@ export default function AdminApp() {
       syncTransactionsFromCloud().then((fresh) => {
         if (fresh && fresh.length > 0) {
           const hasNew = fresh.some(
-            (o) => !knownOrderIdsRef.current.has(o.id) && (o.status === 'processing' || o.status === 'pending')
+            (o) =>
+              o &&
+              !isSellerOrder(o) &&
+              !knownOrderIdsRef.current.has(o.id) &&
+              (o.status === 'processing' || o.status === 'pending')
           );
           if (hasNew) {
             playAdminOrderSound();
@@ -1069,8 +1096,10 @@ export default function AdminApp() {
           if (prev.some((o) => o.id === newTrx.id)) return prev;
           return [newTrx, ...prev];
         });
-        playAdminOrderSound();
-        showToast(`🔔 [INSTAN] Pesanan masuk: ${newTrx.productName} dari ${newTrx.customerName || 'Pelanggan'}!`, 'fa-bell text-warning', 'success');
+        if (!isSellerOrder(newTrx)) {
+          playAdminOrderSound();
+          showToast(`🔔 [INSTAN] Pesanan masuk: ${newTrx.productName} dari ${newTrx.customerName || 'Pelanggan'}!`, 'fa-bell text-warning', 'success');
+        }
       },
       onOrderUpdated: (updatedTrx) => {
         if (!updatedTrx || !updatedTrx.id) return;
@@ -1509,11 +1538,11 @@ export default function AdminApp() {
     }
   };
 
-  // Orders (Menu 4) Stats Summary & Filtered List
+  // Orders (Menu 4) Stats Summary & Filtered List (hanya pesanan resmi Admin, bukan Seller)
   const pendingOrdersCount = useMemo(() => {
-    const safeOrders = Array.isArray(ordersList) ? ordersList.filter(Boolean) : [];
+    const safeOrders = Array.isArray(adminOrdersList) ? adminOrdersList.filter(Boolean) : [];
     return safeOrders.filter((o) => o && o.status === 'processing').length;
-  }, [ordersList]);
+  }, [adminOrdersList]);
 
   const ordersStats = useMemo(() => {
     let totalRevenue = 0;
@@ -1521,7 +1550,7 @@ export default function AdminApp() {
     let processingCount = 0;
     let rejectedCount = 0;
 
-    const safeOrders = Array.isArray(ordersList) ? ordersList.filter(Boolean) : [];
+    const safeOrders = Array.isArray(adminOrdersList) ? adminOrdersList.filter(Boolean) : [];
     safeOrders.forEach((o) => {
       if (!o) return;
       totalRevenue += Number(o.total) || 0;
@@ -1537,10 +1566,10 @@ export default function AdminApp() {
       rejected: rejectedCount,
       totalRevenue
     };
-  }, [ordersList]);
+  }, [adminOrdersList]);
 
   const filteredOrders = useMemo(() => {
-    const safeOrders = Array.isArray(ordersList) ? ordersList.filter(Boolean) : [];
+    const safeOrders = Array.isArray(adminOrdersList) ? adminOrdersList.filter(Boolean) : [];
     return safeOrders.filter((order) => {
       if (!order) return false;
       if (orderFilter === 'processing' && order.status !== 'processing') return false;
@@ -1564,7 +1593,7 @@ export default function AdminApp() {
         pName.includes(q)
       );
     });
-  }, [ordersList, orderFilter, orderSearch]);
+  }, [adminOrdersList, orderFilter, orderSearch]);
 
   // Deposito (Menu 5) Stats Summary & Filtered List
   const pendingDepositsCount = useMemo(() => {
@@ -2733,27 +2762,27 @@ export default function AdminApp() {
     }
   };
 
-  // Bersihkan Seluruh Riwayat Pesanan & Foto Bukti oleh Admin (Auto-Backup Sebelum Reset)
+  // Bersihkan Seluruh Riwayat Pesanan Admin & Foto Bukti (Auto-Backup Sebelum Reset; pesanan Seller aman)
   const handleClearOrdersHistory = async () => {
-    if (ordersList.length === 0) {
-      showToast('Riwayat pesanan sudah dalam keadaan bersih kosong.', 'fa-circle-info', 'info');
+    if (adminOrdersList.length === 0) {
+      showToast('Riwayat pesanan Admin sudah dalam keadaan bersih kosong.', 'fa-circle-info', 'info');
       return;
     }
 
     const confirmed = window.confirm(
-      '⚠️ PERINGATAN BERSIHKAN RIWAYAT PESANAN:\n\nSistem akan OTOMATIS membuat Backup Snapshot terlebih dahulu sebelum membersihkan SEMUA riwayat pesanan & foto bukti.\n\nLanjutkan reset riwayat pesanan?'
+      '⚠️ PERINGATAN BERSIHKAN RIWAYAT PESANAN ADMIN:\n\nSistem akan OTOMATIS membuat Backup Snapshot terlebih dahulu sebelum membersihkan riwayat pesanan Admin & foto bukti (pesanan Seller tetap terlindungi).\n\nLanjutkan reset riwayat pesanan?'
     );
 
     if (!confirmed) return;
 
     try {
       await handleCreateBackupSnapshot(
-        `Auto-Backup Sebelum Reset Pesanan (${ordersList.length} order)`,
+        `Auto-Backup Sebelum Reset Pesanan (${adminOrdersList.length} order)`,
         'auto_reset_orders',
         true
       );
-      clearAllTransactions();
-      setOrdersList([]);
+      const remaining = clearAdminOnlyTransactions(ordersList);
+      setOrdersList(Array.isArray(remaining) ? remaining : []);
       setSelectedOrderForFulfill(null);
       setSelectedOrderProof(null);
 
@@ -3639,7 +3668,7 @@ export default function AdminApp() {
           id: 'orders',
           label: 'Pesanan Masuk',
           icon: 'fa-solid fa-receipt',
-          count: ordersList.length,
+          count: adminOrdersList.length,
           alert: pendingOrdersCount > 0
         },
         {
@@ -4401,11 +4430,11 @@ export default function AdminApp() {
                   </button>
                 </div>
 
-                {ordersList.length === 0 ? (
+                {adminOrdersList.length === 0 ? (
                   <div className="dash-empty-box">Belum ada pesanan yang masuk.</div>
                 ) : (
                   <div className="dash-feed-list">
-                    {ordersList.slice(0, 5).map((order, i) => {
+                    {adminOrdersList.slice(0, 5).map((order, i) => {
                       const oVal = Number(order?.total ?? order?.price) || 0;
                       const st = order?.status || 'processing';
                       const pillClass = st === 'completed' ? 'is-emerald' : st === 'rejected' ? 'is-rose' : 'is-amber';
@@ -6220,13 +6249,13 @@ export default function AdminApp() {
                   type="button"
                   className="admin-action-btn action-clear-orders"
                   onClick={handleClearOrdersHistory}
-                  disabled={ordersList.length === 0}
-                  title={ordersList.length === 0 ? 'Riwayat pesanan sudah kosong' : 'Bersihkan semua riwayat pesanan (otomatis dibuatkan backup terlebih dahulu)'}
+                  disabled={adminOrdersList.length === 0}
+                  title={adminOrdersList.length === 0 ? 'Riwayat pesanan sudah kosong' : 'Bersihkan semua riwayat pesanan (otomatis dibuatkan backup terlebih dahulu)'}
                 >
                   <i className="fa-solid fa-trash-can"></i>
                   <span>Bersihkan Riwayat</span>
-                  {ordersList.length > 0 && (
-                    <span className="orders-badge-count">{ordersList.length}</span>
+                  {adminOrdersList.length > 0 && (
+                    <span className="orders-badge-count">{adminOrdersList.length}</span>
                   )}
                 </button>
               </div>
@@ -6310,7 +6339,7 @@ export default function AdminApp() {
                 <div className="gudang-search-meta">
                   <span className="search-result-pill">
                     <i className="fa-solid fa-list-check text-cyan"></i>
-                    <span>Menampilkan <strong>{filteredOrders.length}</strong> dari <strong>{ordersList.length}</strong> Pesanan</span>
+                    <span>Menampilkan <strong>{filteredOrders.length}</strong> dari <strong>{adminOrdersList.length}</strong> Pesanan</span>
                   </span>
                 </div>
               </div>
@@ -6324,7 +6353,7 @@ export default function AdminApp() {
                   >
                     <i className="fa-solid fa-layer-group" style={{ color: '#38bdf8' }}></i>
                     <span className="tab-label">Semua Pesanan</span>
-                    <span className="tab-counter-badge">{ordersList.length}</span>
+                    <span className="tab-counter-badge">{adminOrdersList.length}</span>
                   </button>
 
                   <button
@@ -6966,7 +6995,7 @@ export default function AdminApp() {
             =================================================================== */}
         {activeAdminTab === 'chat' && (
           <AdminChatTab
-            ordersList={ordersList}
+            ordersList={adminOrdersList}
             registeredUsers={registeredUsers}
             adminSession={adminSession}
             chatThreads={chatThreads}
@@ -8257,7 +8286,7 @@ export default function AdminApp() {
             =================================================================== */}
         {activeAdminTab === 'analytics' && (
           <AdminAnalyticsTab
-            ordersList={ordersList}
+            ordersList={adminOrdersList}
             depositsList={depositsList}
             registeredUsers={registeredUsers}
             activityLogs={activityLogs}

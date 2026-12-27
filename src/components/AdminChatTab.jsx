@@ -514,9 +514,10 @@ export default function AdminChatTab({
   ];
 
   const activeStatusMeta = activeThread ? getOrderStatusBadgeMeta(activeThread.orderStatus) : null;
+  const hasActiveRoom = listMode === 'direct_admin' ? Boolean(selectedDirectId) : Boolean(selectedOrderId);
 
   return (
-    <div className="tab-pane-content wa-admin-chat-page">
+    <div className={`tab-pane-content wa-admin-chat-page ${hasActiveRoom ? 'in-mobile-chat' : ''}`}>
       {/* Header Toolbar & Kontrol Pembersihan 3 Hari */}
       <section className="wa-topbar-card">
         <div className="wa-topbar-left">
@@ -572,6 +573,7 @@ export default function AdminChatTab({
             className="wa-refresh-btn"
             onClick={() => {
               onRefreshThreads?.();
+              refreshDirectThreads();
               if (selectedOrderId) loadSelectedChat(selectedOrderId, { showLoader: false });
             }}
             title="Segarkan Daftar Chat"
@@ -582,7 +584,7 @@ export default function AdminChatTab({
       </section>
 
       {/* Split Panel WhatsApp Web */}
-      <section className={`wa-workspace-shell ${selectedOrderId ? 'has-selection' : ''}`}>
+      <section className={`wa-workspace-shell ${hasActiveRoom ? 'has-selection' : ''}`}>
         {/* KOLOM KIRI: DAFTAR CHAT PELANGGAN */}
         <aside className="wa-sidebar">
           <div className="wa-sidebar-header">
@@ -610,7 +612,10 @@ export default function AdminChatTab({
               <button
                 type="button"
                 className={`wa-filter-pill ${listMode === 'chats' ? 'active' : ''}`}
-                onClick={() => setListMode('chats')}
+                onClick={() => {
+                  setListMode('chats');
+                  setSelectedDirectId(null);
+                }}
               >
                 <span>Semua Chat</span>
                 {chatThreads.length > 0 && <span className="pill-num">{chatThreads.length}</span>}
@@ -618,7 +623,10 @@ export default function AdminChatTab({
               <button
                 type="button"
                 className={`wa-filter-pill ${listMode === 'unread' ? 'active' : ''}`}
-                onClick={() => setListMode('unread')}
+                onClick={() => {
+                  setListMode('unread');
+                  setSelectedDirectId(null);
+                }}
               >
                 <span>Belum Dibaca</span>
                 {totalUnreadCount > 0 && <span className="pill-num is-unread">{totalUnreadCount}</span>}
@@ -626,7 +634,10 @@ export default function AdminChatTab({
               <button
                 type="button"
                 className={`wa-filter-pill ${listMode === 'all_orders' ? 'active' : ''}`}
-                onClick={() => setListMode('all_orders')}
+                onClick={() => {
+                  setListMode('all_orders');
+                  setSelectedDirectId(null);
+                }}
                 title="Tampilkan seluruh pesanan transaksi untuk memulai chat baru"
               >
                 <span>+ Semua Order</span>
@@ -636,6 +647,7 @@ export default function AdminChatTab({
                 className={`wa-filter-pill ${listMode === 'direct_admin' ? 'active' : ''}`}
                 onClick={() => {
                   setListMode('direct_admin');
+                  onSelectOrderId?.(null);
                   refreshDirectThreads();
                 }}
                 title="Pesan masuk langsung ke kontak Developer Admin dari halaman ChatMe (/chat)"
@@ -808,6 +820,8 @@ export default function AdminChatTab({
                       type="button"
                       className="wa-mobile-back-btn"
                       onClick={() => setSelectedDirectId(null)}
+                      title="Kembali ke Daftar ChatMe Direct"
+                      aria-label="Kembali ke Daftar ChatMe Direct"
                     >
                       <i className="fa-solid fa-arrow-left"></i>
                     </button>
@@ -1109,7 +1123,7 @@ export default function AdminChatTab({
                   <textarea
                     ref={textareaRef}
                     rows={1}
-                    placeholder={`Balas chat ${activeThread.customerName} (#${activeThread.orderId})...`}
+                    placeholder={`Balas ${activeThread.customerName}...`}
                     value={inputText}
                     onChange={(e) => setInputText(e.target.value)}
                     onKeyDown={handleKeyDown}

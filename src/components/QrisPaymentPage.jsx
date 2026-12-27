@@ -302,10 +302,13 @@ export default function QrisPaymentPage({
       activeOrder?.pendingGroupClosure ||
         (STORE_CLOSURE_CONFIG.groupClosedPendingOrders && !STORE_CLOSURE_CONFIG.browseOnlyClosed)
     );
+    const isSellerOnlyOrder = sellerItemsSum > 0 && sellerItemsSum >= baseItemsSum;
     playUserNoticeSound();
     onShowToast?.(
       isGroupPendingMode
         ? `🎉 Pembayaran JansPayment ${formatRupiah(payableAmount)} Sukses! Pesanan masuk antrean Pending Sementara (grup tutup).`
+        : isSellerOnlyOrder
+        ? `🎉 Pembayaran JansPayment ${formatRupiah(payableAmount)} Sukses Terverifikasi! Pesanan otomatis masuk ke halaman Seller.`
         : `🎉 Pembayaran JansPayment ${formatRupiah(payableAmount)} Sukses Terverifikasi! Pesanan otomatis masuk ke halaman admin.`,
       'fa-circle-check text-success'
     );

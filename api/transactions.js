@@ -601,7 +601,8 @@ export default async function handler(req, res) {
         });
       }
 
-      return sendJson(res, 201, { success: true, data: trxData });
+      const settledTrx = await settleSellerSaleInFirebase(trxData);
+      return sendJson(res, 201, { success: true, data: settledTrx });
     }
 
     // 3. PATCH / PUT: Update Transaksi

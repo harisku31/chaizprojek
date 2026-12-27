@@ -95,11 +95,32 @@ export default function FloatingChatMeButton({ authUser = null }) {
       onOrderUpdated: refreshPendingOrders
     });
     window.addEventListener('chaiz_trx_updated', refreshPendingOrders);
-    const timer = setInterval(refreshPendingOrders, 30000);
+    const handleStorage = (e) => {
+      if (e?.key === 'chaiz_transactions') refreshPendingOrders();
+    };
+    window.addEventListener('storage', handleStorage);
+    let bc = null;
+    try {
+      if ('BroadcastChannel' in window) {
+        bc = new BroadcastChannel('chaiz_admin_sync');
+        bc.onmessage = (ev) => {
+          if (
+            ev.data?.type === 'NEW_TRANSACTION' ||
+            ev.data?.type === 'TRANSACTION_FULFILLED' ||
+            ev.data?.type === 'TRANSACTION_REJECTED'
+          ) {
+            refreshPendingOrders();
+          }
+        };
+      }
+    } catch {}
+    const timer = setInterval(refreshPendingOrders, 25000);
 
     return () => {
       unsubOrders?.();
       window.removeEventListener('chaiz_trx_updated', refreshPendingOrders);
+      window.removeEventListener('storage', handleStorage);
+      if (bc) bc.close();
       clearInterval(timer);
     };
   }, [isSeller, sellerStore?.id, sellerStore?.storeName]);
