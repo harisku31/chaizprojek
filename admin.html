@@ -34,6 +34,15 @@
     window.addEventListener('beforeinstallprompt', function(e) {
       e.preventDefault();
       window.deferredAdminPwaPrompt = e;
+      try {
+        window.dispatchEvent(new CustomEvent('chaiz-admin-bip', { detail: e }));
+      } catch {}
+    });
+    window.addEventListener('appinstalled', function() {
+      window.deferredAdminPwaPrompt = null;
+      try {
+        window.dispatchEvent(new CustomEvent('chaiz-admin-installed'));
+      } catch {}
     });
 
     if ('serviceWorker' in navigator) {
@@ -47,13 +56,15 @@
           }
         });
       } else {
-        window.addEventListener('load', function() {
-          navigator.serviceWorker.register('/admin-sw.js', { scope: '/admin' }).then(function(reg) {
+        navigator.serviceWorker
+          .register('/admin-sw.js', { scope: '/admin', updateViaCache: 'none' })
+          .then(function(reg) {
+            try { reg.update(); } catch {}
             console.log('🚀 [ChaizAdmin PWA]: ServiceWorker registered:', reg.scope);
-          }).catch(function(err) {
+          })
+          .catch(function(err) {
             console.log('⚠️ [ChaizAdmin PWA]: ServiceWorker error:', err);
           });
-        });
       }
     }
   </script>

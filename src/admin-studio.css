@@ -6800,6 +6800,93 @@ body.admin-body[data-admin-theme="daylight"] {
   margin: 0;
 }
 
+.admin-install-open-chrome-btn,
+.admin-install-sw-fix-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+  padding: 7px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(16, 185, 129, 0.55);
+  background: linear-gradient(135deg, #059669, #10b981);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.admin-install-inline-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  animation: adminFadeSlideIn 0.2s ease;
+}
+
+.admin-install-inline-notice.is-info {
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
+}
+
+.admin-install-inline-notice.is-warning {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+}
+
+.admin-install-inline-notice.is-success {
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.48);
+  color: #a7f3d0;
+}
+
+.admin-install-inline-notice strong {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 12.5px;
+}
+
+.admin-install-inline-notice p {
+  margin: 0;
+}
+
+[data-admin-theme="daylight"] .admin-install-inline-notice.is-info {
+  background: #e0f2fe;
+  color: #075985;
+}
+
+[data-admin-theme="daylight"] .admin-install-inline-notice.is-warning {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+[data-admin-theme="daylight"] .admin-install-inline-notice.is-success {
+  background: #d1fae5;
+  color: #065f46;
+}
+
+.admin-install-guide-card.is-highlighted {
+  border-color: #10b981;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.28);
+}
+
+@keyframes adminFadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 [data-admin-theme="daylight"] .admin-install-alert-box {
   background: #fffbeb;
   color: #92400e;

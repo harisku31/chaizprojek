@@ -3,7 +3,7 @@
 // Enables offline resilience, instant native caching & app installability
 // ===================================================================
 
-const CACHE_NAME = 'chaizstore-pwa-v1';
+const CACHE_NAME = 'chaizstore-pwa-v2';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
@@ -17,22 +17,28 @@ self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(ASSETS_TO_CACHE).catch(() => {});
+      return Promise.allSettled(
+        ASSETS_TO_CACHE.map((asset) => cache.add(asset).catch(() => null))
+      );
     })
   );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => {
-      return Promise.all(
-        keys.map((key) => {
-          if (key !== CACHE_NAME) {
-            return caches.delete(key);
-          }
-        })
-      );
-    }).then(() => self.clients.claim())
+    caches
+      .keys()
+      .then((keys) => {
+        return Promise.all(
+          keys.map((key) => {
+            if (key !== CACHE_NAME && !key.startsWith('chaizadmin-pwa-')) {
+              return caches.delete(key);
+            }
+            return null;
+          })
+        );
+      })
+      .then(() => self.clients.claim())
   );
 });
 
@@ -44,6 +50,16 @@ self.addEventListener('fetch', (event) => {
   // Hanya tangani request GET http/https
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
+
+  // Jangan pernah intercept portal khusus Admin (/admin*) agar ChaizAdmin SW berdiri sendiri
+  if (
+    url.pathname === '/admin' ||
+    url.pathname.startsWith('/admin/') ||
+    url.pathname.startsWith('/admin-') ||
+    url.pathname === '/admin.html'
+  ) {
+    return;
+  }
 
   // Jangan cache API atau socket calls
   if (url.pathname.startsWith('/api') || url.pathname.startsWith('/socket.io') || url.port === '3001') {
@@ -69,6 +85,7 @@ self.addEventListener('fetch', (event) => {
           if (event.request.headers.get('accept')?.includes('text/html')) {
             return caches.match('/index.html');
           }
+          return undefined;
         });
       })
   );

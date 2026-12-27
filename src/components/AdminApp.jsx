@@ -400,13 +400,43 @@ export default function AdminApp() {
       setIsAdminPwaInstalled(true);
       showToast('Aplikasi ChaizAdmin berhasil dipasang di perangkat Anda!', 'fa-circle-check', 'success');
     };
+    const syncCustomPrompt = (ev) => {
+      const candidate = ev?.detail || window.deferredAdminPwaPrompt || null;
+      if (candidate) setAdminDeferredPrompt(candidate);
+    };
+    const handleCustomInstalled = () => {
+      window.deferredAdminPwaPrompt = null;
+      setAdminDeferredPrompt(null);
+      setIsAdminPwaInstalled(true);
+    };
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onAppInstalled);
+    window.addEventListener('chaiz-admin-bip', syncCustomPrompt);
+    window.addEventListener('chaiz-admin-installed', handleCustomInstalled);
     return () => {
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onAppInstalled);
+      window.removeEventListener('chaiz-admin-bip', syncCustomPrompt);
+      window.removeEventListener('chaiz-admin-installed', handleCustomInstalled);
     };
   }, []);
+
+  const handleBannerOrNavInstallClick = async () => {
+    const readyPrompt = adminDeferredPrompt || (typeof window !== 'undefined' ? window.deferredAdminPwaPrompt : null);
+    if (readyPrompt) {
+      try {
+        await readyPrompt.prompt();
+        const choice = await readyPrompt.userChoice;
+        window.deferredAdminPwaPrompt = null;
+        setAdminDeferredPrompt(null);
+        if (choice?.outcome === 'accepted') {
+          showToast('Mengunduh & memasang aplikasi ChaizAdmin ke HP...', 'fa-arrow-down', 'success');
+          return;
+        }
+      } catch {}
+    }
+    setIsAdminInstallModalOpen(true);
+  };
 
   const handleDismissAdminInstallBanner = () => {
     setIsAdminInstallBannerDismissed(true);
@@ -3599,7 +3629,7 @@ export default function AdminApp() {
               <button
                 type="button"
                 className="admin-login-app-btn"
-                onClick={() => setIsAdminInstallModalOpen(true)}
+                onClick={handleBannerOrNavInstallClick}
                 title="Pasang Aplikasi Khusus ChaizAdmin di HP"
               >
                 <i className="fa-solid fa-mobile-screen-button"></i>
@@ -4390,7 +4420,7 @@ export default function AdminApp() {
                 <button
                   type="button"
                   className="admin-install-banner-cta"
-                  onClick={() => setIsAdminInstallModalOpen(true)}
+                  onClick={handleBannerOrNavInstallClick}
                 >
                   <i className="fa-solid fa-download"></i>
                   <span>Download</span>

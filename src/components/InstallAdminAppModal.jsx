@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 
 export default function InstallAdminAppModal({
   isOpen,
@@ -8,8 +8,13 @@ export default function InstallAdminAppModal({
   isInstalled: externalIsInstalled,
   onClearDeferredPrompt
 }) {
-  const [localPrompt, setLocalPrompt] = useState(externalDeferredPrompt || null);
+  const [localPrompt, setLocalPrompt] = useState(() =>
+    externalDeferredPrompt || (typeof window !== 'undefined' ? window.deferredAdminPwaPrompt || null : null)
+  );
   const [isInstalled, setIsInstalled] = useState(Boolean(externalIsInstalled));
+  const [swState, setSwState] = useState('checking'); // 'checking' | 'ready' | 'root-conflict' | 'registering' | 'unsupported'
+  const [inlineNotice, setInlineNotice] = useState(null); // { tone: 'info' | 'warning' | 'success', title: string, message: string }
+  const [highlightGuide, setHighlightGuide] = useState(false);
   const [notifPermission, setNotifPermission] = useState(() => {
     try {
       return typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
@@ -18,36 +23,144 @@ export default function InstallAdminAppModal({
     }
   });
   const [copiedLink, setCopiedLink] = useState(false);
+  const guideCardRef = useRef(null);
+  const noticeRef = useRef(null);
 
   useEffect(() => {
-    setLocalPrompt(externalDeferredPrompt || window.deferredAdminPwaPrompt || null);
+    const syncPrompt = (ev) => {
+      const candidate = ev?.detail || externalDeferredPrompt || window.deferredAdminPwaPrompt || null;
+      if (candidate) {
+        setLocalPrompt(candidate);
+      }
+    };
+    const handleBeforeInstall = (e) => {
+      e.preventDefault();
+      window.deferredAdminPwaPrompt = e;
+      setLocalPrompt(e);
+    };
+    const handleInstalled = () => {
+      setIsInstalled(true);
+      setLocalPrompt(null);
+      setInlineNotice({
+        tone: 'success',
+        title: 'ChaizAdmin Berhasil Terpasang!',
+        message: 'Ikon ChaizAdmin sudah ditambahkan ke layar utama HP Anda.'
+      });
+    };
+
+    syncPrompt();
+    window.addEventListener('chaiz-admin-bip', syncPrompt);
+    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+    window.addEventListener('appinstalled', handleInstalled);
+    window.addEventListener('chaiz-admin-installed', handleInstalled);
+
+    return () => {
+      window.removeEventListener('chaiz-admin-bip', syncPrompt);
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+      window.removeEventListener('appinstalled', handleInstalled);
+      window.removeEventListener('chaiz-admin-installed', handleInstalled);
+    };
   }, [externalDeferredPrompt, isOpen]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (!isOpen || typeof window === 'undefined') return undefined;
+    setInlineNotice(null);
+    setHighlightGuide(false);
+
     const standalone =
       window.matchMedia('(display-mode: standalone)').matches ||
       window.navigator.standalone === true;
     setIsInstalled(Boolean(externalIsInstalled || standalone));
-  }, [externalIsInstalled, isOpen]);
+
+    if (!('serviceWorker' in navigator)) {
+      setSwState('unsupported');
+      return undefined;
+    }
+
+    let cancelled = false;
+    const inspectSw = async () => {
+      try {
+        const ctrlUrl = navigator.serviceWorker.controller?.scriptURL || '';
+        const reg = await navigator.serviceWorker.getRegistration('/admin');
+        if (ctrlUrl && ctrlUrl.includes('/sw.js') && !ctrlUrl.includes('/admin-sw.js')) {
+          if (!cancelled) setSwState('root-conflict');
+          return;
+        }
+        if (reg && (reg.active || reg.waiting || reg.installing)) {
+          if (!cancelled) setSwState(ctrlUrl.includes('admin-sw.js') || reg.active ? 'ready' : 'registering');
+          return;
+        }
+        if (window.location.port !== '3000' && window.location.port !== '5173') {
+          await navigator.serviceWorker.register('/admin-sw.js', {
+            scope: '/admin',
+            updateViaCache: 'none'
+          });
+        }
+        if (!cancelled) setSwState('registering');
+      } catch {
+        if (!cancelled) setSwState('registering');
+      }
+    };
+    inspectSw();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, externalIsInstalled]);
 
   if (!isOpen) return null;
 
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
   const isIos = /iPhone|iPad|iPod/i.test(ua);
-  const isInAppBrowser = /(Instagram|FBAN|FBAV|Line|WhatsApp|TikTok)/i.test(ua);
-  const adminUrl = typeof window !== 'undefined' ? `${window.location.origin}/admin` : '/admin';
-  const activePrompt = localPrompt || (typeof window !== 'undefined' ? window.deferredAdminPwaPrompt : null);
+  const isAndroid = /Android/i.test(ua);
+  const isInAppBrowser = /(Instagram|FBAN|FBAV|Line|WhatsApp|TikTok|\bwv\b)/i.test(ua);
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const pathname =
+    typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')
+      ? window.location.pathname
+      : '/admin';
+  const adminUrl = origin ? `${origin}${pathname}` : '/admin';
+  const hostAndPath = typeof window !== 'undefined' ? `${window.location.host}${pathname}` : '';
+  const chromeIntentUrl =
+    isAndroid && hostAndPath
+      ? `intent://${hostAndPath}#Intent;scheme=${window.location.protocol.replace(':', '') || 'https'};package=com.android.chrome;end`
+      : '';
+  const activePrompt = localPrompt || externalDeferredPrompt || (typeof window !== 'undefined' ? window.deferredAdminPwaPrompt : null);
+
+  const revealFallbackGuide = (notice) => {
+    setInlineNotice(notice);
+    setHighlightGuide(true);
+    setTimeout(() => {
+      noticeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      guideCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 60);
+  };
 
   const handleInstallNow = async () => {
     if (activePrompt) {
       try {
-        activePrompt.prompt();
+        await activePrompt.prompt();
         const choice = await activePrompt.userChoice;
         if (choice?.outcome === 'accepted') {
+          setInlineNotice({
+            tone: 'success',
+            title: 'Mengunduh & Memasang ChaizAdmin...',
+            message: 'Tunggu beberapa detik, ikon ChaizAdmin sedang dibuat di layar utama HP Anda.'
+          });
           onShowToast?.('Mengunduh & memasang aplikasi ChaizAdmin ke HP...', 'fa-arrow-down', 'success');
+        } else {
+          setInlineNotice({
+            tone: 'info',
+            title: 'Pemasangan Dibatalkan',
+            message: 'Anda dapat menekan tombol pasang lagi kapan saja atau lewat menu titik 3 browser.'
+          });
         }
-      } catch {}
+      } catch {
+        revealFallbackGuide({
+          tone: 'warning',
+          title: 'Popup Browser Tidak Muncul Otomatis',
+          message: 'Silakan ikuti langkah cepat pasang dari menu browser di bawah ini.'
+        });
+      }
       setLocalPrompt(null);
       if (typeof window !== 'undefined') {
         window.deferredAdminPwaPrompt = null;
@@ -56,25 +169,72 @@ export default function InstallAdminAppModal({
       return;
     }
 
-    if (isIos) {
-      onShowToast?.(
-        'Di iPhone Safari: ketuk ikon Bagikan (kotak + panah atas) lalu pilih "Tambah ke Layar Utama".',
-        'fa-mobile-screen-button',
-        'info'
-      );
+    if (isInAppBrowser) {
+      revealFallbackGuide({
+        tone: 'warning',
+        title: 'Browser WhatsApp / Sosmed Tidak Mendukung Download App',
+        message: isAndroid
+          ? 'Ketuk tombol "Buka di Google Chrome" di bawah, lalu pasang ChaizAdmin langsung dari Chrome.'
+          : 'Salin link /admin di bawah lalu buka lewat Safari atau Google Chrome.'
+      });
       return;
     }
 
-    onShowToast?.(
-      'Buka menu titik 3 di Chrome kanan atas -> pilih "Tambahkan ke Layar Utama" / "Install Aplikasi".',
-      'fa-circle-info',
-      'info'
-    );
+    if (isIos) {
+      const iosMsg = 'Di iPhone/iPad (Safari): ketuk tombol Bagikan (kotak + panah atas), lalu pilih "Tambah ke Layar Utama" -> Tambah.';
+      revealFallbackGuide({
+        tone: 'info',
+        title: 'Cara Pasang ChaizAdmin di iPhone / iPad',
+        message: iosMsg
+      });
+      onShowToast?.(iosMsg, 'fa-mobile-screen-button', 'info');
+      return;
+    }
+
+    if (swState === 'root-conflict') {
+      revealFallbackGuide({
+        tone: 'warning',
+        title: 'Perlu Aktivasi Engine Khusus Admin (/admin)',
+        message: 'Tekan tombol "Aktifkan Installer & Segarkan" di bawah agar Chrome mengenali ChaizAdmin sebagai aplikasi terpisah.'
+      });
+      return;
+    }
+
+    const chromeMsg =
+      'Ketuk ikon titik 3 (⋮) di pojok kanan atas Chrome -> pilih "Install aplikasi" atau "Tambahkan ke layar utama" untuk memasang ikon ChaizAdmin secara terpisah dari ChaizStore.';
+    revealFallbackGuide({
+      tone: 'info',
+      title: 'Pasang Instan via Menu Browser Chrome',
+      message: chromeMsg
+    });
+    onShowToast?.(chromeMsg, 'fa-circle-info', 'info');
+  };
+
+  const handleRepairAndReload = async () => {
+    try {
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        for (const r of regs) {
+          if (r.active?.scriptURL?.endsWith('/sw.js')) {
+            await r.update().catch(() => {});
+          }
+        }
+        await navigator.serviceWorker.register('/admin-sw.js', {
+          scope: '/admin',
+          updateViaCache: 'none'
+        });
+      }
+      window.location.reload();
+    } catch {
+      window.location.reload();
+    }
   };
 
   const handleEnableNotifications = async () => {
     if (typeof window === 'undefined' || !('Notification' in window)) {
-      onShowToast?.('Browser ini belum mendukung notifikasi sistem.', 'fa-bell-slash', 'warning');
+      const msg = 'Browser ini belum mendukung notifikasi sistem.';
+      setInlineNotice({ tone: 'warning', title: 'Tidak Didukung', message: msg });
+      onShowToast?.(msg, 'fa-bell-slash', 'warning');
       return;
     }
     try {
@@ -150,7 +310,31 @@ export default function InstallAdminAppModal({
               <i className="fa-solid fa-triangle-exclamation"></i>
               <div>
                 <strong>Dibuka dari browser dalam aplikasi (WA/IG/TikTok)</strong>
-                <p>Salin link di bawah lalu buka di <strong>Google Chrome</strong> (Android) atau <strong>Safari</strong> (iPhone) agar tombol pasang app muncul.</p>
+                <p>Pemasangan aplikasi tidak tersedia di browser mini WA/IG. Buka halaman ini di Google Chrome atau Safari.</p>
+                {chromeIntentUrl && (
+                  <a href={chromeIntentUrl} className="admin-install-open-chrome-btn">
+                    <i className="fa-brands fa-chrome"></i>
+                    <span>Buka di Google Chrome Sekarang</span>
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+
+          {swState === 'root-conflict' && !isInstalled && (
+            <div className="admin-install-alert-box">
+              <i className="fa-solid fa-arrows-rotate"></i>
+              <div>
+                <strong>Engine ChaizAdmin Perlu Disegarkan 1x</strong>
+                <p>Browser masih memakai cache halaman toko lama. Tekan tombol di bawah agar installer ChaizAdmin aktif.</p>
+                <button
+                  type="button"
+                  className="admin-install-sw-fix-btn"
+                  onClick={handleRepairAndReload}
+                >
+                  <i className="fa-solid fa-bolt"></i>
+                  <span>Aktifkan Installer &amp; Muat Ulang</span>
+                </button>
               </div>
             </div>
           )}
@@ -192,10 +376,38 @@ export default function InstallAdminAppModal({
                 : activePrompt
                 ? 'Download & Pasang ChaizAdmin Sekarang'
                 : isIos
-                ? 'Lihat Cara Pasang di iPhone (Safari)'
+                ? 'Cara Pasang di iPhone (Safari)'
                 : 'Pasang ChaizAdmin ke Layar Utama HP'}
             </span>
           </button>
+
+          {inlineNotice && (
+            <div ref={noticeRef} className={`admin-install-inline-notice is-${inlineNotice.tone || 'info'}`}>
+              <i
+                className={`fa-solid ${
+                  inlineNotice.tone === 'success'
+                    ? 'fa-circle-check'
+                    : inlineNotice.tone === 'warning'
+                    ? 'fa-triangle-exclamation'
+                    : 'fa-circle-info'
+                }`}
+              ></i>
+              <div>
+                <strong>{inlineNotice.title}</strong>
+                <p>{inlineNotice.message}</p>
+                {!activePrompt && !isIos && !isInAppBrowser && (
+                  <button
+                    type="button"
+                    className="admin-install-sw-fix-btn"
+                    onClick={handleRepairAndReload}
+                  >
+                    <i className="fa-solid fa-arrows-rotate"></i>
+                    <span>Muat Ulang Halaman / Cek Prompt Lagi</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="admin-install-notif-card">
             <div className="admin-install-notif-info">
@@ -220,7 +432,10 @@ export default function InstallAdminAppModal({
             </button>
           </div>
 
-          <div className="admin-install-guide-card">
+          <div
+            ref={guideCardRef}
+            className={`admin-install-guide-card ${highlightGuide ? 'is-highlighted' : ''}`}
+          >
             <div className="admin-install-guide-title">
               <i className="fa-solid fa-book-open"></i>
               <span>Panduan Pasang di HP (Gratis &amp; Instan)</span>
@@ -228,7 +443,7 @@ export default function InstallAdminAppModal({
             <ul>
               <li>
                 <strong>Android (Chrome / Edge):</strong> Ketuk ikon titik 3 (⋮) kanan atas &rarr; pilih{' '}
-                <em>"Install Aplikasi"</em> atau <em>"Tambahkan ke Layar Utama"</em> &rarr; ketuk <strong>Install</strong>.
+                <em>"Install aplikasi"</em> atau <em>"Tambahkan ke layar utama"</em> &rarr; ketuk <strong>Install</strong>.
               </li>
               <li>
                 <strong>iPhone / iPad (Safari):</strong> Ketuk tombol <em>Bagikan (Share)</em> di bawah &rarr; pilih{' '}
