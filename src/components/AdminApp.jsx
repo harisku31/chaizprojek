@@ -126,6 +126,7 @@ import AdminBackupTab from './AdminBackupTab';
 import AdminChatTab from './AdminChatTab';
 import AdminDepositSellerPanel from './AdminDepositSellerPanel';
 import AdminSellerTokoTab from './AdminSellerTokoTab';
+import InstallAdminAppModal from './InstallAdminAppModal';
 import { getAccountVerificationBadgeInfo } from '../utils/userAuth';
 
 // Helper: Bersihkan nomor HP untuk format WhatsApp internasional (62xxxx)
@@ -293,6 +294,60 @@ const formatWhatsAppFulfillMessage = (order, mode = 'premium_account', data = {}
   return lines.join('\n');
 };
 
+const ADMIN_VALID_TABS = new Set([
+  'dashboard',
+  'users',
+  'activity',
+  'gudang',
+  'orders',
+  'chat',
+  'deposits',
+  'sellers',
+  'vouchers',
+  'analytics',
+  'backup'
+]);
+const ADMIN_INSTALL_BANNER_DISMISS_KEY = 'chaiz_admin_install_dismissed_until';
+
+const resolveInitialAdminTab = () => {
+  try {
+    if (typeof window === 'undefined') return 'dashboard';
+    const tabParam = new URLSearchParams(window.location.search).get('tab');
+    const normalized = String(tabParam || '').trim().toLowerCase();
+    return ADMIN_VALID_TABS.has(normalized) ? normalized : 'dashboard';
+  } catch {
+    return 'dashboard';
+  }
+};
+
+const sendAdminDeviceNotification = async (title, body, targetTab = 'orders') => {
+  try {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (Notification.permission !== 'granted') return;
+    const tag = `chaizadmin-${targetTab}`;
+    const url = `/admin?tab=${encodeURIComponent(targetTab)}`;
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration('/admin');
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, {
+          body,
+          icon: '/admin-icon-192.png',
+          badge: '/admin-icon-192.png',
+          tag,
+          renotify: true,
+          data: { url }
+        });
+        return;
+      }
+    }
+    new Notification(title, {
+      body,
+      icon: '/admin-icon-192.png',
+      tag
+    });
+  } catch {}
+};
+
 export default function AdminApp() {
   // Admin Auth State
   const [adminSession, setAdminSession] = useState(() => getAdminSession());
@@ -303,8 +358,8 @@ export default function AdminApp() {
   const [loginError, setLoginError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
 
-  // Active Main Admin Tab: 'dashboard' | 'users' | 'activity' | 'gudang' | 'orders' | 'deposits' | 'vouchers' | 'analytics' | 'backup'
-  const [activeAdminTab, setActiveAdminTab] = useState('dashboard');
+  // Active Main Admin Tab: 'dashboard' | 'users' | 'activity' | 'gudang' | 'orders' | 'chat' | 'deposits' | 'sellers' | 'vouchers' | 'analytics' | 'backup'
+  const [activeAdminTab, setActiveAdminTab] = useState(() => resolveInitialAdminTab());
   const [hoveredDashDay, setHoveredDashDay] = useState(null);
   const [adminTheme, setAdminTheme] = useState(() => {
     try {
@@ -315,6 +370,53 @@ export default function AdminApp() {
     }
   });
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
+  const [isAdminInstallModalOpen, setIsAdminInstallModalOpen] = useState(false);
+  const [adminDeferredPrompt, setAdminDeferredPrompt] = useState(() =>
+    typeof window !== 'undefined' ? window.deferredAdminPwaPrompt || null : null
+  );
+  const [isAdminPwaInstalled, setIsAdminPwaInstalled] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  });
+  const [isAdminInstallBannerDismissed, setIsAdminInstallBannerDismissed] = useState(() => {
+    try {
+      const until = Number(localStorage.getItem(ADMIN_INSTALL_BANNER_DISMISS_KEY) || 0);
+      return until > Date.now();
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onBeforeInstall = (e) => {
+      e.preventDefault();
+      window.deferredAdminPwaPrompt = e;
+      setAdminDeferredPrompt(e);
+    };
+    const onAppInstalled = () => {
+      window.deferredAdminPwaPrompt = null;
+      setAdminDeferredPrompt(null);
+      setIsAdminPwaInstalled(true);
+      showToast('Aplikasi ChaizAdmin berhasil dipasang di perangkat Anda!', 'fa-circle-check', 'success');
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
+  }, []);
+
+  const handleDismissAdminInstallBanner = () => {
+    setIsAdminInstallBannerDismissed(true);
+    try {
+      localStorage.setItem(
+        ADMIN_INSTALL_BANNER_DISMISS_KEY,
+        String(Date.now() + 7 * 24 * 60 * 60 * 1000)
+      );
+    } catch {}
+  };
 
   useEffect(() => {
     try {
@@ -1099,6 +1201,11 @@ export default function AdminApp() {
         if (!isSellerOrder(newTrx)) {
           playAdminOrderSound();
           showToast(`🔔 [INSTAN] Pesanan masuk: ${newTrx.productName} dari ${newTrx.customerName || 'Pelanggan'}!`, 'fa-bell text-warning', 'success');
+          sendAdminDeviceNotification(
+            'Pesanan Baru — ChaizAdmin',
+            `${newTrx.productName || 'Produk'} dari ${newTrx.customerName || 'Pelanggan'}`,
+            'orders'
+          );
         }
       },
       onOrderUpdated: (updatedTrx) => {
@@ -1168,6 +1275,11 @@ export default function AdminApp() {
               `💬 Pesan baru dari ${msg.senderName || 'Pelanggan'} (#${oid}): "${String(msg.message || '').slice(0, 55)}"`,
               'fa-comments text-success',
               'success'
+            );
+            sendAdminDeviceNotification(
+              `Pesan Baru dari ${msg.senderName || 'Pelanggan'}`,
+              String(msg.message || '').slice(0, 90),
+              'chat'
             );
           }
         }
@@ -1600,6 +1712,16 @@ export default function AdminApp() {
     const safeDeps = Array.isArray(depositsList) ? depositsList.filter(Boolean) : [];
     return safeDeps.filter((d) => d && d.status === 'pending').length;
   }, [depositsList]);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined') return;
+    const totalBadge = (pendingOrdersCount || 0) + (pendingDepositsCount || 0) + (totalChatUnread || 0);
+    if (totalBadge > 0 && typeof navigator.setAppBadge === 'function') {
+      navigator.setAppBadge(totalBadge).catch(() => {});
+    } else if (totalBadge === 0 && typeof navigator.clearAppBadge === 'function') {
+      navigator.clearAppBadge().catch(() => {});
+    }
+  }, [pendingOrdersCount, pendingDepositsCount, totalChatUnread]);
 
   const depositsStats = useMemo(() => {
     let totalApprovedAmount = 0;
@@ -3472,15 +3594,29 @@ export default function AdminApp() {
             <span>Kembali ke Toko</span>
           </a>
 
-          <button
-            type="button"
-            className="admin-nav-btn btn-theme-switch"
-            onClick={toggleAdminTheme}
-            title={adminTheme === 'obsidian' ? 'Ganti ke Tema Terang (Daylight)' : 'Ganti ke Tema Gelap (Obsidian)'}
-          >
-            <i className={`fa-solid ${adminTheme === 'obsidian' ? 'fa-sun' : 'fa-moon'}`}></i>
-            <span>{adminTheme === 'obsidian' ? 'Mode Terang' : 'Mode Gelap'}</span>
-          </button>
+          <div className="admin-login-top-actions">
+            {!isAdminPwaInstalled && (
+              <button
+                type="button"
+                className="admin-login-app-btn"
+                onClick={() => setIsAdminInstallModalOpen(true)}
+                title="Pasang Aplikasi Khusus ChaizAdmin di HP"
+              >
+                <i className="fa-solid fa-mobile-screen-button"></i>
+                <span>Download App HP</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="admin-nav-btn btn-theme-switch"
+              onClick={toggleAdminTheme}
+              title={adminTheme === 'obsidian' ? 'Ganti ke Tema Terang (Daylight)' : 'Ganti ke Tema Gelap (Obsidian)'}
+            >
+              <i className={`fa-solid ${adminTheme === 'obsidian' ? 'fa-sun' : 'fa-moon'}`}></i>
+              <span>{adminTheme === 'obsidian' ? 'Mode Terang' : 'Mode Gelap'}</span>
+            </button>
+          </div>
         </header>
 
         <div className="admin-login-studio">
@@ -3626,6 +3762,15 @@ export default function AdminApp() {
             </div>
           </section>
         </div>
+
+        <InstallAdminAppModal
+          isOpen={isAdminInstallModalOpen}
+          onClose={() => setIsAdminInstallModalOpen(false)}
+          onShowToast={showToast}
+          deferredPrompt={adminDeferredPrompt}
+          isInstalled={isAdminPwaInstalled}
+          onClearDeferredPrompt={() => setAdminDeferredPrompt(null)}
+        />
 
         {/* Toast Container */}
         <div className="admin-toast-container">
@@ -3854,8 +3999,30 @@ export default function AdminApp() {
           </button>
         </div>
 
+        {!isDrawer && (
+          <button
+            type="button"
+            className={`sidebar-install-app-btn ${isAdminPwaInstalled ? 'is-installed' : ''}`}
+            onClick={() => setIsAdminInstallModalOpen(true)}
+            title="Pasang Aplikasi ChaizAdmin di HP atau Desktop"
+          >
+            <i className="fa-solid fa-mobile-screen-button"></i>
+            <span>{isAdminPwaInstalled ? 'Mode App Terpasang' : 'Download App HP'}</span>
+          </button>
+        )}
+
         {isDrawer && (
           <div className="drawer-mobile-shortcuts">
+            <button
+              type="button"
+              onClick={() => {
+                setIsMobileDrawerOpen(false);
+                setIsAdminInstallModalOpen(true);
+              }}
+            >
+              <i className="fa-solid fa-mobile-screen-button text-emerald"></i>
+              <span>Download App</span>
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -3952,6 +4119,16 @@ export default function AdminApp() {
               }}
             >
               <i className={`fa-solid ${adminSoundOn ? 'fa-bell' : 'fa-bell-slash'}`}></i>
+            </button>
+
+            <button
+              type="button"
+              className={`admin-nav-btn btn-install-app ${adminDeferredPrompt ? 'is-ready' : ''} ${isAdminPwaInstalled ? 'is-installed' : ''}`}
+              onClick={() => setIsAdminInstallModalOpen(true)}
+              title={isAdminPwaInstalled ? 'Aplikasi ChaizAdmin aktif' : 'Download / Pasang Aplikasi ChaizAdmin ke HP'}
+            >
+              <i className="fa-solid fa-mobile-screen-button"></i>
+              <span className="btn-label-hide-mobile">{isAdminPwaInstalled ? 'App Aktif' : 'App HP'}</span>
             </button>
 
             <button
@@ -4119,6 +4296,18 @@ export default function AdminApp() {
 
               <button
                 type="button"
+                className="mobile-sheet-ctrl-btn is-install-app"
+                onClick={() => {
+                  setIsMobileDrawerOpen(false);
+                  setIsAdminInstallModalOpen(true);
+                }}
+              >
+                <i className="fa-solid fa-mobile-screen-button"></i>
+                <span>{isAdminPwaInstalled ? 'Info App Admin' : 'Download App HP'}</span>
+              </button>
+
+              <button
+                type="button"
                 className="mobile-sheet-ctrl-btn"
                 onClick={() => {
                   setIsMobileDrawerOpen(false);
@@ -4186,6 +4375,38 @@ export default function AdminApp() {
         </aside>
 
         <main className="admin-main-container">
+          {!isAdminPwaInstalled && !isAdminInstallBannerDismissed && activeAdminTab !== 'chat' && (
+            <div className="admin-mobile-install-banner" role="region" aria-label="Pasang Aplikasi ChaizAdmin">
+              <div className="admin-install-banner-left">
+                <img src="/admin-icon-192.png" alt="ChaizAdmin" className="admin-install-banner-icon" />
+                <div className="admin-install-banner-text">
+                  <strong>
+                    <span>ChaizAdmin</span> <span className="admin-install-banner-pill">App HP</span>
+                  </strong>
+                  <small>Pesanan &amp; chat instan di layar utama</small>
+                </div>
+              </div>
+              <div className="admin-install-banner-actions">
+                <button
+                  type="button"
+                  className="admin-install-banner-cta"
+                  onClick={() => setIsAdminInstallModalOpen(true)}
+                >
+                  <i className="fa-solid fa-download"></i>
+                  <span>Download</span>
+                </button>
+                <button
+                  type="button"
+                  className="admin-install-banner-close"
+                  onClick={handleDismissAdminInstallBanner}
+                  aria-label="Tutup banner download app"
+                >
+                  <i className="fa-solid fa-xmark"></i>
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="admin-tab-viewport" key={activeAdminTab}>
 
         {/* ===================================================================
@@ -11868,6 +12089,15 @@ export default function AdminApp() {
           </div>
         );
       })()}
+
+      <InstallAdminAppModal
+        isOpen={isAdminInstallModalOpen}
+        onClose={() => setIsAdminInstallModalOpen(false)}
+        onShowToast={showToast}
+        deferredPrompt={adminDeferredPrompt}
+        isInstalled={isAdminPwaInstalled}
+        onClearDeferredPrompt={() => setAdminDeferredPrompt(null)}
+      />
 
       {/* Toast Notification Container */}
       <div className="admin-toast-container">

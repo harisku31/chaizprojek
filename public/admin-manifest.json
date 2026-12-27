@@ -1,0 +1,82 @@
+{
+  "id": "/admin",
+  "name": "ChaizStore Admin — Kontrol Toko",
+  "short_name": "ChaizAdmin",
+  "description": "Aplikasi khusus Admin ChaizStore untuk memantau pesanan masuk, chat pelanggan, verifikasi deposit, dan stok toko dari HP.",
+  "start_url": "/admin",
+  "scope": "/admin",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait-primary",
+  "background_color": "#070b14",
+  "theme_color": "#10b981",
+  "icons": [
+    {
+      "src": "/admin-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/admin-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Pesanan Masuk",
+      "short_name": "Pesanan",
+      "description": "Buka antrean pesanan resmi yang menunggu diproses",
+      "url": "/admin?tab=orders",
+      "icons": [
+        {
+          "src": "/admin-icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Chat Pelanggan",
+      "short_name": "Chat",
+      "description": "Balas chat transaksi & ChatMe Direct",
+      "url": "/admin?tab=chat",
+      "icons": [
+        {
+          "src": "/admin-icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Verifikasi Deposit",
+      "short_name": "Deposit",
+      "description": "Cek & setujui isi saldo pembeli",
+      "url": "/admin?tab=deposits",
+      "icons": [
+        {
+          "src": "/admin-icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Dashboard Toko",
+      "short_name": "Dashboard",
+      "description": "Ringkasan omset dan statistik ChaizStore",
+      "url": "/admin?tab=dashboard",
+      "icons": [
+        {
+          "src": "/admin-icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ],
+  "categories": ["business", "productivity"]
+}
