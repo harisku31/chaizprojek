@@ -8,7 +8,7 @@ import {
 } from '../utils/qrisGateway';
 import { createTransaction } from '../utils/transactions';
 import { markVoucherAsUsed } from '../data/vouchers';
-import { playUserNoticeSound } from '../utils/audioNotification';
+import { playUserNoticeSound, playUserSuccessSound } from '../utils/audioNotification';
 import { QrisLogo, GopayLogo } from './PaymentLogos';
 import { STORE_CLOSURE_CONFIG } from '../data/config';
 import {
@@ -104,6 +104,8 @@ export default function QrisPaymentPage({
   const [isVerifying, setIsVerifying] = useState(false);
   const [isPaid, setIsPaid] = useState(false);
   const [redirectCountdown, setRedirectCountdown] = useState(4);
+  const [paidOrdersList, setPaidOrdersList] = useState([]);
+  const [instantPhase, setInstantPhase] = useState('idle'); // 'idle' | 'processing' | 'delivered'
   const isPaidRef = useRef(false);
 
   // Nominal yang wajib dibayar persis (dari gateway JansPayment + penyesuaian layanan otomatis)
@@ -209,6 +211,7 @@ export default function QrisPaymentPage({
     );
 
     const createdOrderIds = [];
+    const createdOrders = [];
     itemsList.forEach((it) => {
       const itemSellerId = it.sellerId || activeOrder.sellerId || null;
       const itemSellerStoreName = it.sellerStoreName || activeOrder.sellerStoreName || null;
@@ -287,7 +290,13 @@ export default function QrisPaymentPage({
         )
       });
       if (created?.id) createdOrderIds.push(created.id);
+      if (created) createdOrders.push(created);
     });
+    setPaidOrdersList(createdOrders);
+    const hasInstantAuto = createdOrders.some((o) => o && o.autoDelivered);
+    if (hasInstantAuto) {
+      setInstantPhase('processing');
+    }
 
     // Jika pembayaran memakai voucher, hanguskan voucher secara realtime (1x pakai) di Admin & Cloud
     if (activeOrder.voucherCode) {
@@ -303,14 +312,20 @@ export default function QrisPaymentPage({
         (STORE_CLOSURE_CONFIG.groupClosedPendingOrders && !STORE_CLOSURE_CONFIG.browseOnlyClosed)
     );
     const isSellerOnlyOrder = sellerItemsSum > 0 && sellerItemsSum >= baseItemsSum;
-    playUserNoticeSound();
+    if (hasInstantAuto) {
+      playUserSuccessSound();
+    } else {
+      playUserNoticeSound();
+    }
     onShowToast?.(
-      isGroupPendingMode
+      hasInstantAuto
+        ? `⚡ Pembayaran ${formatRupiah(payableAmount)} Lunas! Akun sedang dikirim otomatis secara Instant!`
+        : isGroupPendingMode
         ? `🎉 Pembayaran JansPayment ${formatRupiah(payableAmount)} Sukses! Pesanan masuk antrean Pending Sementara (grup tutup).`
         : isSellerOnlyOrder
         ? `🎉 Pembayaran JansPayment ${formatRupiah(payableAmount)} Sukses Terverifikasi! Pesanan otomatis masuk ke halaman Seller.`
         : `🎉 Pembayaran JansPayment ${formatRupiah(payableAmount)} Sukses Terverifikasi! Pesanan otomatis masuk ke halaman admin.`,
-      'fa-circle-check text-success'
+      hasInstantAuto ? 'fa-bolt text-success' : 'fa-circle-check text-success'
     );
   };
 
@@ -462,11 +477,12 @@ export default function QrisPaymentPage({
   // 8. Countdown Auto-Redirect Setelah Pembayaran Sukses Terverifikasi
   useEffect(() => {
     if (!isPaid) return;
+    if (!isPaid || instantPhase !== 'idle') return undefined;
     const interval = setInterval(() => {
       setRedirectCountdown((prev) => {
         if (prev <= 1) {
           clearInterval(interval);
-          if (onSuccess) onSuccess(activeOrder);
+          if (onSuccess) onSuccess(paidOrdersList[0] || activeOrder, paidOrdersList);
           else if (onCancel) onCancel();
           return 0;
         }
@@ -474,7 +490,15 @@ export default function QrisPaymentPage({
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [isPaid, activeOrder, onSuccess, onCancel]);
+  }, [isPaid, instantPhase, paidOrdersList, activeOrder, onSuccess, onCancel]);
+
+  useEffect(() => {
+    if (instantPhase !== 'processing') return undefined;
+    const timer = setTimeout(() => {
+      setInstantPhase('delivered');
+    }, 1400);
+    return () => clearTimeout(timer);
+  }, [instantPhase]);
 
   return (
     <div className="qris-dedicated-page-container">
@@ -483,6 +507,25 @@ export default function QrisPaymentPage({
           /* ============================================================== */
           /* TAMPILAN SUKSES / SUCCEED CENTANG HIJAU */
           /* ============================================================== */
+          instantPhase === 'processing' ? (
+            <div className="qris-succeed-view animate-fade-in">
+              <div className="instant-orb-loading" style={{ margin: '10px auto 18px' }}>
+                <div className="instant-orb-ring"></div>
+                <i className="fa-solid fa-bolt"></i>
+              </div>
+              <div className="qris-succeed-badge">
+                <i className="fa-solid fa-circle-notch fa-spin text-warning"></i>
+                <span>PROSES INSTANT OTOMATIS</span>
+              </div>
+              <h2 className="qris-succeed-title">Memproses &amp; Mengirim Pesanan...</h2>
+              <p className="qris-succeed-desc">
+                Pembayaran lunas! Sistem sedang mengambil akun dari Gudang Vault dan mengirimkannya otomatis ke pesananmu.
+              </p>
+              <div className="instant-progress-track">
+                <div className="instant-progress-bar"></div>
+              </div>
+            </div>
+          ) : (
           <div className="qris-succeed-view animate-fade-in">
             <div className="qris-succeed-celebration">
               <div className="qris-succeed-icon-pulse">
@@ -491,31 +534,42 @@ export default function QrisPaymentPage({
             </div>
 
             <div className="qris-succeed-badge">
-              <i className="fa-solid fa-bolt-lightning text-warning"></i>
-              <span>TRANSAKSI LUNAS &bull; SUCCEED</span>
+              <i className={`fa-solid ${instantPhase === 'delivered' ? 'fa-bolt text-emerald' : 'fa-bolt-lightning text-warning'}`}></i>
+              <span>
+                {instantPhase === 'delivered' ? 'PENGIRIMAN INSTANT SELESAI' : 'TRANSAKSI LUNAS • SUCCEED'}
+              </span>
             </div>
 
             <h2 className="qris-succeed-title">
-              Pembayaran Berhasil!
+              {instantPhase === 'delivered' ? 'Pesanan Sudah Dikirim!' : 'Pembayaran Berhasil!'}
             </h2>
             <p className="qris-succeed-desc">
-              Hore! Pembayaran melalui <strong>{isGopay ? 'GoPay Instant' : 'QRIS Gateway'}</strong> sebesar{' '}
-              <strong className="text-emerald">{formatRupiah(payableAmount)}</strong> telah resmi terverifikasi.
-              {(activeOrder?.pendingGroupClosure ||
-                (STORE_CLOSURE_CONFIG.groupClosedPendingOrders && !STORE_CLOSURE_CONFIG.browseOnlyClosed)) ? (
+              {instantPhase === 'delivered' ? (
                 <>
-                  {' '}Karena grup sedang ditutup sementara, pesanan Anda masuk status{' '}
-                  <strong className="text-warning">Pending Sementara</strong> dan akan segera diproses saat grup aktif kembali.
+                  Hore! Pembayaran <strong>{formatRupiah(payableAmount)}</strong> terverifikasi dan akun kamu sudah{' '}
+                  <strong className="text-emerald">otomatis dikirim</strong>. Klik tombol di bawah untuk langsung melihat akun!
                 </>
               ) : (
-                <> Pesanan otomatis masuk ke sistem Admin ChaizStore.</>
+                <>
+                  Hore! Pembayaran melalui <strong>{isGopay ? 'GoPay Instant' : 'QRIS Gateway'}</strong> sebesar{' '}
+                  <strong className="text-emerald">{formatRupiah(payableAmount)}</strong> telah resmi terverifikasi.
+                  {(activeOrder?.pendingGroupClosure ||
+                    (STORE_CLOSURE_CONFIG.groupClosedPendingOrders && !STORE_CLOSURE_CONFIG.browseOnlyClosed)) ? (
+                    <>
+                      {' '}Karena grup sedang ditutup sementara, pesanan Anda masuk status{' '}
+                      <strong className="text-warning">Pending Sementara</strong> dan akan segera diproses saat grup aktif kembali.
+                    </>
+                  ) : (
+                    <> Pesanan otomatis masuk ke sistem Admin ChaizStore.</>
+                  )}
+                </>
               )}
             </p>
 
             <div className="qris-succeed-invoice-box">
               <div className="qris-invoice-row">
                 <span className="qris-inv-lbl">Nomor Pesanan:</span>
-                <strong className="qris-inv-val">#{activeOrder.id}</strong>
+                <strong className="qris-inv-val">#{(paidOrdersList[0]?.id) || activeOrder.id}</strong>
               </div>
               <div className="qris-invoice-row">
                 <span className="qris-inv-lbl">Gateway ID:</span>
@@ -552,31 +606,34 @@ export default function QrisPaymentPage({
               </div>
             </div>
 
-            <div className="qris-succeed-redirect-bar">
-              <div className="qris-redirect-info">
-                <span>Mengalihkan ke riwayat transaksi...</span>
-                <span className="text-cyan font-mono">{redirectCountdown}s</span>
+            {instantPhase === 'idle' && (
+              <div className="qris-succeed-redirect-bar">
+                <div className="qris-redirect-info">
+                  <span>Mengalihkan ke riwayat transaksi...</span>
+                  <span className="text-cyan font-mono">{redirectCountdown}s</span>
+                </div>
+                <div className="qris-redirect-progress-track">
+                  <div
+                    className="qris-redirect-progress-fill"
+                    style={{ width: `${Math.min(100, Math.max(0, ((4 - redirectCountdown) / 4) * 100))}%` }}
+                  ></div>
+                </div>
               </div>
-              <div className="qris-redirect-progress-track">
-                <div
-                  className="qris-redirect-progress-fill"
-                  style={{ width: `${Math.min(100, Math.max(0, ((4 - redirectCountdown) / 4) * 100))}%` }}
-                ></div>
-              </div>
-            </div>
+            )}
 
             <button
               type="button"
               className="btn-qris-view-tx-now"
               onClick={() => {
-                if (onSuccess) onSuccess(activeOrder);
+                if (onSuccess) onSuccess(paidOrdersList[0] || activeOrder, paidOrdersList);
                 else if (onCancel) onCancel();
               }}
             >
-              <span>Buka Menu Transaksi Saya Sekarang</span>
+              <span>{instantPhase === 'delivered' ? 'Cek Pesanan Kamu' : 'Buka Menu Transaksi Saya Sekarang'}</span>
               <i className="fa-solid fa-arrow-right"></i>
             </button>
           </div>
+          )
         ) : (
           /* ============================================================== */
           /* TAMPILAN NORMAL SCAN QRIS / GOPAY */

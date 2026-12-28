@@ -37,9 +37,16 @@ import {
   addAccountToProduct,
   deleteAccountFromProduct,
   updateStockManuality,
+  updateProductDeliveryMode,
   deductProductStock,
   subscribeToProductChanges
 } from '../utils/productDatabase';
+import {
+  formatBadgeCount,
+  requestAppNotificationPermission,
+  syncAppIconBadge,
+  sendDeviceNotification
+} from '../utils/mobileBadge';
 import {
   getTransactions,
   fulfillTransaction,
@@ -322,28 +329,20 @@ const resolveInitialAdminTab = () => {
 
 const sendAdminDeviceNotification = async (title, body, targetTab = 'orders') => {
   try {
-    if (typeof window === 'undefined' || !('Notification' in window)) return;
-    if (Notification.permission !== 'granted') return;
-    const tag = `chaizadmin-${targetTab}`;
-    const url = `/admin?tab=${encodeURIComponent(targetTab)}`;
-    if ('serviceWorker' in navigator) {
-      const reg = await navigator.serviceWorker.getRegistration('/admin');
-      if (reg && typeof reg.showNotification === 'function') {
-        await reg.showNotification(title, {
-          body,
-          icon: '/admin-icon-192.png',
-          badge: '/admin-icon-192.png',
-          tag,
-          renotify: true,
-          data: { url }
-        });
-        return;
-      }
-    }
-    new Notification(title, {
+    const liveBadge =
+      typeof window !== 'undefined' && typeof window.__chaizAdminBadgeCount === 'number'
+        ? Math.max(1, window.__chaizAdminBadgeCount)
+        : 1;
+    await sendDeviceNotification({
+      title,
       body,
       icon: '/admin-icon-192.png',
-      tag
+      badge: '/admin-icon-192.png',
+      tag: `chaizadmin-${targetTab}`,
+      url: `/admin?tab=${encodeURIComponent(targetTab)}`,
+      swScope: '/admin',
+      badgeCount: liveBadge,
+      nativeTarget: targetTab
     });
   } catch {}
 };
@@ -838,11 +837,21 @@ export default function AdminApp() {
             'fa-wallet text-success',
             'success'
           );
+          sendAdminDeviceNotification(
+            'Deposit Lunas — ChaizAdmin',
+            `Top Up ${amtFormatted} dari ${userDisplay} sudah masuk dompet.`,
+            'deposits'
+          );
         } else {
           showToast(
             `🔔 [DEPO BARU] Permintaan Top Up ${amtFormatted} dari ${userDisplay} masuk!`,
             'fa-bell text-warning',
             'warning'
+          );
+          sendAdminDeviceNotification(
+            'Deposit Baru Masuk — ChaizAdmin',
+            `Top Up ${amtFormatted} dari ${userDisplay} menunggu verifikasi.`,
+            'deposits'
           );
         }
       }
@@ -1030,6 +1039,13 @@ export default function AdminApp() {
         if (!newTrx || !isSellerOrder(newTrx)) {
           playAdminOrderSound();
           showToast('🔔 Pesanan baru masuk dari pelanggan!', 'fa-bell text-warning', 'success');
+          if (!newTrx || newTrx.status !== 'completed') {
+            sendAdminDeviceNotification(
+              'Pesanan Baru — ChaizAdmin',
+              `${newTrx?.productName || 'Pesanan'} dari ${newTrx?.customerName || 'Pelanggan'}`,
+              'orders'
+            );
+          }
         }
       }
     };
@@ -1071,6 +1087,11 @@ export default function AdminApp() {
           if (hasNewOrder) {
             playAdminOrderSound();
             showToast('🔔 Pesanan baru masuk dari pelanggan!', 'fa-bell text-warning', 'success');
+            sendAdminDeviceNotification(
+              'Pesanan Baru Masuk — ChaizAdmin',
+              'Ada pesanan baru pelanggan yang menunggu diproses.',
+              'orders'
+            );
           }
           liveOrders.forEach((o) => knownOrderIdsRef.current.add(o.id));
         }
@@ -1099,6 +1120,11 @@ export default function AdminApp() {
             if (hasNew) {
               playAdminOrderSound();
               showToast('🔔 Pesanan baru masuk dari pelanggan!', 'fa-bell text-warning', 'success');
+              sendAdminDeviceNotification(
+                'Pesanan Baru Masuk — ChaizAdmin',
+                'Ada pesanan baru pelanggan yang menunggu diproses.',
+                'orders'
+              );
             }
             fresh.forEach((o) => knownOrderIdsRef.current.add(o.id));
             setOrdersList(fresh);
@@ -1310,6 +1336,11 @@ export default function AdminApp() {
         if (store && store.status === 'pending') {
           playAdminOrderSound();
           showToast(`🏪 Pendaftaran Seller Baru: "${store.storeName}" menunggu dibaca & di-ACC!`, 'fa-store text-warning', 'info');
+          sendAdminDeviceNotification(
+            'Pendaftaran Seller Baru — ChaizAdmin',
+            `Toko "${store.storeName}" menunggu review & ACC Admin.`,
+            'sellers'
+          );
         }
       },
       onSellerWithdrawalUpdated: (wd) => {
@@ -1323,6 +1354,11 @@ export default function AdminApp() {
         if (wd && wd.status === 'pending') {
           playAdminOrderSound();
           showToast(`🏦 Ajuan Pencairan Uang Seller: ${wd.sellerStoreName} (Rp ${Number(wd.amount || 0).toLocaleString('id-ID')} via ${wd.methodLabel})!`, 'fa-money-bill-transfer text-cyan', 'info');
+          sendAdminDeviceNotification(
+            'Pencairan Dana Seller — ChaizAdmin',
+            `${wd.sellerStoreName} mengajukan penarikan Rp ${Number(wd.amount || 0).toLocaleString('id-ID')}.`,
+            'sellers'
+          );
         }
       },
       onSellerWalletUpdated: () => {
@@ -1343,6 +1379,11 @@ export default function AdminApp() {
           `🔑 Ajuan Lupa Password masuk: @${reqObj.username} (${reqObj.accountName})! Cek Seller Toko -> Reset Password.`,
           'fa-key text-warning',
           'info'
+        );
+        sendAdminDeviceNotification(
+          'Permintaan Reset Password — ChaizAdmin',
+          `@${reqObj.username} (${reqObj.accountName}) mengajukan bantuan reset password.`,
+          'sellers'
         );
       },
       onPasswordResetUpdated: () => {
@@ -1662,6 +1703,57 @@ export default function AdminApp() {
     }
   };
 
+  const handleSetProductDeliveryMode = (product, mode, e) => {
+    if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+    if (!product || !product.id) return;
+    const nextMode = mode === 'instant' ? 'instant' : 'manual';
+    try {
+      const res = updateProductDeliveryMode(product.id, nextMode);
+      setSelectedProductForRestock((prev) =>
+        prev && prev.id === product.id ? res.product : prev
+      );
+      recordUserActivity(
+        adminSession || { name: 'Admin ChaizStore', email: 'admin@chaizstore.local' },
+        'DELIVERY_MODE',
+        `Mode pengiriman ${product.name} diubah ke ${nextMode === 'instant' ? 'INSTANT (Otomatis)' : 'MANUAL'}`
+      );
+      const vaultCount = Array.isArray(res.product?.accounts) ? res.product.accounts.length : 0;
+      if (nextMode === 'instant' && vaultCount === 0) {
+        showToast(
+          `⚡ ${product.name} diatur ke INSTANT! Catatan: Isi Akun Vault dulu agar bisa terkirim otomatis saat dibeli.`,
+          'fa-bolt text-warning',
+          'info'
+        );
+      } else {
+        showToast(
+          nextMode === 'instant'
+            ? `⚡ ${product.name} diset ke INSTANT (${vaultCount} akun Vault siap kirim otomatis!)`
+            : `🛠️ ${product.name} diset ke MANUAL (pesanan dikirim manual oleh Admin).`,
+          nextMode === 'instant' ? 'fa-bolt text-success' : 'fa-hand',
+          'success'
+        );
+      }
+    } catch (err) {
+      showToast(err.message || 'Gagal mengubah mode pengiriman produk', 'fa-circle-xmark', 'error');
+    }
+  };
+
+  const handleEnableAdminDeviceNotifications = async () => {
+    const res = await requestAppNotificationPermission();
+    if (res === 'granted') {
+      await sendAdminDeviceNotification(
+        'Notifikasi & Badge ChaizAdmin Aktif!',
+        'Pesanan masuk, deposit & chat akan tampil dengan lencana angka di ikon aplikasi HP Anda.',
+        'orders'
+      );
+      showToast('🔔 Izin Notifikasi HP & Badge Lencana Ikon Aplikasi aktif!', 'fa-bell text-success', 'success');
+    } else if (res === 'denied') {
+      showToast('Izin notifikasi diblokir browser. Aktifkan di Pengaturan Situs HP/Chrome.', 'fa-triangle-exclamation', 'warning');
+    } else {
+      showToast('Browser tidak mendukung Notifikasi OS.', 'fa-circle-info', 'info');
+    }
+  };
+
   // Orders (Menu 4) Stats Summary & Filtered List (hanya pesanan resmi Admin, bukan Seller)
   const pendingOrdersCount = useMemo(() => {
     const safeOrders = Array.isArray(adminOrdersList) ? adminOrdersList.filter(Boolean) : [];
@@ -1725,15 +1817,32 @@ export default function AdminApp() {
     return safeDeps.filter((d) => d && d.status === 'pending').length;
   }, [depositsList]);
 
+  const pendingSellersCount = useMemo(
+    () => (allSellerStoresList || []).filter((s) => s && s.status === 'pending').length,
+    [allSellerStoresList]
+  );
+  const pendingWithdrawalsCount = useMemo(
+    () => (sellerWithdrawalsList || []).filter((w) => w && w.status === 'pending').length,
+    [sellerWithdrawalsList]
+  );
+  const pendingPasswordResetsCount = useMemo(
+    () => (passwordResetRequests || []).filter((r) => r && r.status === 'pending').length,
+    [passwordResetRequests]
+  );
+  const pendingSellerAlertsTotal =
+    pendingSellersCount + pendingWithdrawalsCount + pendingPasswordResetsCount;
+
   useEffect(() => {
-    if (typeof navigator === 'undefined') return;
-    const totalBadge = (pendingOrdersCount || 0) + (pendingDepositsCount || 0) + (totalChatUnread || 0);
-    if (totalBadge > 0 && typeof navigator.setAppBadge === 'function') {
-      navigator.setAppBadge(totalBadge).catch(() => {});
-    } else if (totalBadge === 0 && typeof navigator.clearAppBadge === 'function') {
-      navigator.clearAppBadge().catch(() => {});
+    const totalBadge =
+      (pendingOrdersCount || 0) +
+      (pendingDepositsCount || 0) +
+      (totalChatUnread || 0) +
+      (pendingSellerAlertsTotal || 0);
+    if (typeof window !== 'undefined') {
+      window.__chaizAdminBadgeCount = totalBadge;
     }
-  }, [pendingOrdersCount, pendingDepositsCount, totalChatUnread]);
+    syncAppIconBadge(totalBadge, { baseTitle: 'ChaizAdmin Studio' });
+  }, [pendingOrdersCount, pendingDepositsCount, totalChatUnread, pendingSellerAlertsTotal]);
 
   const depositsStats = useMemo(() => {
     let totalApprovedAmount = 0;
@@ -3803,10 +3912,6 @@ export default function AdminApp() {
   // VIEW 2: DASHBOARD UTAMA ADMIN (CLEAN MODERN SaaS BACKOFFICE)
   // =========================================================================
   const activeVouchersCount = vouchersList.filter((v) => !v.isUsed && v.isActive !== false).length;
-  const pendingSellersCount = (allSellerStoresList || []).filter((s) => s && s.status === 'pending').length;
-  const pendingWithdrawalsCount = (sellerWithdrawalsList || []).filter((w) => w && w.status === 'pending').length;
-  const pendingPasswordResetsCount = (passwordResetRequests || []).filter((r) => r && r.status === 'pending').length;
-  const pendingSellerAlertsTotal = pendingSellersCount + pendingWithdrawalsCount + pendingPasswordResetsCount;
 
   const adminNavSections = [
     {
@@ -3971,7 +4076,7 @@ export default function AdminApp() {
                   <span className="sidebar-item-label">{item.label}</span>
                   {item.count !== null && item.count !== undefined && (
                     <span className={`sidebar-item-badge ${item.alert ? 'badge-alert-pulse' : ''}`}>
-                      {item.count}
+                      {typeof item.count === 'number' ? formatBadgeCount(item.count) : item.count}
                     </span>
                   )}
                 </button>
@@ -4001,6 +4106,15 @@ export default function AdminApp() {
           >
             <i className={`fa-solid ${adminSoundOn ? 'fa-bell' : 'fa-bell-slash'}`}></i>
             <span>{adminSoundOn ? 'Notif Suara ON' : 'Muted'}</span>
+          </button>
+          <button
+            type="button"
+            className="btn-test-chime"
+            onClick={handleEnableAdminDeviceNotifications}
+            title="Aktifkan & tes notifikasi tray + badge angka di HP"
+            aria-label="Aktifkan notifikasi HP"
+          >
+            <i className="fa-solid fa-mobile-screen"></i>
           </button>
           <button
             type="button"
@@ -6404,6 +6518,43 @@ export default function AdminApp() {
                           ></div>
                         </div>
                       </div>
+
+                      {/* Switch Pengiriman: Manual vs Instant Otomatis */}
+                      <div
+                        className="gudang-delivery-row"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <span className="gudang-delivery-label">
+                          <i className={`fa-solid ${prod.deliveryMode === 'instant' ? 'fa-bolt text-emerald' : 'fa-hand text-cyan'}`}></i>
+                          <span>Pengiriman:</span>
+                        </span>
+                        <div className="gudang-delivery-toggle" role="group" aria-label={`Mode pengiriman ${prod.name}`}>
+                          <button
+                            type="button"
+                            className={`gudang-mode-pill ${prod.deliveryMode !== 'instant' ? 'active-manual' : ''}`}
+                            onClick={(e) => handleSetProductDeliveryMode(prod, 'manual', e)}
+                            title="Kirim akun secara manual lewat menu Pesanan"
+                          >
+                            <i className="fa-solid fa-hand"></i>
+                            <span>Manual</span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`gudang-mode-pill ${prod.deliveryMode === 'instant' ? 'active-instant' : ''}`}
+                            onClick={(e) => handleSetProductDeliveryMode(prod, 'instant', e)}
+                            title="Kirim otomatis dari Vault saat pembayaran lunas"
+                          >
+                            <i className="fa-solid fa-bolt"></i>
+                            <span>Instant</span>
+                          </button>
+                        </div>
+                      </div>
+                      {prod.deliveryMode === 'instant' && accountsCount === 0 && (
+                        <div className="gudang-instant-warn">
+                          <i className="fa-solid fa-triangle-exclamation"></i>
+                          <span>Vault kosong! Tambah akun agar mode Instant otomatis mengirim ke pembeli.</span>
+                        </div>
+                      )}
 
                       <div className="gudang-card-footer">
                         <div className="gudang-vault-pill" title="Jumlah akun tersimpan di database vault">
@@ -9819,6 +9970,39 @@ export default function AdminApp() {
             </div>
 
             <div className="admin-modal-body modal-gudang-body">
+              {/* Mode Pengiriman Produk: Manual vs Instant Otomatis */}
+              <div className="restock-delivery-mode-panel">
+                <div className="restock-delivery-info">
+                  <strong>
+                    <i className={`fa-solid ${selectedProductForRestock.deliveryMode === 'instant' ? 'fa-bolt text-emerald' : 'fa-hand text-cyan'}`}></i>{' '}
+                    Mode Pengiriman Pembeli:
+                  </strong>
+                  <small>
+                    {selectedProductForRestock.deliveryMode === 'instant'
+                      ? 'INSTANT — Pembeli yang lunas otomatis menerima akun dari Database Vault tanpa tunggu admin!'
+                      : 'MANUAL — Pesanan masuk ke antrean Pesanan Masuk untuk dikirim manual oleh Admin.'}
+                  </small>
+                </div>
+                <div className="gudang-delivery-toggle is-modal" role="group" aria-label="Pilih mode pengiriman">
+                  <button
+                    type="button"
+                    className={`gudang-mode-pill ${selectedProductForRestock.deliveryMode !== 'instant' ? 'active-manual' : ''}`}
+                    onClick={(e) => handleSetProductDeliveryMode(selectedProductForRestock, 'manual', e)}
+                  >
+                    <i className="fa-solid fa-hand"></i>
+                    <span>Manual</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`gudang-mode-pill ${selectedProductForRestock.deliveryMode === 'instant' ? 'active-instant' : ''}`}
+                    onClick={(e) => handleSetProductDeliveryMode(selectedProductForRestock, 'instant', e)}
+                  >
+                    <i className="fa-solid fa-bolt"></i>
+                    <span>Instant</span>
+                  </button>
+                </div>
+              </div>
+
               {/* Restock Mode Switcher: 1. Tambahkan Akun & Password | 2. Manuality */}
               <div className="restock-mode-tabs">
                 <button

@@ -737,8 +737,9 @@ export default function CheckoutModal({
     let capcutAccountLine = '';
 
     // Simpan otomatis ke sistem Transaksi Pelanggan & Admin secara lokal & cloud
+    const createdOrderIds = [];
+    const createdOrders = [];
     try {
-      const createdOrderIds = [];
       preparedItems.forEach((item) => {
         const isItemMlbb = Boolean(item.customerMlUserId) || String(item.productId || '').startsWith('mlbb-');
         const isItemWuwa = Boolean(item.customerWuwaUserId) || String(item.productId || '').startsWith('wuwa-');
@@ -790,6 +791,7 @@ export default function CheckoutModal({
           pendingGroupClosure: !isPurchaseClosed && isGroupClosedPending
         });
         if (created?.id) createdOrderIds.push(created.id);
+        if (created) createdOrders.push(created);
       });
 
       // Jika pesanan menggunakan voucher (produk resmi admin), hanguskan voucher (1x Pakai) di lokal, Cloud Firebase & SQLite Admin
@@ -803,17 +805,22 @@ export default function CheckoutModal({
     } catch (err) {}
 
     setIsSubmitting(false);
-    onOrderSuccess(source);
+    onOrderSuccess(source, createdOrders);
     onClose();
 
-    playUserNoticeSound();
+    const hasInstantAutoOrder = createdOrders.some((o) => o && o.autoDelivered);
+    if (!hasInstantAutoOrder) {
+      playUserNoticeSound();
+    }
     const isPendingGroupMode = !isPurchaseClosed && isGroupClosedPending;
     if (dompetSettled) {
       onShowToast(
-        isPendingGroupMode
+        hasInstantAutoOrder
+          ? `⚡ Pembayaran ${formatRupiah(finalTotal)} berhasil! Akun kamu otomatis diproses & dikirim Instant.`
+          : isPendingGroupMode
           ? `✅ Pembayaran ${formatRupiah(finalTotal)} via Saldo Dompet berhasil! Pesanan masuk antrean Pending Sementara karena grup sedang ditutup (Sisa saldo: ${formatRupiah(dompetNewBalance)}).`
           : `✅ Pembayaran ${formatRupiah(finalTotal)} via Saldo Dompet berhasil! Sisa saldo: ${formatRupiah(dompetNewBalance)}.`,
-        'fa-wallet text-success'
+        hasInstantAutoOrder ? 'fa-bolt text-success' : 'fa-wallet text-success'
       );
     } else {
       onShowToast(

@@ -1,9 +1,13 @@
-import { PRODUCTS } from '../data/products';
+import { PRODUCTS } from '../data/products.js';
 import {
   writeToFirebase,
   readFromFirebase,
   listenToFirebase
-} from './firebase';
+} from './firebase.js';
+
+export function normalizeDeliveryMode(mode) {
+  return mode === 'instant' ? 'instant' : 'manual';
+}
 
 const DB_STORAGE_KEY = 'chaiz_products_database';
 const SYNC_CHANNEL_NAME = 'chaiz_products_sync';
@@ -26,6 +30,7 @@ export function initializeProductsDatabase() {
             return {
               ...existing,
               ...prod,
+              deliveryMode: normalizeDeliveryMode(existing.deliveryMode || prod.deliveryMode),
               stock: isItemOutOfStock
                 ? 0
                 : (prod.id === 'viu-prem' && prod.stock === 2000
@@ -38,6 +43,7 @@ export function initializeProductsDatabase() {
           }
           return {
             ...prod,
+            deliveryMode: normalizeDeliveryMode(prod.deliveryMode),
             stock: isItemOutOfStock ? 0 : prod.stock,
             accounts: []
           };
@@ -84,6 +90,7 @@ export function initializeProductsDatabase() {
 
     return {
       ...p,
+      deliveryMode: normalizeDeliveryMode(p.deliveryMode),
       accounts
     };
   });
@@ -365,6 +372,137 @@ export function deductProductStock(productIdentifier, qty = 1, sentAccountEmail 
   };
 }
 
+/**
+ * Ubah Mode Pengiriman Produk Resmi ('manual' atau 'instant')
+ * - 'manual': Admin memproses & mengirim akun secara manual di menu Pesanan
+ * - 'instant': Jika stok Vault mencukupi, pesanan lunas otomatis terkirim langsung
+ */
+export function updateProductDeliveryMode(productId, mode) {
+  const cleanMode = normalizeDeliveryMode(mode);
+  const products = getDatabaseProducts();
+  const index = products.findIndex((p) => p && p.id === productId);
+  if (index === -1) {
+    throw new Error('Produk tidak ditemukan!');
+  }
+
+  products[index] = {
+    ...products[index],
+    deliveryMode: cleanMode
+  };
+
+  saveAndBroadcastProducts(
+    products,
+    'DELIVERY_MODE_UPDATED',
+    {
+      productId,
+      productName: products[index].name,
+      deliveryMode: cleanMode
+    },
+    true
+  );
+
+  return {
+    success: true,
+    product: products[index],
+    deliveryMode: cleanMode
+  };
+}
+
+/**
+ * Klaim akun otomatis dari Vault Gudang untuk pesanan produk Instant yang sudah LUNAS.
+ * Jika mode produk 'manual' atau isi Vault kurang dari qty, kembalikan { ok: false } agar tetap diproses manual aman.
+ */
+export function claimVaultAccountsForInstantOrder(productIdentifier, qty = 1) {
+  const rawIdentifier = String(productIdentifier || '').trim().toLowerCase();
+  if (!rawIdentifier) {
+    return { ok: false, reason: 'missing_identifier' };
+  }
+
+  const products = getDatabaseProducts();
+  const index = products.findIndex((p) => {
+    if (!p) return false;
+    const pid = String(p.id || '').toLowerCase();
+    const pname = String(p.name || '').toLowerCase();
+    return pid === rawIdentifier || pname === rawIdentifier;
+  });
+
+  if (index === -1) {
+    return { ok: false, reason: 'product_not_found' };
+  }
+
+  const target = products[index];
+  if (normalizeDeliveryMode(target.deliveryMode) !== 'instant') {
+    return { ok: false, reason: 'manual_mode', deliveryMode: 'manual' };
+  }
+
+  const needQty = Math.max(1, parseInt(qty, 10) || 1);
+  const vaultAccounts = Array.isArray(target.accounts) ? [...target.accounts] : [];
+  if (vaultAccounts.length < needQty) {
+    return {
+      ok: false,
+      reason: 'insufficient_vault',
+      availableVault: vaultAccounts.length,
+      needQty
+    };
+  }
+
+  const claimedRaw = vaultAccounts.slice(0, needQty);
+  const remainingAccounts = vaultAccounts.slice(needQty);
+  const oldStock = typeof target.stock === 'number' ? target.stock : vaultAccounts.length;
+  const newStock = Math.max(0, oldStock - needQty);
+
+  products[index] = {
+    ...target,
+    stock: newStock,
+    accounts: remainingAccounts
+  };
+
+  saveAndBroadcastProducts(
+    products,
+    'INSTANT_ORDER_VAULT_CLAIMED',
+    {
+      productId: target.id,
+      productName: target.name,
+      claimedQty: needQty,
+      oldStock,
+      newStock
+    },
+    true
+  );
+
+  const claimedAccounts = claimedRaw.map((acc, idx) => ({
+    index: idx + 1,
+    id: acc.id || `acc_${Date.now()}_${idx}`,
+    account: acc.email || '',
+    password: acc.password || '',
+    note: acc.note || ''
+  }));
+  const first = claimedAccounts[0];
+  const notesText = claimedAccounts
+    .map((c) => c.note)
+    .filter(Boolean)
+    .join(' | ');
+
+  return {
+    ok: true,
+    productId: target.id,
+    productName: target.name,
+    newStock,
+    claimedAccounts,
+    credentials: {
+      account: first.account,
+      password: first.password,
+      username: '',
+      pin: '',
+      profile: claimedAccounts.length > 1 ? `Total ${claimedAccounts.length} Akun (Lihat rincian di bawah)` : '',
+      code: ''
+    },
+    adminNote: notesText
+      ? `Pengiriman Otomatis (Instant) dari Gudang ChaizStore. Info Akun: ${notesText}`
+      : 'Pesanan Anda telah diproses & dikirim otomatis (Instant) dari Gudang ChaizStore!'
+  };
+}
+
 // Listener untuk subscribe perubahan stok realtime (untuk Admin dan Storefront)
 export function subscribeToProductChanges(callback) {
   if (typeof window === 'undefined') return () => {};
@@ -437,6 +575,7 @@ export function initProductDatabaseFirebaseSync() {
             return {
               ...cloudItem,
               ...prod,
+              deliveryMode: normalizeDeliveryMode(cloudItem.deliveryMode || prod.deliveryMode),
               stock: isItemOutOfStock
                 ? 0
                 : (prod.id === 'viu-prem' && prod.stock === 2000
@@ -449,6 +588,7 @@ export function initProductDatabaseFirebaseSync() {
           }
           return {
             ...prod,
+            deliveryMode: normalizeDeliveryMode(prod.deliveryMode),
             stock: isItemOutOfStock ? 0 : prod.stock,
             accounts: []
           };

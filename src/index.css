@@ -28084,6 +28084,329 @@ body.auth-locked {
   color: #38bdf8;
 }
 
+/* ===================================================================
+   INSTANT AUTO-DELIVERY MODAL & MULTI-ACCOUNT CREDENTIALS
+   =================================================================== */
+.instant-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10050;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.instant-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.8);
+  backdrop-filter: blur(8px);
+}
+
+.instant-modal-card {
+  position: relative;
+  width: 100%;
+  max-width: 440px;
+  background: linear-gradient(160deg, #0f172a 0%, #090d1a 100%);
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  border-radius: 22px;
+  padding: 26px 22px 22px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.78), 0 0 40px rgba(16, 185, 129, 0.18);
+  color: #f8fafc;
+  text-align: center;
+  z-index: 1;
+}
+
+.instant-modal-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(30, 41, 59, 0.75);
+  color: #cbd5e1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.instant-orb-loading {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  margin: 0 auto 16px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.28), rgba(6, 182, 212, 0.08));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  color: #34d399;
+}
+
+.instant-orb-ring {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 3px solid transparent;
+  border-top-color: #10b981;
+  border-right-color: #38bdf8;
+  animation: instantOrbSpin 0.9s linear infinite;
+}
+
+@keyframes instantOrbSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.instant-orb-success {
+  width: 72px;
+  height: 72px;
+  margin: 0 auto 14px;
+  border-radius: 50%;
+  background: rgba(16, 185, 129, 0.16);
+  border: 2px solid rgba(16, 185, 129, 0.55);
+  color: #34d399;
+  font-size: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 28px rgba(16, 185, 129, 0.35);
+}
+
+.instant-pill-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  margin-bottom: 10px;
+}
+
+.instant-pill-tag.is-loading {
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #38bdf8;
+}
+
+.instant-pill-tag.is-ready {
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  color: #34d399;
+}
+
+.instant-title {
+  margin: 0 0 8px;
+  font-size: 1.32rem;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.instant-subtitle {
+  margin: 0 0 16px;
+  font-size: 0.87rem;
+  color: #cbd5e1;
+  line-height: 1.5;
+}
+
+.instant-progress-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  overflow: hidden;
+  margin: 8px 0 4px;
+}
+
+.instant-progress-bar {
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10b981, #38bdf8, #10b981);
+  background-size: 200% 100%;
+  animation: instantShimmer 1.35s linear infinite;
+}
+
+@keyframes instantShimmer {
+  0% {
+    transform: translateX(-65%);
+  }
+  100% {
+    transform: translateX(0%);
+  }
+}
+
+.instant-order-summary {
+  background: rgba(2, 6, 23, 0.6);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin-bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.instant-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.82rem;
+  text-align: left;
+}
+
+.instant-summary-row span {
+  color: #94a3b8;
+}
+
+.instant-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.btn-instant-check-order {
+  width: 100%;
+  padding: 13px 18px;
+  border: none;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #059669 0%, #10b981 100%);
+  color: #ffffff;
+  font-size: 0.95rem;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  box-shadow: 0 8px 24px rgba(16, 185, 129, 0.42);
+  transition: transform 0.16s ease;
+}
+
+.btn-instant-check-order:hover {
+  transform: translateY(-1px);
+}
+
+.btn-instant-close-text {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 6px;
+  cursor: pointer;
+}
+
+.badge-instant-auto {
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+}
+
+.instant-multi-accounts-box {
+  grid-column: 1 / -1;
+  margin-top: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.instant-multi-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+  margin-bottom: 10px;
+}
+
+.instant-multi-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.instant-multi-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.instant-multi-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  font-size: 0.8rem;
+}
+
+.instant-multi-badge {
+  display: inline-block;
+  width: fit-content;
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: #34d399;
+}
+
+.instant-multi-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.instant-multi-line span {
+  color: #94a3b8;
+}
+
+.instant-multi-line code {
+  color: #f8fafc;
+  font-weight: 700;
+  word-break: break-all;
+}
+
+.instant-multi-note {
+  font-size: 0.74rem;
+  color: #cbd5e1;
+}
+
+[data-theme="light"] .instant-modal-card {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+[data-theme="light"] .instant-title {
+  color: #0f172a;
+}
+
+[data-theme="light"] .instant-subtitle {
+  color: #475569;
+}
+
+[data-theme="light"] .instant-order-summary,
+[data-theme="light"] .instant-multi-item {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+[data-theme="light"] .instant-multi-line code {
+  color: #0f172a;
+}
+
 
 
 

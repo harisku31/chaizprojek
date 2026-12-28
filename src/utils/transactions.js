@@ -22,6 +22,7 @@ import {
   clearAllTransactionsInSql
 } from './sqlApi.js';
 import { STORE_CLOSURE_CONFIG } from '../data/config.js';
+import { claimVaultAccountsForInstantOrder } from './productDatabase.js';
 
 const STORAGE_KEY_TRX = 'chaiz_transactions';
 const STORAGE_KEY_USER_PREFIX = 'chaiz_user_trx_';
@@ -580,6 +581,22 @@ export function createTransaction({
 
   const hasProof = !!proofUrl;
   const proofExpires = hasProof ? new Date(now.getTime() + PROOF_MAX_AGE_MS).toISOString() : null;
+  const resolvedPaymentStatus =
+    paymentStatus || (proofUrl === 'GATEWAY_SUCCESS' || proofUrl === 'DOMPET_SETTLED' ? 'Lunas' : 'Pending');
+  const resolvedIsGatewayPaid =
+    Boolean(isGatewayPaid) ||
+    proofUrl === 'GATEWAY_SUCCESS' ||
+    proofUrl === 'DOMPET_SETTLED' ||
+    String(paymentMethod || '').includes('Gateway');
+  const isPaidOfficialOrder =
+    !sellerId &&
+    !pendingGroupClosure &&
+    (resolvedIsGatewayPaid || String(resolvedPaymentStatus).toLowerCase().includes('lunas'));
+
+  const instantClaim = isPaidOfficialOrder
+    ? claimVaultAccountsForInstantOrder(productId || productName, qty || 1)
+    : { ok: false, reason: 'unpaid_or_seller' };
+  const isInstantAuto = Boolean(instantClaim?.ok);
 
   const newTrx = {
     id: newId,
@@ -610,8 +627,8 @@ export function createTransaction({
     voucherDiscount: Number(voucherDiscount) || 0,
     voucherName: voucherName || null,
     voucherDescription: voucherDescription || null,
-    paymentStatus: paymentStatus || ((proofUrl === 'GATEWAY_SUCCESS' || proofUrl === 'DOMPET_SETTLED') ? 'Lunas' : 'Pending'),
-    isGatewayPaid: isGatewayPaid || proofUrl === 'GATEWAY_SUCCESS' || proofUrl === 'DOMPET_SETTLED' || paymentMethod.includes('Gateway'),
+    paymentStatus: resolvedPaymentStatus,
+    isGatewayPaid: resolvedIsGatewayPaid,
     gatewayKey: gatewayKey || (proofUrl === 'GATEWAY_SUCCESS' ? 'js_c2ae56533ce1a2da9470e1e5916bd8cc67c732718d7b9c43' : null),
     proofUrl: proofUrl || null,
     proofFileName: proofFileName || (proofUrl === 'DOMPET_SETTLED' ? 'Pembayaran Saldo Dompet' : (hasProof ? 'Bukti_Pembayaran.png' : null)),
@@ -621,18 +638,23 @@ export function createTransaction({
     proofExpired: false,
     proofDeletedReason: null,
     warrantyPeriod,
-    status: 'processing', // Awal: Sedang diproses / Pending sementara jika grup ditutup
+    status: isInstantAuto ? 'completed' : 'processing', // Instant auto-kirim jika Vault mencukupi
+    deliveryMethod: isInstantAuto ? 'instant_auto' : 'manual',
+    autoDelivered: isInstantAuto,
     pendingGroupClosure: Boolean(pendingGroupClosure),
-    credentials: {
-      account: '',
-      password: '',
-      username: '',
-      pin: '',
-      profile: '',
-      code: ''
-    },
-    adminNote: '',
-    processedAt: null,
+    credentials: isInstantAuto
+      ? instantClaim.credentials
+      : {
+          account: '',
+          password: '',
+          username: '',
+          pin: '',
+          profile: '',
+          code: ''
+        },
+    instantAccounts: isInstantAuto ? instantClaim.claimedAccounts : [],
+    adminNote: isInstantAuto ? instantClaim.adminNote : '',
+    processedAt: isInstantAuto ? now.toISOString() : null,
     rating: null,
     isRead: false
   };

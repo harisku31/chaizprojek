@@ -1,5 +1,7 @@
 import React from 'react';
 
+import { formatBadgeCount } from '../utils/mobileBadge';
+
 export default function MobileBottomNav({
   activeTab,
   onSwitchTab,
@@ -45,7 +47,7 @@ export default function MobileBottomNav({
         <div className="bottom-nav-icon">
           <i className="fa-solid fa-receipt"></i>
           {unreadChatCount > 0 && (
-            <span className="bottom-nav-cart-badge">{unreadChatCount}</span>
+            <span className="bottom-nav-cart-badge">{formatBadgeCount(unreadChatCount)}</span>
           )}
         </div>
         <span className="bottom-nav-label">Pesanan</span>

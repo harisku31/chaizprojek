@@ -15,6 +15,8 @@ import {
 } from '../utils/sellerStores';
 import ProductThumbnailImg from './ProductThumbnailImg';
 
+import { formatBadgeCount } from '../utils/mobileBadge';
+
 export default function Navbar({
   authUser,
   onLogout,
@@ -489,7 +491,7 @@ export default function Navbar({
             <div className="cart-icon-wrap">
               <i className="fa-solid fa-receipt"></i>
               {unreadChatCount > 0 && (
-                <span className="itemku-cart-badge itemku-chat-badge">{unreadChatCount}</span>
+                <span className="itemku-cart-badge itemku-chat-badge">{formatBadgeCount(unreadChatCount)}</span>
               )}
             </div>
             <span className="action-btn-label">Pesanan</span>

@@ -52,7 +52,12 @@ import ToastContainer from './components/ToastContainer';
 import BannedNoticeModal from './components/BannedNoticeModal';
 import UnbannedNoticeModal from './components/UnbannedNoticeModal';
 import OrderNotificationModal from './components/OrderNotificationModal';
+import InstantOrderProcessModal from './components/InstantOrderProcessModal';
 import UserNoticeModal from './components/UserNoticeModal';
+import {
+  syncAppIconBadge,
+  sendDeviceNotification
+} from './utils/mobileBadge';
 import StoreClosedNotice from './components/StoreClosedNotice';
 import {
   recordUserLogin,
@@ -196,6 +201,7 @@ function StorefrontApp() {
 
   // Active Order Notification Modal state (Kiriman Sukses / Ditolak dari Admin)
   const [activeOrderAlert, setActiveOrderAlert] = useState(null);
+  const [instantModalOrders, setInstantModalOrders] = useState(null);
   const [autoOpenTrxId, setAutoOpenTrxId] = useState(null);
   const [autoOpenChatTrxId, setAutoOpenChatTrxId] = useState(null);
   const [unreadNotifCount, setUnreadNotifCount] = useState(() => getActiveNotificationCount(authUser));
@@ -813,7 +819,9 @@ function StorefrontApp() {
 
     // Sinkronkan hitungan badge awal
     const updateBadge = () => {
-      setUnreadNotifCount(getActiveNotificationCount(authUser));
+      const nextCount = getActiveNotificationCount(authUser);
+      setUnreadNotifCount(nextCount);
+      return nextCount;
     };
     updateBadge();
 
@@ -869,7 +877,17 @@ function StorefrontApp() {
           'success'
         );
 
-        updateBadge();
+        const nextUnread = updateBadge();
+        sendDeviceNotification({
+          title: `Pesanan #${id} Siap Digunakan!`,
+          body: `${trx.productName} sudah dikirim. Tap untuk cek detail akun kamu.`,
+          icon: '/chaizz.png',
+          badge: '/chaizz.png',
+          tag: `chaiz-order-${id}`,
+          url: '/#transaksi',
+          swScope: '/',
+          badgeCount: Math.max(1, (nextUnread || 0) + (unreadChatCount || 0))
+        });
       } else if (currentStatus === 'rejected' && notifiedMap[id] !== 'rejected') {
         notifiedMap[id] = 'rejected';
         saveNotifiedMap(notifiedMap);
@@ -888,7 +906,17 @@ function StorefrontApp() {
           'warning'
         );
 
-        updateBadge();
+        const nextUnread = updateBadge();
+        sendDeviceNotification({
+          title: `Pesanan #${id} Perlu Perhatian`,
+          body: trx.rejectReason || trx.adminNote || 'Pesanan ditolak oleh Admin. Tap untuk detail.',
+          icon: '/chaizz.png',
+          badge: '/chaizz.png',
+          tag: `chaiz-order-${id}`,
+          url: '/#transaksi',
+          swScope: '/',
+          badgeCount: Math.max(1, (nextUnread || 0) + (unreadChatCount || 0))
+        });
       }
     };
 
@@ -988,15 +1016,25 @@ function StorefrontApp() {
         if (!msg || !oid) return;
         refreshCustomerChatSummaries(authUser);
         if (
-          msg.senderRole === 'admin' &&
+          (msg.senderRole === 'admin' || msg.senderRole === 'seller') &&
           typeof window !== 'undefined' &&
-          window.__chaizActiveCustomerChatOrderId !== oid
+          (window.__chaizActiveCustomerChatOrderId !== oid || (typeof document !== 'undefined' && document.hidden))
         ) {
           playUserNoticeSound();
           showToast(
-            `💬 Balasan Admin (#${oid}): "${String(msg.message || '').slice(0, 60)}"`,
+            `💬 Balasan ${msg.senderRole === 'seller' ? 'Seller' : 'Admin'} (#${oid}): "${String(msg.message || '').slice(0, 60)}"`,
             'fa-comments text-success'
           );
+          sendDeviceNotification({
+            title: `Pesan Baru ${msg.senderRole === 'seller' ? 'Seller' : 'Admin'} (#${oid})`,
+            body: String(msg.message || '').slice(0, 90),
+            icon: '/chaizz.png',
+            badge: '/chaizz.png',
+            tag: `chaiz-chat-${oid}`,
+            url: '/#transaksi',
+            swScope: '/',
+            badgeCount: Math.max(1, (unreadNotifCount || 0) + (unreadChatCount || 0) + 1)
+          });
         }
       },
       onChatRead: () => {
@@ -1665,12 +1703,31 @@ function StorefrontApp() {
     };
   }, [authUser?.id]);
 
-  const handleOrderSuccess = (source) => {
+  useEffect(() => {
+    const totalCustomerBadge = (unreadNotifCount || 0) + (unreadChatCount || 0);
+    syncAppIconBadge(totalCustomerBadge);
+  }, [unreadNotifCount, unreadChatCount]);
+
+  const handleOrderSuccess = (source, createdOrders = []) => {
     if (authUser) {
       recordUserActivity(authUser, 'SUBMIT_ORDER', 'Berhasil memproses pesanan belanja');
     }
     if (source === 'cart') {
       saveCart([]);
+    }
+    const autoOrders = Array.isArray(createdOrders) ? createdOrders.filter((o) => o && o.autoDelivered) : [];
+    if (autoOrders.length > 0) {
+      try {
+        const raw = localStorage.getItem('chaiz_notified_orders');
+        const map = raw ? JSON.parse(raw) : {};
+        autoOrders.forEach((o) => {
+          if (o?.id) map[o.id] = 'completed';
+        });
+        localStorage.setItem('chaiz_notified_orders', JSON.stringify(map));
+      } catch {}
+      setInstantModalOrders(autoOrders);
+      playUserSuccessSound();
+      setUnreadNotifCount(getActiveNotificationCount(authUser));
     }
   };
 
@@ -1801,9 +1858,26 @@ function StorefrontApp() {
                 handleSwitchTab('store');
                 showToast('Pembayaran dibatalkan', 'fa-circle-xmark');
               }}
-              onSuccess={(completedOrder) => {
+              onSuccess={(completedOrder, createdOrders = []) => {
                 saveActivePaymentOrder(null);
-                handleOrderSuccess('checkout');
+                const list = Array.isArray(createdOrders) ? createdOrders : [];
+                const targetOrderId = (list[0] && list[0].id) || completedOrder?.id || null;
+                const autoOrders = list.filter((o) => o && o.autoDelivered);
+                if (autoOrders.length > 0) {
+                  try {
+                    const raw = localStorage.getItem('chaiz_notified_orders');
+                    const map = raw ? JSON.parse(raw) : {};
+                    autoOrders.forEach((o) => {
+                      if (o?.id) map[o.id] = 'completed';
+                    });
+                    localStorage.setItem('chaiz_notified_orders', JSON.stringify(map));
+                  } catch {}
+                  setUnreadNotifCount(getActiveNotificationCount(authUser));
+                }
+                if (targetOrderId) {
+                  setAutoOpenTrxId(targetOrderId);
+                }
+                handleOrderSuccess('checkout', []);
                 handleSwitchTab('transaksi');
               }}
               onShowToast={showToast}
@@ -2336,6 +2410,18 @@ function StorefrontApp() {
         onOpenOrderDetail={(order) => {
           setActiveOrderAlert(null);
           setAutoOpenTrxId(order?.id || null);
+          handleSwitchTab('transaksi');
+        }}
+      />
+
+      {/* Modal Proses & Terkirim Otomatis Instant Order */}
+      <InstantOrderProcessModal
+        isOpen={!STORE_CLOSED_CS_ONLY_MODE && Array.isArray(instantModalOrders) && instantModalOrders.length > 0}
+        orders={instantModalOrders || []}
+        onClose={() => setInstantModalOrders(null)}
+        onCheckOrder={(targetOrder) => {
+          setInstantModalOrders(null);
+          setAutoOpenTrxId(targetOrder?.id || null);
           handleSwitchTab('transaksi');
         }}
       />

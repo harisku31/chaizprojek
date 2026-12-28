@@ -284,9 +284,16 @@ export default function TransactionModal({
               <h4>
                 <i className="fa-solid fa-key text-warning"></i> Data Akun & Akses Pengguna
               </h4>
-              {isCompleted && (
-                <span className="badge-status badge-guarantee">Siap Digunakan</span>
-              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                {isCompleted && (transaction.deliveryMethod === 'instant_auto' || transaction.autoDelivered) && (
+                  <span className="badge-status badge-instant-auto">
+                    <i className="fa-solid fa-bolt"></i> Instant Auto
+                  </span>
+                )}
+                {isCompleted && (
+                  <span className="badge-status badge-guarantee">Siap Digunakan</span>
+                )}
+              </div>
             </div>
 
             {isRejected ? (
@@ -470,6 +477,48 @@ export default function TransactionModal({
                     >
                       <i className="fa-solid fa-copy"></i> Salin
                     </button>
+                  </div>
+                )}
+
+                {/* Daftar Lengkap Akun jika Pembelian Instant Qty > 1 */}
+                {Array.isArray(transaction.instantAccounts) && transaction.instantAccounts.length > 1 && (
+                  <div className="instant-multi-accounts-box">
+                    <div className="instant-multi-header">
+                      <i className="fa-solid fa-layer-group text-emerald"></i>
+                      <strong>Rincian Semua Akun ({transaction.instantAccounts.length} Akun Instant):</strong>
+                    </div>
+                    <div className="instant-multi-list">
+                      {transaction.instantAccounts.map((item, idx) => (
+                        <div key={item.id || idx} className="instant-multi-item">
+                          <div className="instant-multi-meta">
+                            <span className="instant-multi-badge">Akun #{idx + 1}</span>
+                            <div className="instant-multi-line">
+                              <span>Email/User:</span>
+                              <code>{item.account || '-'}</code>
+                            </div>
+                            <div className="instant-multi-line">
+                              <span>Password:</span>
+                              <code>{showPassword ? (item.password || '-') : '••••••••'}</code>
+                            </div>
+                            {item.note && (
+                              <div className="instant-multi-note">Info: {item.note}</div>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm btn-copy"
+                            onClick={() =>
+                              handleCopy(
+                                `Email: ${item.account}\nPassword: ${item.password}${item.note ? `\nInfo: ${item.note}` : ''}`,
+                                `Akun #${idx + 1}`
+                              )
+                            }
+                          >
+                            <i className="fa-solid fa-copy"></i> Salin
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>

@@ -1,10 +1,20 @@
 import React, { useState, useEffect } from 'react';
+import {
+  requestAppNotificationPermission,
+  sendDeviceNotification
+} from '../utils/mobileBadge';
 
 export default function InstallAppModal({ isOpen, onClose, onShowToast }) {
   const [activeTab, setActiveTab] = useState('pwa'); // 'pwa' | 'apk'
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [isInstallable, setIsInstallable] = useState(false);
   const [isInstalled, setIsInstalled] = useState(false);
+  const [notifPermission, setNotifPermission] = useState(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      return Notification.permission;
+    }
+    return 'unsupported';
+  });
 
   useEffect(() => {
     // Tangkap event instalasi PWA native dari browser (Chrome / Android / Edge)
@@ -42,6 +52,34 @@ export default function InstallAppModal({ isOpen, onClose, onShowToast }) {
       window.removeEventListener('appinstalled', handleAppInstalled);
     };
   }, [onShowToast]);
+
+  useEffect(() => {
+    if (isOpen && typeof window !== 'undefined' && 'Notification' in window) {
+      setNotifPermission(Notification.permission);
+    }
+  }, [isOpen]);
+
+  const handleEnableNotifications = async () => {
+    const res = await requestAppNotificationPermission();
+    setNotifPermission(res);
+    if (res === 'granted') {
+      await sendDeviceNotification({
+        title: 'Notifikasi ChaizStore Aktif!',
+        body: 'Pesanan selesai & balasan chat akan muncul di HP + lencana icon aplikasi.',
+        icon: '/chaizz.png',
+        badge: '/chaizz.png',
+        tag: 'chaiz-notif-ready',
+        url: '/#transaksi',
+        swScope: '/',
+        badgeCount: 1
+      });
+      onShowToast?.('Notifikasi HP & Badge Lencana Ikon Aplikasi berhasil diaktifkan!', 'fa-bell text-success');
+    } else if (res === 'denied') {
+      onShowToast?.('Izin notifikasi diblokir browser. Buka Setelan Situs Chrome -> Izinkan Notifikasi.', 'fa-triangle-exclamation text-warning');
+    } else if (res === 'unsupported') {
+      onShowToast?.('Browser ini tidak mendukung Web Notification.', 'fa-circle-info');
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -143,6 +181,53 @@ export default function InstallAppModal({ isOpen, onClose, onShowToast }) {
               Akses cepat tanpa browser bar, notifikasi kilat, & hemat kuota
             </p>
           </div>
+        </div>
+
+        {/* Panel Notifikasi HP & Badge Angka Merah di Home Screen */}
+        <div
+          style={{
+            background: notifPermission === 'granted' ? 'rgba(16, 185, 129, 0.1)' : 'rgba(245, 158, 11, 0.1)',
+            border: `1px solid ${notifPermission === 'granted' ? 'rgba(16, 185, 129, 0.35)' : 'rgba(245, 158, 11, 0.35)'}`,
+            borderRadius: '12px',
+            padding: '11px 13px',
+            marginBottom: '14px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px',
+            flexWrap: 'wrap'
+          }}
+        >
+          <div style={{ flex: '1 1 220px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '12.5px', fontWeight: 800, color: notifPermission === 'granted' ? '#34d399' : '#fbbf24' }}>
+              <i className={`fa-solid ${notifPermission === 'granted' ? 'fa-bell' : 'fa-bell-slash'}`}></i>
+              <span>
+                {notifPermission === 'granted'
+                  ? 'Notifikasi HP & Badge Ikon Aktif'
+                  : 'Aktifkan Notifikasi & Badge Angka Merah'}
+              </span>
+            </div>
+            <p style={{ margin: '3px 0 0', fontSize: '11px', color: '#cbd5e1', lineHeight: 1.4 }}>
+              Saat aplikasi di-minimize, pesanan terkirim &amp; chat tetap masuk dengan notif + angka merah (s/d 999+) di ikon HP Android/Chrome.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleEnableNotifications}
+            style={{
+              padding: '7px 12px',
+              borderRadius: '9px',
+              border: 'none',
+              background: notifPermission === 'granted' ? '#059669' : '#d97706',
+              color: '#ffffff',
+              fontSize: '11.5px',
+              fontWeight: 800,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap'
+            }}
+          >
+            {notifPermission === 'granted' ? 'Tes Notif' : 'Izinkan Notif'}
+          </button>
         </div>
 
         {/* Tab Switcher: PWA vs APK */}

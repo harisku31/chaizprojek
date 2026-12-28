@@ -4,6 +4,10 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.DownloadManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -32,6 +36,8 @@ public class MainActivity extends Activity {
 
     private static final String PREFS_NAME = "chaiz_admin_prefs";
     private static final String KEY_PORTAL_URL = "portal_url";
+    private static final String NOTIF_CHANNEL_ID = "chaiz_admin_alerts";
+    private static final int ALERT_NOTIF_ID = 7001;
     private static final int FILE_CHOOSER_REQ = 4201;
     private static final int NOTIF_PERM_REQ = 4202;
 
@@ -39,6 +45,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private boolean isInternalScreen = false;
     private long lastBackPressMs = 0L;
+    private int lastBadgeCount = 0;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
@@ -55,6 +62,7 @@ public class MainActivity extends Activity {
                 requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIF_PERM_REQ);
             }
         }
+        ensureNotificationChannel();
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#070b14"));
@@ -323,6 +331,93 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (webView != null) {
+            webView.onResume();
+            webView.resumeTimers();
+        }
+    }
+
+    private void ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT < 26) return;
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            NotificationChannel existing = nm.getNotificationChannel(NOTIF_CHANNEL_ID);
+            if (existing != null) return;
+            NotificationChannel channel = new NotificationChannel(
+                    NOTIF_CHANNEL_ID,
+                    "Notifikasi ChaizAdmin",
+                    NotificationManager.IMPORTANCE_HIGH
+            );
+            channel.setDescription("Notifikasi pesanan, deposit, seller, & chat pelanggan ChaizStore");
+            channel.setShowBadge(true);
+            channel.enableVibration(true);
+            nm.createNotificationChannel(channel);
+        } catch (Exception ignored) {}
+    }
+
+    private void updateNotificationBadgeCount(int rawCount) {
+        int clamped = Math.max(0, Math.min(99999, rawCount));
+        lastBadgeCount = clamped;
+        if (clamped == 0) {
+            try {
+                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    nm.cancel(ALERT_NOTIF_ID);
+                }
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void postAdminNotification(String title, String body, int badgeCount, String targetTab) {
+        try {
+            if (Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                return;
+            }
+            ensureNotificationChannel();
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+
+            int safeBadge = Math.max(1, Math.min(99999, badgeCount));
+            lastBadgeCount = safeBadge;
+
+            String safeTitle = (title == null || title.trim().isEmpty()) ? "ChaizAdmin Portal" : title.trim();
+            String safeBody = (body == null || body.trim().isEmpty()) ? "Ada aktivitas baru di portal Admin." : body.trim();
+
+            Intent launchIntent = new Intent(this, MainActivity.class);
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            if (targetTab != null && !targetTab.trim().isEmpty()) {
+                launchIntent.putExtra("targetTab", targetTab.trim());
+            }
+            int pendingFlags = Build.VERSION.SDK_INT >= 23
+                    ? (PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent contentIntent = PendingIntent.getActivity(this, 0, launchIntent, pendingFlags);
+
+            Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(this, NOTIF_CHANNEL_ID)
+                    : new Notification.Builder(this);
+
+            int smallIconRes = getApplicationInfo() != null && getApplicationInfo().icon != 0
+                    ? getApplicationInfo().icon
+                    : android.R.drawable.ic_dialog_info;
+
+            builder.setContentTitle(safeTitle)
+                    .setContentText(safeBody)
+                    .setStyle(new Notification.BigTextStyle().bigText(safeBody))
+                    .setSmallIcon(smallIconRes)
+                    .setNumber(safeBadge)
+                    .setAutoCancel(true)
+                    .setContentIntent(contentIntent);
+
+            nm.notify(ALERT_NOTIF_ID, builder.build());
+        } catch (Exception ignored) {}
+    }
+
+    @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         if (requestCode == FILE_CHOOSER_REQ) {
             if (filePathCallback != null) {
@@ -397,6 +492,33 @@ public class MainActivity extends Activity {
                     showSetupScreen(saved);
                 }
             });
+        }
+
+        @JavascriptInterface
+        public void showNotification(final String title, final String body, final int badgeCount, final String targetTab) {
+            if (isInternalScreen) return;
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    postAdminNotification(title, body, badgeCount, targetTab);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void setBadgeCount(final int count) {
+            if (isInternalScreen) return;
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    updateNotificationBadgeCount(count);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public int getBadgeCount() {
+            return lastBadgeCount;
         }
     }
 }
