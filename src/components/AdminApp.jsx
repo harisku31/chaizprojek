@@ -35,10 +35,12 @@ import {
   getDatabaseProducts,
   getDatabaseProductById,
   addAccountToProduct,
+  updateAccountInProduct,
   deleteAccountFromProduct,
   updateStockManuality,
   updateProductDeliveryMode,
   deductProductStock,
+  parseDurationSpec,
   subscribeToProductChanges
 } from '../utils/productDatabase';
 import {
@@ -478,10 +480,20 @@ export default function AdminApp() {
   const [gudangSearch, setGudangSearch] = useState('');
   const [gudangCategory, setGudangCategory] = useState('all');
   const [selectedProductForRestock, setSelectedProductForRestock] = useState(null);
+  const [selectedProductForViewRestock, setSelectedProductForViewRestock] = useState(null);
+  const [openCardMenuProductId, setOpenCardMenuProductId] = useState(null);
+  const [openVaultRowMenuId, setOpenVaultRowMenuId] = useState(null);
+  const [viewRestockDurationFilter, setViewRestockDurationFilter] = useState('all');
+  const [editingVaultAccount, setEditingVaultAccount] = useState(null);
+  const [showEditAccPassword, setShowEditAccPassword] = useState(false);
   const [restockMode, setRestockMode] = useState('account'); // 'account' | 'manuality'
   const [newAccEmail, setNewAccEmail] = useState('');
   const [newAccPassword, setNewAccPassword] = useState('');
+  const [newAccUsername, setNewAccUsername] = useState('');
+  const [newAccPin, setNewAccPin] = useState('');
   const [newAccNote, setNewAccNote] = useState('');
+  const [newAccDurationVal, setNewAccDurationVal] = useState('1');
+  const [newAccDurationUnit, setNewAccDurationUnit] = useState('bulan');
   const [showNewAccPassword, setShowNewAccPassword] = useState(false);
   const [manualStockInput, setManualStockInput] = useState('10');
   const [visibleVaultPasswords, setVisibleVaultPasswords] = useState({});
@@ -1540,6 +1552,10 @@ export default function AdminApp() {
         if (!prev) return null;
         return updatedProducts.find((p) => p.id === prev.id) || prev;
       });
+      setSelectedProductForViewRestock((prev) => {
+        if (!prev) return null;
+        return updatedProducts.find((p) => p.id === prev.id) || prev;
+      });
     });
     return unsub;
   }, []);
@@ -1591,15 +1607,40 @@ export default function AdminApp() {
     });
   }, [productsList, gudangCategory, gudangSearch]);
 
+  // Helper menentukan durasi awal berdasarkan paket produk (mis. CapCut 7 Hari / 1 Bulan)
+  const resolveDefaultDurationForProduct = (product) => {
+    const firstDur = Array.isArray(product?.durations) && product.durations[0]?.name ? product.durations[0].name : '';
+    const parsed = parseDurationSpec(firstDur);
+    if (parsed) {
+      return { value: String(parsed.durationValue), unit: parsed.durationUnit };
+    }
+    return { value: '1', unit: 'bulan' };
+  };
+
   // Gudang Actions Handlers
   const handleOpenRestockModal = (product) => {
+    const defDur = resolveDefaultDurationForProduct(product);
     setSelectedProductForRestock(product);
+    setOpenCardMenuProductId(null);
     setRestockMode('account');
     setNewAccEmail('');
     setNewAccPassword('');
+    setNewAccUsername('');
+    setNewAccPin('');
     setNewAccNote('');
+    setNewAccDurationVal(defDur.value);
+    setNewAccDurationUnit(defDur.unit);
     setShowNewAccPassword(false);
     setManualStockInput(String(product.stock || 0));
+  };
+
+  const handleOpenViewRestockModal = (product) => {
+    setSelectedProductForViewRestock(product);
+    setViewRestockDurationFilter('all');
+    setOpenCardMenuProductId(null);
+    setOpenVaultRowMenuId(null);
+    setEditingVaultAccount(null);
+    setShowEditAccPassword(false);
   };
 
   const handleToggleVaultPassword = (accId) => {
@@ -1610,7 +1651,14 @@ export default function AdminApp() {
   };
 
   const handleCopyCredential = (acc) => {
-    const text = `Email: ${acc.email}\nPassword: ${acc.password}${acc.note ? `\nCatatan: ${acc.note}` : ''}`;
+    const parts = [];
+    if (acc.email) parts.push(`Email: ${acc.email}`);
+    if (acc.username) parts.push(`User: ${acc.username}`);
+    if (acc.password) parts.push(`Password: ${acc.password}`);
+    if (acc.pin) parts.push(`PIN: ${acc.pin}`);
+    if (acc.durationLabel) parts.push(`Durasi: ${acc.durationLabel}`);
+    if (acc.note) parts.push(`Catatan: ${acc.note}`);
+    const text = parts.join('\n');
     navigator.clipboard?.writeText(text);
     setCopiedAccId(acc.id);
     showToast('Kredensial akun berhasil disalin ke clipboard!', 'fa-copy', 'info');
@@ -1620,61 +1668,310 @@ export default function AdminApp() {
   const handleAddAccountSubmit = (e) => {
     e.preventDefault();
     if (!selectedProductForRestock) return;
-    if (!newAccEmail.trim() || !newAccPassword.trim()) {
-      showToast('Email/Username dan Password akun wajib diisi!', 'fa-triangle-exclamation', 'warning');
+    if ((!newAccEmail.trim() && !newAccUsername.trim()) || (!newAccPassword.trim() && !newAccPin.trim())) {
+      showToast('Isi minimal Email/User dan Password/PIN akun!', 'fa-triangle-exclamation', 'warning');
+      return;
+    }
+
+    const durNum = parseInt(newAccDurationVal, 10);
+    if (isNaN(durNum) || durNum <= 0) {
+      showToast('Masukkan angka durasi yang valid (minimal 1)!', 'fa-triangle-exclamation', 'warning');
       return;
     }
 
     try {
-      const res = addAccountToProduct(selectedProductForRestock.id, {
+      const targetProd = selectedProductForRestock;
+      const res = addAccountToProduct(targetProd.id, {
         email: newAccEmail.trim(),
         password: newAccPassword.trim(),
-        note: newAccNote.trim()
+        username: newAccUsername.trim(),
+        pin: newAccPin.trim(),
+        note: newAccNote.trim(),
+        durationValue: durNum,
+        durationUnit: newAccDurationUnit
       });
+
+      const ident = newAccEmail.trim() || newAccUsername.trim();
+      const durText = res.addedAccount?.durationLabel || `${durNum} ${newAccDurationUnit}`;
 
       // Log activity in tracker
       recordUserActivity(
         adminSession || { name: 'Admin ChaizStore', email: 'admin@chaizstore.local' },
         'RESTOCK_ACCOUNT',
-        `Menambahkan 1 akun ke Gudang ${selectedProductForRestock.name}: ${newAccEmail.trim()} (Stok bertambah jadi ${res.newStock})`
+        `Menambahkan 1 akun (${durText}) ke Gudang ${targetProd.name}: ${ident} (Stok jadi ${res.newStock})`
       );
 
       showToast(
-        `Akun berhasil ditambahkan ke Gudang! Stok ${selectedProductForRestock.name} bertambah jadi ${res.newStock}.`,
+        `✅ Restock ${targetProd.name} (${durText}) berhasil! Stok sekarang: ${res.newStock} Akun.`,
         'fa-circle-check',
         'success'
       );
 
       setNewAccEmail('');
       setNewAccPassword('');
+      setNewAccUsername('');
+      setNewAccPin('');
       setNewAccNote('');
-      setSelectedProductForRestock(res.product);
       setManualStockInput(String(res.newStock));
+      // Keluar otomatis dari jendela restock agar Admin langsung melihat jumlah stok terbaru di kartu gudang
+      setSelectedProductForRestock(null);
     } catch (err) {
       showToast(err.message || 'Gagal menambahkan akun', 'fa-circle-xmark', 'error');
     }
   };
 
-  const handleDeleteAccount = (accId, accEmail) => {
-    if (!selectedProductForRestock) return;
-    if (!window.confirm(`Yakin ingin menghapus akun "${accEmail}" dari vault gudang? Stok produk akan otomatis berkurang 1.`)) {
+  const handleOpenEditVaultAccount = (acc) => {
+    const parsed =
+      acc?.durationValue && acc?.durationUnit
+        ? { durationValue: acc.durationValue, durationUnit: acc.durationUnit }
+        : parseDurationSpec(acc?.durationLabel || '');
+    setEditingVaultAccount({
+      id: acc.id,
+      email: acc.email || '',
+      password: acc.password || '',
+      username: acc.username || '',
+      pin: acc.pin || '',
+      note: acc.note || '',
+      durationValue: parsed ? String(parsed.durationValue) : '1',
+      durationUnit: parsed ? parsed.durationUnit : 'bulan'
+    });
+    setOpenVaultRowMenuId(null);
+    setShowEditAccPassword(false);
+  };
+
+  const handleSaveEditVaultAccount = (e) => {
+    e.preventDefault();
+    const targetProduct = selectedProductForViewRestock || selectedProductForRestock;
+    if (!targetProduct || !editingVaultAccount) return;
+
+    const durNum = parseInt(editingVaultAccount.durationValue, 10);
+    if (isNaN(durNum) || durNum <= 0) {
+      showToast('Masukkan angka durasi yang valid (minimal 1)!', 'fa-triangle-exclamation', 'warning');
       return;
     }
 
     try {
-      const res = deleteAccountFromProduct(selectedProductForRestock.id, accId);
+      const res = updateAccountInProduct(targetProduct.id, editingVaultAccount.id, {
+        email: editingVaultAccount.email,
+        password: editingVaultAccount.password,
+        username: editingVaultAccount.username,
+        pin: editingVaultAccount.pin,
+        note: editingVaultAccount.note,
+        durationValue: durNum,
+        durationUnit: editingVaultAccount.durationUnit
+      });
+
+      if (selectedProductForViewRestock?.id === targetProduct.id) {
+        setSelectedProductForViewRestock(res.product);
+      }
+      if (selectedProductForRestock?.id === targetProduct.id) {
+        setSelectedProductForRestock(res.product);
+      }
+
       recordUserActivity(
         adminSession || { name: 'Admin ChaizStore', email: 'admin@chaizstore.local' },
         'RESTOCK_ACCOUNT',
-        `Menghapus akun ${accEmail} dari Gudang ${selectedProductForRestock.name} (Sisa stok ${res.newStock})`
+        `Mengubah data restock ${targetProduct.name} (${res.updatedAccount?.durationLabel || ''})`
+      );
+      showToast('✅ Data restock berhasil diperbarui!', 'fa-circle-check', 'success');
+      setEditingVaultAccount(null);
+    } catch (err) {
+      showToast(err.message || 'Gagal memperbarui akun restock', 'fa-circle-xmark', 'error');
+    }
+  };
+
+  const handleDeleteAccount = (accId, accLabel, explicitProduct = null) => {
+    const targetProduct = explicitProduct || selectedProductForViewRestock || selectedProductForRestock;
+    if (!targetProduct) return;
+    if (!window.confirm(`Yakin ingin menghapus akun "${accLabel || 'ini'}" dari vault gudang? Stok produk akan otomatis berkurang 1.`)) {
+      return;
+    }
+
+    try {
+      const res = deleteAccountFromProduct(targetProduct.id, accId);
+      recordUserActivity(
+        adminSession || { name: 'Admin ChaizStore', email: 'admin@chaizstore.local' },
+        'RESTOCK_ACCOUNT',
+        `Menghapus akun ${accLabel || accId} dari Gudang ${targetProduct.name} (Sisa stok ${res.newStock})`
       );
       showToast(`Akun dihapus dari vault. Sisa stok: ${res.newStock}`, 'fa-trash-can', 'info');
-      setSelectedProductForRestock(res.product);
+      setOpenVaultRowMenuId(null);
+      if (selectedProductForRestock?.id === targetProduct.id) {
+        setSelectedProductForRestock(res.product);
+      }
+      if (selectedProductForViewRestock?.id === targetProduct.id) {
+        setSelectedProductForViewRestock(res.product);
+      }
       setManualStockInput(String(res.newStock));
     } catch (err) {
       showToast(err.message || 'Gagal menghapus akun', 'fa-circle-xmark', 'error');
     }
   };
+
+  /**
+   * Shared form fields helper for both Tambah Restock & Edit Restock
+   * (Email, Password, User, PIN, Durasi [number + Hari/Bulan/Tahun], Catatan)
+   */
+  const renderVaultCredentialFields = ({
+    idPrefix,
+    values,
+    onChangeField,
+    showPassword,
+    onTogglePassword,
+    durPresets = []
+  }) => (
+    <>
+      {durPresets.length > 0 && (
+        <div className="restock-dur-presets-row">
+          <span className="restock-presets-lbl">Kategori Paket Produk:</span>
+          <div className="restock-presets-pills">
+            {durPresets.map((p, i) => {
+              const isActivePreset =
+                String(values.durationValue) === p.value && values.durationUnit === p.unit;
+              return (
+                <button
+                  key={`${p.label}-${i}`}
+                  type="button"
+                  className={`restock-preset-chip ${isActivePreset ? 'active' : ''}`}
+                  onClick={() => {
+                    onChangeField('durationValue', p.value);
+                    onChangeField('durationUnit', p.unit);
+                  }}
+                >
+                  <i className="fa-regular fa-clock"></i> {p.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="add-acc-grid">
+        <div className="admin-form-group">
+          <label htmlFor={`${idPrefix}Email`}>
+            <i className="fa-solid fa-envelope text-cyan"></i> Email Akun
+          </label>
+          <input
+            id={`${idPrefix}Email`}
+            type="text"
+            className="admin-text-input"
+            placeholder="contoh: capcut.vip@gmail.com"
+            value={values.email}
+            onChange={(e) => onChangeField('email', e.target.value)}
+            autoFocus={idPrefix === 'newAcc'}
+          />
+        </div>
+
+        <div className="admin-form-group">
+          <label htmlFor={`${idPrefix}Password`}>
+            <i className="fa-solid fa-lock text-warning"></i> Password Akun
+          </label>
+          <div className="password-input-wrapper">
+            <input
+              id={`${idPrefix}Password`}
+              type={showPassword ? 'text' : 'password'}
+              className="admin-text-input"
+              placeholder="Ketik password akun..."
+              value={values.password}
+              onChange={(e) => onChangeField('password', e.target.value)}
+            />
+            <button
+              type="button"
+              className="btn-toggle-eye"
+              onClick={onTogglePassword}
+              title={showPassword ? 'Sembunyikan password' : 'Lihat password'}
+            >
+              <i className={`fa-solid ${showPassword ? 'fa-eye-slash' : 'fa-eye'}`}></i>
+            </button>
+          </div>
+        </div>
+
+        <div className="admin-form-group">
+          <label htmlFor={`${idPrefix}Username`}>
+            <i className="fa-solid fa-user text-emerald"></i> User / Profil
+          </label>
+          <input
+            id={`${idPrefix}Username`}
+            type="text"
+            className="admin-text-input"
+            placeholder="contoh: Profil 1 / @username"
+            value={values.username}
+            onChange={(e) => onChangeField('username', e.target.value)}
+          />
+        </div>
+
+        <div className="admin-form-group">
+          <label htmlFor={`${idPrefix}Pin`}>
+            <i className="fa-solid fa-key text-cyan"></i> PIN Profil / Kode
+          </label>
+          <input
+            id={`${idPrefix}Pin`}
+            type="text"
+            className="admin-text-input"
+            placeholder="contoh: 1234"
+            value={values.pin}
+            onChange={(e) => onChangeField('pin', e.target.value)}
+          />
+        </div>
+      </div>
+
+      <div className="admin-form-group restock-duration-group" style={{ marginTop: '12px' }}>
+        <label htmlFor={`${idPrefix}DurationVal`}>
+          <i className="fa-solid fa-clock text-warning"></i> Durasi Akun <span className="text-danger">*</span>
+        </label>
+        <div className="restock-duration-builder">
+          <input
+            id={`${idPrefix}DurationVal`}
+            type="number"
+            min="1"
+            max="999"
+            className="admin-text-input restock-duration-number"
+            placeholder="1"
+            value={values.durationValue}
+            onChange={(e) => onChangeField('durationValue', e.target.value)}
+            required
+          />
+          <div className="restock-duration-units" role="group" aria-label="Pilih satuan durasi">
+            {[
+              { id: 'hari', label: 'Hari' },
+              { id: 'bulan', label: 'Bulan' },
+              { id: 'tahun', label: 'Tahun' }
+            ].map((u) => (
+              <button
+                key={u.id}
+                type="button"
+                className={`restock-unit-btn ${values.durationUnit === u.id ? 'active' : ''}`}
+                onClick={() => onChangeField('durationUnit', u.id)}
+              >
+                {u.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <small className="form-hint">
+          Preview durasi terpilih:{' '}
+          <strong>
+            {Math.max(1, parseInt(values.durationValue, 10) || 1)}{' '}
+            {values.durationUnit === 'hari' ? 'Hari' : values.durationUnit === 'tahun' ? 'Tahun' : 'Bulan'}
+          </strong>
+        </small>
+      </div>
+
+      <div className="admin-form-group" style={{ marginTop: '10px' }}>
+        <label htmlFor={`${idPrefix}Note`}>
+          <i className="fa-solid fa-note-sticky text-muted"></i> Catatan Tambahan (Opsional)
+        </label>
+        <input
+          id={`${idPrefix}Note`}
+          type="text"
+          className="admin-text-input"
+          placeholder="contoh: Akun Privat / Login via Browser"
+          value={values.note}
+          onChange={(e) => onChangeField('note', e.target.value)}
+        />
+      </div>
+    </>
+  );
 
   const handleConfirmManuality = (e) => {
     e.preventDefault();
@@ -6556,22 +6853,82 @@ export default function AdminApp() {
                         </div>
                       )}
 
+                      {/* Ringkasan kategori durasi di Vault (mis. 7 Hari, 1 Bulan) */}
+                      {(() => {
+                        const accs = Array.isArray(prod?.accounts) ? prod.accounts : [];
+                        if (accs.length === 0) return null;
+                        const countsMap = new Map();
+                        accs.forEach((a) => {
+                          if (!a) return;
+                          const lbl = a.durationLabel || 'Umum';
+                          countsMap.set(lbl, (countsMap.get(lbl) || 0) + 1);
+                        });
+                        const entries = Array.from(countsMap.entries());
+                        if (entries.length === 0) return null;
+                        return (
+                          <div className="gudang-dur-chips" onClick={(e) => e.stopPropagation()}>
+                            {entries.map(([lbl, cnt]) => (
+                              <span key={lbl} className="gudang-dur-chip">
+                                <i className="fa-regular fa-clock"></i> {lbl}: <strong>{cnt}</strong>
+                              </span>
+                            ))}
+                          </div>
+                        );
+                      })()}
+
                       <div className="gudang-card-footer">
                         <div className="gudang-vault-pill" title="Jumlah akun tersimpan di database vault">
                           <i className="fa-solid fa-vault text-warning"></i>
                           <span>{accountsCount} Akun Vault</span>
                         </div>
-                        <button
-                          type="button"
-                          className="btn-kelola-restock"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleOpenRestockModal(prod);
-                          }}
-                        >
-                          <i className="fa-solid fa-boxes-packing"></i>
-                          <span>Kelola Restock</span>
-                        </button>
+
+                        <div className="gudang-footer-actions" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            className="btn-kelola-restock"
+                            onClick={() => handleOpenRestockModal(prod)}
+                          >
+                            <i className="fa-solid fa-boxes-packing"></i>
+                            <span>Restock</span>
+                          </button>
+
+                          <div className="gudang-more-wrap">
+                            <button
+                              type="button"
+                              className="btn-gudang-more"
+                              aria-label={`Menu opsi restock ${prod.name}`}
+                              aria-expanded={openCardMenuProductId === prod.id}
+                              onClick={() =>
+                                setOpenCardMenuProductId((prev) => (prev === prod.id ? null : prod.id))
+                              }
+                            >
+                              <i className="fa-solid fa-ellipsis-vertical"></i>
+                            </button>
+
+                            {openCardMenuProductId === prod.id && (
+                              <div className="gudang-more-menu" role="menu">
+                                <button
+                                  type="button"
+                                  className="gudang-more-item"
+                                  role="menuitem"
+                                  onClick={() => handleOpenViewRestockModal(prod)}
+                                >
+                                  <i className="fa-solid fa-table-list text-cyan"></i>
+                                  <span>Lihat Restock ({accountsCount})</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="gudang-more-item"
+                                  role="menuitem"
+                                  onClick={() => handleOpenRestockModal(prod)}
+                                >
+                                  <i className="fa-solid fa-plus-circle text-emerald"></i>
+                                  <span>Tambah Restock</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
                       </div>
                     </div>
                   );
@@ -10034,175 +10391,79 @@ export default function AdminApp() {
               </div>
 
               {/* -------------------------------------------------------------
-                  MODE 1: TAMBAHKAN AKUN & PASSWORD
+                  MODE 1: TAMBAHKAN AKUN, USER, PIN & DURASI
                   ------------------------------------------------------------- */}
-              {restockMode === 'account' && (
-                <div className="restock-pane-account">
-                  <div className="restock-intro-banner">
-                    <i className="fa-solid fa-circle-info text-cyan"></i>
-                    <div>
-                      <strong>Opsi Tambah Akun Baru:</strong>
-                      <p>Ketikkan email/username dan password akun {selectedProductForRestock.name}. Saat disimpan, stok produk akan <strong>otomatis bertambah (+1)</strong> di database toko.</p>
+              {restockMode === 'account' && (() => {
+                const durPresets = Array.isArray(selectedProductForRestock.durations)
+                  ? selectedProductForRestock.durations
+                      .map((d) => {
+                        const parsed = parseDurationSpec(d?.name || d?.warranty || '');
+                        return parsed
+                          ? { label: d.name || parsed.durationLabel, value: String(parsed.durationValue), unit: parsed.durationUnit, canonicalKey: parsed.canonicalKey }
+                          : null;
+                      })
+                      .filter(Boolean)
+                  : [];
+
+                return (
+                  <div className="restock-pane-account">
+                    <div className="restock-intro-banner">
+                      <i className="fa-solid fa-circle-info text-cyan"></i>
+                      <div>
+                        <strong>Isi Data Akun &amp; Durasi Paket:</strong>
+                        <p>Isi Email, Password, User, PIN, serta angka &amp; satuan durasi (Hari / Bulan / Tahun). Saat klik <strong>Restock</strong>, stok bertambah (+1) dan jendela menutup otomatis.</p>
+                      </div>
                     </div>
+
+                    <form onSubmit={handleAddAccountSubmit} className="add-account-form">
+                      {renderVaultCredentialFields({
+                        idPrefix: 'newAcc',
+                        values: {
+                          email: newAccEmail,
+                          password: newAccPassword,
+                          username: newAccUsername,
+                          pin: newAccPin,
+                          durationValue: newAccDurationVal,
+                          durationUnit: newAccDurationUnit,
+                          note: newAccNote
+                        },
+                        onChangeField: (field, val) => {
+                          if (field === 'email') setNewAccEmail(val);
+                          else if (field === 'password') setNewAccPassword(val);
+                          else if (field === 'username') setNewAccUsername(val);
+                          else if (field === 'pin') setNewAccPin(val);
+                          else if (field === 'durationValue') setNewAccDurationVal(val);
+                          else if (field === 'durationUnit') setNewAccDurationUnit(val);
+                          else if (field === 'note') setNewAccNote(val);
+                        },
+                        showPassword: showNewAccPassword,
+                        onTogglePassword: () => setShowNewAccPassword((prev) => !prev),
+                        durPresets
+                      })}
+
+                      <div className="form-submit-row restock-action-bar">
+                        <button
+                          type="button"
+                          className="btn-lihat-restock-link"
+                          onClick={() => {
+                            const p = selectedProductForRestock;
+                            setSelectedProductForRestock(null);
+                            handleOpenViewRestockModal(p);
+                          }}
+                        >
+                          <i className="fa-solid fa-table-list"></i>
+                          <span>Lihat Restock ({selectedProductForRestock.accounts?.length || 0})</span>
+                        </button>
+
+                        <button type="submit" className="btn-add-account-submit">
+                          <i className="fa-solid fa-check-circle"></i>
+                          <span>Restock (+1 Stok)</span>
+                        </button>
+                      </div>
+                    </form>
                   </div>
-
-                  <form onSubmit={handleAddAccountSubmit} className="add-account-form">
-                    <div className="add-acc-grid">
-                      <div className="admin-form-group">
-                        <label htmlFor="newAccEmail">
-                          <i className="fa-solid fa-envelope text-cyan"></i> Email / Akun <span className="text-danger">*</span>
-                        </label>
-                        <input
-                          id="newAccEmail"
-                          type="text"
-                          className="admin-text-input"
-                          placeholder="contoh: gemini.pro@gmail.com"
-                          value={newAccEmail}
-                          onChange={(e) => setNewAccEmail(e.target.value)}
-                          required
-                          autoFocus
-                        />
-                      </div>
-
-                      <div className="admin-form-group">
-                        <label htmlFor="newAccPassword">
-                          <i className="fa-solid fa-lock text-warning"></i> Password Akun <span className="text-danger">*</span>
-                        </label>
-                        <div className="password-input-wrapper">
-                          <input
-                            id="newAccPassword"
-                            type={showNewAccPassword ? 'text' : 'password'}
-                            className="admin-text-input"
-                            placeholder="Ketik password akun..."
-                            value={newAccPassword}
-                            onChange={(e) => setNewAccPassword(e.target.value)}
-                            required
-                          />
-                          <button
-                            type="button"
-                            className="btn-toggle-eye"
-                            onClick={() => setShowNewAccPassword(!showNewAccPassword)}
-                            title={showNewAccPassword ? 'Sembunyikan password' : 'Lihat password'}
-                          >
-                            <i className={`fa-solid ${showNewAccPassword ? 'fa-eye-slash' : 'fa-eye'}`}></i>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="admin-form-group" style={{ marginTop: '10px' }}>
-                      <label htmlFor="newAccNote">
-                        <i className="fa-solid fa-note-sticky text-muted"></i> Catatan Profil / Paket (Opsional)
-                      </label>
-                      <input
-                        id="newAccNote"
-                        type="text"
-                        className="admin-text-input"
-                        placeholder="contoh: Profil 1 - PIN 1234 / Masa aktif 1 Tahun"
-                        value={newAccNote}
-                        onChange={(e) => setNewAccNote(e.target.value)}
-                      />
-                    </div>
-
-                    <div className="form-submit-row" style={{ marginTop: '14px', display: 'flex', justifyContent: 'flex-end' }}>
-                      <button type="submit" className="btn-add-account-submit">
-                        <i className="fa-solid fa-plus-circle"></i>
-                        <span>Simpan Akun & Tambah Restock (+1 Stok)</span>
-                      </button>
-                    </div>
-                  </form>
-
-                  {/* Vault Accounts List */}
-                  <div className="vault-accounts-section" style={{ marginTop: '24px' }}>
-                    <div className="vault-header-row">
-                      <div className="vault-title-wrap">
-                        <i className="fa-solid fa-vault text-warning"></i>
-                        <h4>Akun Tersimpan di Database Vault ({selectedProductForRestock.accounts?.length || 0} Akun)</h4>
-                      </div>
-                      <span className="vault-stock-pill">
-                        Total Stok Toko: <strong className="text-success">{selectedProductForRestock.stock || 0} Akun</strong>
-                      </span>
-                    </div>
-
-                    {(!selectedProductForRestock.accounts || selectedProductForRestock.accounts.length === 0) ? (
-                      <div className="empty-vault-state">
-                        <i className="fa-solid fa-folder-open"></i>
-                        <p>Belum ada kredensial akun tersimpan di vault produk ini.</p>
-                        <small>Gunakan formulir di atas untuk menambahkan akun baru atau gunakan mode Manuality.</small>
-                      </div>
-                    ) : (
-                      <div className="vault-table-wrapper">
-                        <table className="vault-table">
-                          <thead>
-                            <tr>
-                              <th>No</th>
-                              <th>Email / Akun</th>
-                              <th>Password</th>
-                              <th>Catatan</th>
-                              <th>Waktu Ditambahkan</th>
-                              <th>Aksi</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {(selectedProductForRestock.accounts || []).map((acc, idx) => {
-                              const isPwVisible = !!visibleVaultPasswords[acc.id];
-                              const isCopied = copiedAccId === acc.id;
-
-                              return (
-                                <tr key={acc.id || idx}>
-                                  <td>{idx + 1}</td>
-                                  <td>
-                                    <strong className="acc-email-text">{acc.email}</strong>
-                                  </td>
-                                  <td>
-                                    <div className="vault-pw-cell">
-                                      <code>{isPwVisible ? acc.password : '••••••••••••'}</code>
-                                      <button
-                                        type="button"
-                                        className="btn-pw-eye"
-                                        onClick={() => handleToggleVaultPassword(acc.id)}
-                                        title={isPwVisible ? 'Sembunyikan password' : 'Lihat password'}
-                                      >
-                                        <i className={`fa-solid ${isPwVisible ? 'fa-eye-slash' : 'fa-eye'}`}></i>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        className={`btn-pw-copy ${isCopied ? 'copied' : ''}`}
-                                        onClick={() => handleCopyCredential(acc)}
-                                        title="Salin Akun & Password"
-                                      >
-                                        <i className={`fa-solid ${isCopied ? 'fa-check text-success' : 'fa-copy'}`}></i>
-                                      </button>
-                                    </div>
-                                  </td>
-                                  <td>
-                                    <span className="acc-note-text">{acc.note || '-'}</span>
-                                  </td>
-                                  <td>
-                                    <small className="acc-date-text">
-                                      {acc.addedAt ? new Date(acc.addedAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '-'}
-                                    </small>
-                                  </td>
-                                  <td>
-                                    <button
-                                      type="button"
-                                      className="btn-acc-delete"
-                                      onClick={() => handleDeleteAccount(acc.id, acc.email)}
-                                      title="Hapus akun dari vault (Stok otomatis berkurang 1)"
-                                    >
-                                      <i className="fa-solid fa-trash-can"></i>
-                                    </button>
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* -------------------------------------------------------------
                   MODE 2: MANUALITY (ATUR JUMLAH RESTOCK LANGSUNG)
@@ -10325,6 +10586,285 @@ export default function AdminApp() {
           </div>
         </div>
       )}
+
+      {/* ===================================================================
+          MODAL: LIHAT RESTOCK (TABEL KECIL AKUN + DURASI + TITIK TIGA EDIT)
+          =================================================================== */}
+      {selectedProductForViewRestock && (() => {
+        const allAccs = Array.isArray(selectedProductForViewRestock.accounts)
+          ? selectedProductForViewRestock.accounts
+          : [];
+        const durationBuckets = Array.from(
+          new Set(allAccs.map((a) => a?.durationLabel || 'Tanpa Durasi'))
+        );
+        const filteredAccs =
+          viewRestockDurationFilter === 'all'
+            ? allAccs
+            : allAccs.filter(
+                (a) => (a?.durationLabel || 'Tanpa Durasi') === viewRestockDurationFilter
+              );
+
+        return (
+          <div
+            className="admin-modal-backdrop"
+            onClick={() => {
+              setSelectedProductForViewRestock(null);
+              setEditingVaultAccount(null);
+              setOpenVaultRowMenuId(null);
+            }}
+          >
+            <div className="admin-modal-box modal-box-gudang modal-view-restock" onClick={(e) => e.stopPropagation()}>
+              <div className="admin-modal-header">
+                <div className="modal-title-wrap">
+                  <i className="fa-solid fa-table-list text-cyan"></i>
+                  <div>
+                    <h3>Lihat Restock: {selectedProductForViewRestock.name}</h3>
+                    <span className="modal-subtitle-text">
+                      Vault Ready: <strong className="text-warning">{allAccs.length} Akun</strong> • Stok Toko:{' '}
+                      <strong className="text-success">{selectedProductForViewRestock.stock || 0} Ready</strong>
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="admin-modal-close"
+                  onClick={() => {
+                    setSelectedProductForViewRestock(null);
+                    setEditingVaultAccount(null);
+                    setOpenVaultRowMenuId(null);
+                  }}
+                >
+                  <i className="fa-solid fa-xmark"></i>
+                </button>
+              </div>
+
+              <div className="admin-modal-body modal-gudang-body">
+                {editingVaultAccount ? (
+                  <form onSubmit={handleSaveEditVaultAccount} className="edit-vault-account-card">
+                    <div className="edit-vault-header">
+                      <strong>
+                        <i className="fa-solid fa-pen-to-square text-warning"></i> Edit Akun Restock
+                      </strong>
+                      <button
+                        type="button"
+                        className="btn-edit-back"
+                        onClick={() => setEditingVaultAccount(null)}
+                      >
+                        <i className="fa-solid fa-arrow-left"></i> Kembali ke Tabel
+                      </button>
+                    </div>
+
+                    {renderVaultCredentialFields({
+                      idPrefix: 'editAcc',
+                      values: editingVaultAccount,
+                      onChangeField: (field, val) =>
+                        setEditingVaultAccount((prev) => ({ ...prev, [field]: val })),
+                      showPassword: showEditAccPassword,
+                      onTogglePassword: () => setShowEditAccPassword((prev) => !prev),
+                      durPresets: Array.isArray(selectedProductForViewRestock.durations)
+                        ? selectedProductForViewRestock.durations
+                            .map((d) => {
+                              const parsed = parseDurationSpec(d?.name || d?.warranty || '');
+                              return parsed
+                                ? { label: d.name || parsed.durationLabel, value: String(parsed.durationValue), unit: parsed.durationUnit }
+                                : null;
+                            })
+                            .filter(Boolean)
+                        : []
+                    })}
+
+                    <div className="edit-vault-footer">
+                      <button
+                        type="button"
+                        className="btn-modal-cancel"
+                        onClick={() => setEditingVaultAccount(null)}
+                      >
+                        Batal
+                      </button>
+                      <button type="submit" className="btn-add-account-submit">
+                        <i className="fa-solid fa-floppy-disk"></i>
+                        <span>Simpan Perubahan Restock</span>
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <>
+                    <div className="view-restock-toolbar">
+                      <div className="view-restock-filter-pills">
+                        <button
+                          type="button"
+                          className={`view-dur-pill ${viewRestockDurationFilter === 'all' ? 'active' : ''}`}
+                          onClick={() => setViewRestockDurationFilter('all')}
+                        >
+                          Semua ({allAccs.length})
+                        </button>
+                        {durationBuckets.map((lbl) => {
+                          const cnt = allAccs.filter((a) => (a?.durationLabel || 'Tanpa Durasi') === lbl).length;
+                          return (
+                            <button
+                              key={lbl}
+                              type="button"
+                              className={`view-dur-pill ${viewRestockDurationFilter === lbl ? 'active' : ''}`}
+                              onClick={() => setViewRestockDurationFilter(lbl)}
+                            >
+                              {lbl} ({cnt})
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        className="btn-mini-add-restock"
+                        onClick={() => {
+                          const p = selectedProductForViewRestock;
+                          setSelectedProductForViewRestock(null);
+                          handleOpenRestockModal(p);
+                        }}
+                      >
+                        <i className="fa-solid fa-plus"></i> Restock Baru
+                      </button>
+                    </div>
+
+                    {filteredAccs.length === 0 ? (
+                      <div className="empty-vault-state">
+                        <i className="fa-solid fa-folder-open"></i>
+                        <p>Belum ada akun restock tersimpan pada kategori ini.</p>
+                        <small>Klik "Restock Baru" untuk mengisi Email, Password, User, PIN &amp; Durasi.</small>
+                      </div>
+                    ) : (
+                      <div className={`restock-mini-table-wrap ${openVaultRowMenuId ? 'has-open-menu' : ''}`}>
+                        <table className="restock-mini-table">
+                          <thead>
+                            <tr>
+                              <th>#</th>
+                              <th>Akun &amp; Kredensial</th>
+                              <th>Durasi</th>
+                              <th className="th-act">Aksi</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredAccs.map((acc, idx) => {
+                              const isPwVisible = !!visibleVaultPasswords[acc.id];
+                              const isCopied = copiedAccId === acc.id;
+                              const isRowMenuOpen = openVaultRowMenuId === acc.id;
+                              const isNearBottom = idx >= filteredAccs.length - 1 && filteredAccs.length > 1;
+                              const accDisplay = acc.email || acc.username || '-';
+
+                              return (
+                                <tr key={acc.id || idx}>
+                                  <td className="td-num">{idx + 1}</td>
+                                  <td>
+                                    <div className="mini-acc-cell">
+                                      <strong className="mini-acc-primary">{accDisplay}</strong>
+                                      {acc.password && (
+                                        <div className="mini-acc-subrow">
+                                          <span className="mini-lbl">PW:</span>
+                                          <code>{isPwVisible ? acc.password : '••••••••'}</code>
+                                          <button
+                                            type="button"
+                                            className="btn-pw-eye mini"
+                                            onClick={() => handleToggleVaultPassword(acc.id)}
+                                            title="Lihat/Sembunyikan password"
+                                          >
+                                            <i className={`fa-solid ${isPwVisible ? 'fa-eye-slash' : 'fa-eye'}`}></i>
+                                          </button>
+                                        </div>
+                                      )}
+                                      {(acc.username || acc.pin) && (
+                                        <div className="mini-acc-meta-tags">
+                                          {acc.username && <span>User: <strong>{acc.username}</strong></span>}
+                                          {acc.pin && <span>PIN: <strong>{acc.pin}</strong></span>}
+                                        </div>
+                                      )}
+                                      {acc.note && <div className="mini-acc-note">{acc.note}</div>}
+                                    </div>
+                                  </td>
+                                  <td>
+                                    <span className={`mini-dur-badge ${acc.durationLabel ? 'has-dur' : ''}`}>
+                                      {acc.durationLabel || '-'}
+                                    </span>
+                                  </td>
+                                  <td className="td-act">
+                                    <div className="vault-row-more-wrap">
+                                      <button
+                                        type="button"
+                                        className="btn-row-more"
+                                        aria-label={`Opsi baris restock ${idx + 1}`}
+                                        aria-expanded={isRowMenuOpen}
+                                        onClick={() =>
+                                          setOpenVaultRowMenuId((prev) => (prev === acc.id ? null : acc.id))
+                                        }
+                                      >
+                                        <i className="fa-solid fa-ellipsis-vertical"></i>
+                                      </button>
+
+                                      {isRowMenuOpen && (
+                                        <div className={`vault-row-menu ${isNearBottom ? 'open-up' : ''}`} role="menu">
+                                          <button
+                                            type="button"
+                                            className="vault-row-menu-item"
+                                            role="menuitem"
+                                            onClick={() => handleOpenEditVaultAccount(acc)}
+                                          >
+                                            <i className="fa-solid fa-pen-to-square text-warning"></i>
+                                            <span>Edit</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="vault-row-menu-item"
+                                            role="menuitem"
+                                            onClick={() => {
+                                              handleCopyCredential(acc);
+                                              setOpenVaultRowMenuId(null);
+                                            }}
+                                          >
+                                            <i className={`fa-solid ${isCopied ? 'fa-check text-success' : 'fa-copy text-cyan'}`}></i>
+                                            <span>{isCopied ? 'Disalin' : 'Salin'}</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="vault-row-menu-item is-danger"
+                                            role="menuitem"
+                                            onClick={() =>
+                                              handleDeleteAccount(acc.id, accDisplay, selectedProductForViewRestock)
+                                            }
+                                          >
+                                            <i className="fa-solid fa-trash-can"></i>
+                                            <span>Hapus</span>
+                                          </button>
+                                        </div>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+
+              <div className="admin-modal-footer">
+                <button
+                  type="button"
+                  className="btn-modal-close"
+                  onClick={() => {
+                    setSelectedProductForViewRestock(null);
+                    setEditingVaultAccount(null);
+                    setOpenVaultRowMenuId(null);
+                  }}
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ===================================================================
           MODAL: FULFILLMENT PESANAN (KIRIM AKUN, PW, PIN, CATATAN KHUSUS ADMIN)

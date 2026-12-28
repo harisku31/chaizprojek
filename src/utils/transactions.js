@@ -594,7 +594,7 @@ export function createTransaction({
     (resolvedIsGatewayPaid || String(resolvedPaymentStatus).toLowerCase().includes('lunas'));
 
   const instantClaim = isPaidOfficialOrder
-    ? claimVaultAccountsForInstantOrder(productId || productName, qty || 1)
+    ? claimVaultAccountsForInstantOrder(productId || productName, qty || 1, productDuration)
     : { ok: false, reason: 'unpaid_or_seller' };
   const isInstantAuto = Boolean(instantClaim?.ok);
 

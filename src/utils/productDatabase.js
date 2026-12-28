@@ -9,6 +9,66 @@ export function normalizeDeliveryMode(mode) {
   return mode === 'instant' ? 'instant' : 'manual';
 }
 
+const DURATION_UNIT_LABELS = {
+  hari: 'Hari',
+  bulan: 'Bulan',
+  tahun: 'Tahun'
+};
+
+export function normalizeDurationUnit(unit) {
+  const u = String(unit || '').trim().toLowerCase();
+  if (u === 'hari' || u === 'day' || u === 'days' || u === 'hr' || u === 'h' || u === 'd') return 'hari';
+  if (u === 'tahun' || u === 'year' || u === 'years' || u === 'thn' || u === 'y') return 'tahun';
+  return 'bulan';
+}
+
+export function formatDurationLabel(value, unit) {
+  const num = parseInt(value, 10);
+  if (isNaN(num) || num <= 0) return '';
+  const cleanUnit = normalizeDurationUnit(unit);
+  return `${num} ${DURATION_UNIT_LABELS[cleanUnit] || 'Bulan'}`;
+}
+
+/**
+ * Parse teks/angka durasi (mis. "7 Hari Privat", "1 Bulan Privat", "12 Bulan", atau (7, 'hari'))
+ * menjadi { durationValue, durationUnit, durationLabel, canonicalKey }.
+ */
+export function parseDurationSpec(valueOrText, explicitUnit = null) {
+  if (explicitUnit !== null && explicitUnit !== undefined && explicitUnit !== '') {
+    const num = parseInt(valueOrText, 10);
+    if (isNaN(num) || num <= 0) return null;
+    const cleanUnit = normalizeDurationUnit(explicitUnit);
+    const canonicalKey =
+      cleanUnit === 'bulan' && num % 12 === 0
+        ? `${num / 12}_tahun`
+        : `${num}_${cleanUnit}`;
+    return {
+      durationValue: num,
+      durationUnit: cleanUnit,
+      durationLabel: `${num} ${DURATION_UNIT_LABELS[cleanUnit]}`,
+      canonicalKey
+    };
+  }
+
+  const raw = String(valueOrText || '').trim().toLowerCase();
+  if (!raw) return null;
+  const match = raw.match(/(\d+)\s*(hari|day|days|hr|bulan|month|months|bln|tahun|year|years|thn)\b/i);
+  if (!match) return null;
+  const num = parseInt(match[1], 10);
+  if (isNaN(num) || num <= 0) return null;
+  const cleanUnit = normalizeDurationUnit(match[2]);
+  const canonicalKey =
+    cleanUnit === 'bulan' && num % 12 === 0
+      ? `${num / 12}_tahun`
+      : `${num}_${cleanUnit}`;
+  return {
+    durationValue: num,
+    durationUnit: cleanUnit,
+    durationLabel: `${num} ${DURATION_UNIT_LABELS[cleanUnit]}`,
+    canonicalKey
+  };
+}
+
 const DB_STORAGE_KEY = 'chaiz_products_database';
 const SYNC_CHANNEL_NAME = 'chaiz_products_sync';
 const FIREBASE_PATH_PRODUCTS = 'products';
@@ -160,10 +220,27 @@ function saveAndBroadcastProducts(products, reason = 'STOCK_UPDATED', meta = {},
   }
 }
 
-// Tambah Akun Baru (Email & Password) -> Otomatis Restock Nambah +1
-export function addAccountToProduct(productId, { email, password, note = '' }) {
-  if (!email || !password) {
-    throw new Error('Email / Username dan Password wajib diisi!');
+// Tambah Akun Baru (Email, Password, User, PIN & Durasi) -> Otomatis Restock Nambah +1
+export function addAccountToProduct(
+  productId,
+  {
+    email = '',
+    password = '',
+    username = '',
+    pin = '',
+    note = '',
+    durationValue = null,
+    durationUnit = ''
+  }
+) {
+  const cleanEmail = String(email || '').trim();
+  const cleanPassword = String(password || '').trim();
+  const cleanUsername = String(username || '').trim();
+  const cleanPin = String(pin || '').trim();
+  const cleanNote = String(note || '').trim();
+
+  if ((!cleanEmail && !cleanUsername) || (!cleanPassword && !cleanPin)) {
+    throw new Error('Isi minimal Email/User dan Password/PIN akun!');
   }
 
   const products = getDatabaseProducts();
@@ -172,12 +249,22 @@ export function addAccountToProduct(productId, { email, password, note = '' }) {
     throw new Error('Produk tidak ditemukan!');
   }
 
+  const parsedDur =
+    durationValue !== null && durationValue !== undefined && durationValue !== '' && durationUnit
+      ? parseDurationSpec(durationValue, durationUnit)
+      : null;
+
   const target = products[index];
   const newAccount = {
     id: 'acc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-    email: email.trim(),
-    password: password.trim(),
-    note: (note || '').trim(),
+    email: cleanEmail,
+    password: cleanPassword,
+    username: cleanUsername,
+    pin: cleanPin,
+    note: cleanNote,
+    durationValue: parsedDur ? parsedDur.durationValue : null,
+    durationUnit: parsedDur ? parsedDur.durationUnit : '',
+    durationLabel: parsedDur ? parsedDur.durationLabel : '',
     addedAt: new Date().toISOString()
   };
 
@@ -193,7 +280,8 @@ export function addAccountToProduct(productId, { email, password, note = '' }) {
   saveAndBroadcastProducts(products, 'ACCOUNT_ADDED', {
     productId,
     productName: target.name,
-    email: newAccount.email,
+    email: newAccount.email || newAccount.username,
+    durationLabel: newAccount.durationLabel,
     newStock: updatedStock
   }, true);
 
@@ -202,6 +290,83 @@ export function addAccountToProduct(productId, { email, password, note = '' }) {
     product: products[index],
     newStock: updatedStock,
     addedAccount: newAccount
+  };
+}
+
+// Perbarui Akun Restock di Vault Gudang (Edit Email, Password, User, PIN & Durasi)
+export function updateAccountInProduct(
+  productId,
+  accountId,
+  {
+    email = '',
+    password = '',
+    username = '',
+    pin = '',
+    note = '',
+    durationValue = null,
+    durationUnit = ''
+  }
+) {
+  const cleanEmail = String(email || '').trim();
+  const cleanPassword = String(password || '').trim();
+  const cleanUsername = String(username || '').trim();
+  const cleanPin = String(pin || '').trim();
+  const cleanNote = String(note || '').trim();
+
+  if ((!cleanEmail && !cleanUsername) || (!cleanPassword && !cleanPin)) {
+    throw new Error('Isi minimal Email/User dan Password/PIN akun!');
+  }
+
+  const products = getDatabaseProducts();
+  const index = products.findIndex((p) => p.id === productId);
+  if (index === -1) {
+    throw new Error('Produk tidak ditemukan!');
+  }
+
+  const target = products[index];
+  const existingList = Array.isArray(target.accounts) ? target.accounts : [];
+  const accIdx = existingList.findIndex((acc) => acc && acc.id === accountId);
+  if (accIdx === -1) {
+    throw new Error('Akun restock tidak ditemukan di Vault!');
+  }
+
+  const parsedDur =
+    durationValue !== null && durationValue !== undefined && durationValue !== '' && durationUnit
+      ? parseDurationSpec(durationValue, durationUnit)
+      : null;
+
+  const updatedAccount = {
+    ...existingList[accIdx],
+    email: cleanEmail,
+    password: cleanPassword,
+    username: cleanUsername,
+    pin: cleanPin,
+    note: cleanNote,
+    durationValue: parsedDur ? parsedDur.durationValue : null,
+    durationUnit: parsedDur ? parsedDur.durationUnit : '',
+    durationLabel: parsedDur ? parsedDur.durationLabel : '',
+    updatedAt: new Date().toISOString()
+  };
+
+  const updatedAccounts = [...existingList];
+  updatedAccounts[accIdx] = updatedAccount;
+
+  products[index] = {
+    ...target,
+    accounts: updatedAccounts
+  };
+
+  saveAndBroadcastProducts(products, 'ACCOUNT_UPDATED', {
+    productId,
+    productName: target.name,
+    accountId,
+    durationLabel: updatedAccount.durationLabel
+  }, true);
+
+  return {
+    success: true,
+    product: products[index],
+    updatedAccount
   };
 }
 
@@ -410,9 +575,10 @@ export function updateProductDeliveryMode(productId, mode) {
 
 /**
  * Klaim akun otomatis dari Vault Gudang untuk pesanan produk Instant yang sudah LUNAS.
+ * Mencocokkan durasi paket (mis. 7 Hari vs 1 Bulan) bila akun Vault memiliki label durasi.
  * Jika mode produk 'manual' atau isi Vault kurang dari qty, kembalikan { ok: false } agar tetap diproses manual aman.
  */
-export function claimVaultAccountsForInstantOrder(productIdentifier, qty = 1) {
+export function claimVaultAccountsForInstantOrder(productIdentifier, qty = 1, requestedDuration = '') {
   const rawIdentifier = String(productIdentifier || '').trim().toLowerCase();
   if (!rawIdentifier) {
     return { ok: false, reason: 'missing_identifier' };
@@ -437,17 +603,42 @@ export function claimVaultAccountsForInstantOrder(productIdentifier, qty = 1) {
 
   const needQty = Math.max(1, parseInt(qty, 10) || 1);
   const vaultAccounts = Array.isArray(target.accounts) ? [...target.accounts] : [];
-  if (vaultAccounts.length < needQty) {
+  const requestedSpec = parseDurationSpec(requestedDuration);
+
+  let selectedIndices = [];
+  if (requestedSpec) {
+    const exactIndices = [];
+    const legacyUntaggedIndices = [];
+    vaultAccounts.forEach((acc, idx) => {
+      if (!acc) return;
+      const accSpec =
+        acc.durationValue && acc.durationUnit
+          ? parseDurationSpec(acc.durationValue, acc.durationUnit)
+          : parseDurationSpec(acc.durationLabel);
+      if (accSpec && accSpec.canonicalKey === requestedSpec.canonicalKey) {
+        exactIndices.push(idx);
+      } else if (!accSpec && !acc.durationLabel && !acc.durationValue) {
+        legacyUntaggedIndices.push(idx);
+      }
+    });
+    selectedIndices = [...exactIndices, ...legacyUntaggedIndices].slice(0, needQty);
+  } else {
+    selectedIndices = vaultAccounts.map((_, idx) => idx).slice(0, needQty);
+  }
+
+  if (selectedIndices.length < needQty) {
     return {
       ok: false,
-      reason: 'insufficient_vault',
-      availableVault: vaultAccounts.length,
+      reason: requestedSpec ? 'insufficient_vault_for_duration' : 'insufficient_vault',
+      requestedDuration: requestedSpec ? requestedSpec.durationLabel : '',
+      availableVault: selectedIndices.length,
       needQty
     };
   }
 
-  const claimedRaw = vaultAccounts.slice(0, needQty);
-  const remainingAccounts = vaultAccounts.slice(needQty);
+  const selectedSet = new Set(selectedIndices);
+  const claimedRaw = selectedIndices.map((idx) => vaultAccounts[idx]);
+  const remainingAccounts = vaultAccounts.filter((_, idx) => !selectedSet.has(idx));
   const oldStock = typeof target.stock === 'number' ? target.stock : vaultAccounts.length;
   const newStock = Math.max(0, oldStock - needQty);
 
@@ -464,6 +655,7 @@ export function claimVaultAccountsForInstantOrder(productIdentifier, qty = 1) {
       productId: target.id,
       productName: target.name,
       claimedQty: needQty,
+      requestedDuration: requestedSpec ? requestedSpec.durationLabel : '',
       oldStock,
       newStock
     },
@@ -475,7 +667,10 @@ export function claimVaultAccountsForInstantOrder(productIdentifier, qty = 1) {
     id: acc.id || `acc_${Date.now()}_${idx}`,
     account: acc.email || '',
     password: acc.password || '',
-    note: acc.note || ''
+    username: acc.username || '',
+    pin: acc.pin || '',
+    note: acc.note || '',
+    durationLabel: acc.durationLabel || (requestedSpec ? requestedSpec.durationLabel : '')
   }));
   const first = claimedAccounts[0];
   const notesText = claimedAccounts
@@ -492,8 +687,8 @@ export function claimVaultAccountsForInstantOrder(productIdentifier, qty = 1) {
     credentials: {
       account: first.account,
       password: first.password,
-      username: '',
-      pin: '',
+      username: first.username,
+      pin: first.pin,
       profile: claimedAccounts.length > 1 ? `Total ${claimedAccounts.length} Akun (Lihat rincian di bawah)` : '',
       code: ''
     },

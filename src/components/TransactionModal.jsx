@@ -494,12 +494,30 @@ export default function TransactionModal({
                             <span className="instant-multi-badge">Akun #{idx + 1}</span>
                             <div className="instant-multi-line">
                               <span>Email/User:</span>
-                              <code>{item.account || '-'}</code>
+                              <code>{item.account || item.username || '-'}</code>
                             </div>
+                            {item.account && item.username && (
+                              <div className="instant-multi-line">
+                                <span>User:</span>
+                                <code>{item.username}</code>
+                              </div>
+                            )}
                             <div className="instant-multi-line">
                               <span>Password:</span>
                               <code>{showPassword ? (item.password || '-') : '••••••••'}</code>
                             </div>
+                            {item.pin && (
+                              <div className="instant-multi-line">
+                                <span>PIN:</span>
+                                <code>{item.pin}</code>
+                              </div>
+                            )}
+                            {item.durationLabel && (
+                              <div className="instant-multi-line">
+                                <span>Durasi:</span>
+                                <code>{item.durationLabel}</code>
+                              </div>
+                            )}
                             {item.note && (
                               <div className="instant-multi-note">Info: {item.note}</div>
                             )}
@@ -509,7 +527,16 @@ export default function TransactionModal({
                             className="btn btn-outline btn-sm btn-copy"
                             onClick={() =>
                               handleCopy(
-                                `Email: ${item.account}\nPassword: ${item.password}${item.note ? `\nInfo: ${item.note}` : ''}`,
+                                [
+                                  item.account ? `Email: ${item.account}` : '',
+                                  item.username ? `User: ${item.username}` : '',
+                                  item.password ? `Password: ${item.password}` : '',
+                                  item.pin ? `PIN: ${item.pin}` : '',
+                                  item.durationLabel ? `Durasi: ${item.durationLabel}` : '',
+                                  item.note ? `Info: ${item.note}` : ''
+                                ]
+                                  .filter(Boolean)
+                                  .join('\n'),
                                 `Akun #${idx + 1}`
                               )
                             }
