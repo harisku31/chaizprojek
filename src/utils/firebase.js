@@ -1,13 +1,14 @@
 // ===================================================================
 // CHAIZSTORE CLOUD SYNC ENGINE (Firebase Realtime Database)
 // Ultra-lightweight native Web Standards (Fetch + EventSource SSE)
-// Optimized for zero lag, instant updates & 60fps performance
+// Quota-optimized: HTTP/2 SSE + Request Coalescing + Bounded Queries
 // ===================================================================
 
 export const FIREBASE_DB_URL = 'https://chaizstore-default-rtdb.asia-southeast1.firebasedatabase.app';
 
-// In-flight GET request deduplication cache to prevent duplicate parallel downloads
+// In-flight GET request deduplication & short response TTL cache
 const inFlightReads = new Map();
+const recentReadCache = new Map();
 
 // Helper: Network fetch with automatic exponential backoff retry (up to 3 attempts)
 async function fetchWithRetry(url, options, maxRetries = 2) {
@@ -37,12 +38,23 @@ async function fetchWithRetry(url, options, maxRetries = 2) {
 
 function invalidateInFlightPath(cleanPath) {
   for (const cachedKey of inFlightReads.keys()) {
+    const baseKey = cachedKey.split('?')[0];
     if (
-      cachedKey === cleanPath ||
-      cleanPath.startsWith(`${cachedKey}/`) ||
-      cachedKey.startsWith(`${cleanPath}/`)
+      baseKey === cleanPath ||
+      cleanPath.startsWith(`${baseKey}/`) ||
+      baseKey.startsWith(`${cleanPath}/`)
     ) {
       inFlightReads.delete(cachedKey);
+    }
+  }
+  for (const cachedKey of recentReadCache.keys()) {
+    const baseKey = cachedKey.split('?')[0];
+    if (
+      baseKey === cleanPath ||
+      cleanPath.startsWith(`${baseKey}/`) ||
+      baseKey.startsWith(`${cleanPath}/`)
+    ) {
+      recentReadCache.delete(cachedKey);
     }
   }
 }
@@ -73,26 +85,43 @@ export async function updateInFirebase(path, partialData) {
   return { success: result.success };
 }
 
-// 3. Baca Data Sekali dari Firebase (Get with In-Flight Coalescing)
-export async function readFromFirebase(path) {
+// 3. Baca Data Sekali dari Firebase (Get with In-Flight Coalescing, Optional Query & Short TTL)
+export async function readFromFirebase(path, { query = '', ttlMs = 2500 } = {}) {
   const cleanPath = path.replace(/^\/+|\/+$/g, '');
+  const cleanQuery = String(query || '').replace(/^\?+/, '').trim();
+  const cacheKey = cleanQuery ? `${cleanPath}?${cleanQuery}` : cleanPath;
 
-  // Coalesce duplicate parallel read requests for the same path
-  if (inFlightReads.has(cleanPath)) {
-    return inFlightReads.get(cleanPath);
+  if (ttlMs > 0) {
+    const cached = recentReadCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < ttlMs) {
+      return cached.data;
+    }
   }
+
+  // Coalesce duplicate parallel read requests for the same path+query
+  if (inFlightReads.has(cacheKey)) {
+    return inFlightReads.get(cacheKey);
+  }
+
+  const endpoint = cleanQuery
+    ? `${FIREBASE_DB_URL}/${cleanPath}.json?${cleanQuery}`
+    : `${FIREBASE_DB_URL}/${cleanPath}.json`;
 
   const readPromise = (async () => {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 12000);
     try {
-      const res = await fetch(`${FIREBASE_DB_URL}/${cleanPath}.json?ts=${Date.now()}`, {
+      const res = await fetch(endpoint, {
         cache: 'no-store',
         signal: controller.signal
       });
       clearTimeout(timeoutId);
       if (res.ok) {
-        return await res.json();
+        const json = await res.json();
+        if (ttlMs > 0 && json !== undefined) {
+          recentReadCache.set(cacheKey, { data: json, ts: Date.now() });
+        }
+        return json;
       }
       return undefined;
     } catch (err) {
@@ -101,11 +130,11 @@ export async function readFromFirebase(path) {
       return undefined;
     } finally {
       clearTimeout(timeoutId);
-      inFlightReads.delete(cleanPath);
+      inFlightReads.delete(cacheKey);
     }
   })();
 
-  inFlightReads.set(cleanPath, readPromise);
+  inFlightReads.set(cacheKey, readPromise);
   return readPromise;
 }
 
@@ -164,31 +193,37 @@ function applyDeepDelta(target, pathParts, value, isPatch = false) {
   return target;
 }
 
-// Active persistent SSE counter to prevent browser socket pool exhaustion (HTTP/1.1 limit: 6 connections)
+// Active persistent SSE counter (Firebase uses HTTP/2 multiplexing; keep max 3 critical live streams)
 let activeSseCount = 0;
 
-// 5. Langganan Realtime Listener (Smart SSE for Critical Path + Adaptive Non-Holding Polling)
+// 5. Langganan Realtime Listener (SSE untuk path kritis agar hemat kuota + Polling Hemat Fallback)
 export function listenToFirebase(path, callback, options = {}) {
   if (typeof window === 'undefined' || typeof callback !== 'function') return () => {};
 
   const cleanPath = path.replace(/^\/+|\/+$/g, '');
-  const url = `${FIREBASE_DB_URL}/${cleanPath}.json`;
+  const query = String(options.query || '').replace(/^\?+/, '').trim();
+  const url = query
+    ? `${FIREBASE_DB_URL}/${cleanPath}.json?${query}`
+    : `${FIREBASE_DB_URL}/${cleanPath}.json`;
 
   let eventSource = null;
   let isClosed = false;
   let lastDataString = '';
   let currentData = null;
+  let hasInitialDelivery = false;
   let debounceTimer = null;
+  let fallbackInitialTimer = null;
 
-  // Interval polling adaptif agar soket browser tidak pernah habis/terkunci
   const pollIntervalMs = options.intervalMs || (
-    cleanPath === 'transactions' ? 3500 :
-    cleanPath.includes('user') ? 5000 : 7000
+    cleanPath === 'transactions' || cleanPath === 'deposits' ? 20000 :
+    cleanPath.includes('activity') || cleanPath.includes('visit') || cleanPath.includes('review') ? 120000 :
+    45000
   );
 
-  // Hanya deliver callback jika data benar-benar berubah, hemat memori & 60fps
+  // Hanya deliver callback jika data benar-benar berubah, hemat memori & kuota
   const deliverIfChanged = (data) => {
     if (isClosed || data === undefined) return;
+    hasInitialDelivery = true;
     try {
       const serialized = JSON.stringify(data);
       if (serialized !== lastDataString) {
@@ -202,7 +237,7 @@ export function listenToFirebase(path, callback, options = {}) {
     }
   };
 
-  // Trailing debounce untuk mencegah re-render berlebihan (smooth 60fps)
+  // Trailing debounce untuk mencegah re-render berlebihan
   const scheduleDelivery = (data) => {
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
@@ -210,24 +245,15 @@ export function listenToFirebase(path, callback, options = {}) {
     }, 40);
   };
 
-  // 1. Initial immediate fetch
-  readFromFirebase(cleanPath).then((initData) => {
-    if (!isClosed && initData !== undefined) {
-      currentData = initData;
-      deliverIfChanged(initData);
-    }
-  });
-
-  // 2. Batasi EventSource PERSISTEN HANYA untuk 1 koneksi paling kritis ('transactions')
-  // Mencegah browser error ERR_INSUFFICIENT_RESOURCES karena kehabisan soket TCP (maks 6 per domain)
-  const allowSse = cleanPath === 'transactions' && activeSseCount < 1;
+  // Stream SSE untuk path kritis (transactions, deposits, products): 0 KB saat idle!
+  const isCriticalStream = cleanPath === 'transactions' || cleanPath === 'deposits' || cleanPath === 'products';
+  const allowSse = isCriticalStream && !query && activeSseCount < 3;
 
   if (allowSse && typeof EventSource !== 'undefined') {
     try {
       eventSource = new EventSource(url);
       activeSseCount++;
 
-      // Handle PUT events (root replace or child node set)
       eventSource.addEventListener('put', (e) => {
         if (isClosed) return;
         try {
@@ -244,13 +270,12 @@ export function listenToFirebase(path, callback, options = {}) {
             scheduleDelivery(currentData);
           }
         } catch {
-          readFromFirebase(cleanPath).then((refreshed) => {
+          readFromFirebase(cleanPath, { query, ttlMs: 1500 }).then((refreshed) => {
             if (refreshed !== undefined) scheduleDelivery(refreshed);
           });
         }
       });
 
-      // Handle PATCH events (instant in-memory delta merging without full network fetch)
       eventSource.addEventListener('patch', (e) => {
         if (isClosed) return;
         try {
@@ -272,40 +297,59 @@ export function listenToFirebase(path, callback, options = {}) {
             scheduleDelivery(currentData);
           }
         } catch {
-          readFromFirebase(cleanPath).then((refreshed) => {
+          readFromFirebase(cleanPath, { query, ttlMs: 1500 }).then((refreshed) => {
             if (refreshed !== undefined) scheduleDelivery(refreshed);
           });
         }
       });
 
-      eventSource.onerror = () => {
-        // Browser handles auto-reconnect automatically
-      };
+      eventSource.onerror = () => {};
+
+      // Hanya fallback REST jika SSE gagal tersambung & belum ada delivery dalam 8 detik (cegah unduh ganda 280+ KB)
+      fallbackInitialTimer = setTimeout(() => {
+        if (!isClosed && !hasInitialDelivery && (!eventSource || eventSource.readyState !== 1)) {
+          readFromFirebase(cleanPath, { query, ttlMs: 8000 }).then((initData) => {
+            if (!isClosed && !hasInitialDelivery && initData !== undefined) {
+              currentData = initData;
+              deliverIfChanged(initData);
+            }
+          });
+        }
+      }, 8000);
     } catch (esErr) {
       console.warn(`[EventSource init error for ${cleanPath}]:`, esErr);
+      eventSource = null;
     }
   }
 
-  // 3. Polling Non-Holding Cepat:
-  // Setiap fetch hanya meminjam soket ~50ms lalu segera MELEPASKANNYA kembali ke browser pool.
+  // Untuk path non-SSE: lakukan initial fetch 1x (ter-coalesce dengan TTL cache)
+  if (!eventSource) {
+    readFromFirebase(cleanPath, { query, ttlMs: 2500 }).then((initData) => {
+      if (!isClosed && initData !== undefined) {
+        currentData = initData;
+        deliverIfChanged(initData);
+      }
+    });
+  }
+
+  // Polling hemat kuota: hanya berjalan saat tab aktif & SSE tidak aktif
   const pollInterval = setInterval(() => {
     if (isClosed) return;
     if (typeof document !== 'undefined' && document.hidden) return;
 
-    // Jika EventSource sedang terkoneksi aktif & normal pada transaksi, lewati polling
     if (eventSource && eventSource.readyState === 1) return;
 
-    readFromFirebase(cleanPath).then((refreshed) => {
+    readFromFirebase(cleanPath, { query, ttlMs: 2500 }).then((refreshed) => {
       if (!isClosed && refreshed !== undefined) {
         scheduleDelivery(refreshed);
       }
     });
   }, pollIntervalMs);
 
-  // Return unsubscribe cleaner
   return () => {
     isClosed = true;
     if (debounceTimer) clearTimeout(debounceTimer);
+    if (fallbackInitialTimer) clearTimeout(fallbackInitialTimer);
     clearInterval(pollInterval);
     if (eventSource) {
       try {

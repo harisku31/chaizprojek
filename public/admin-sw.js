@@ -3,7 +3,7 @@
 // Dedicated mobile Admin application caching & notification handling
 // ===================================================================
 
-const ADMIN_CACHE_NAME = 'chaizadmin-pwa-v3';
+const ADMIN_CACHE_NAME = 'chaizadmin-pwa-v5';
 const ADMIN_ASSETS_TO_CACHE = [
   '/admin',
   '/admin.html',
@@ -12,7 +12,9 @@ const ADMIN_ASSETS_TO_CACHE = [
   '/admin-icon-512.png',
   '/chaizz.png',
   '/sounds/notice.wav',
-  '/sounds/user-success.wav'
+  '/sounds/user-success.wav',
+  '/sounds/admin-order.wav',
+  '/sounds/rejected.wav'
 ];
 
 self.addEventListener('install', (event) => {

@@ -761,20 +761,35 @@ export default function AdminApp() {
     handleForceCloudSync();
   };
 
-  // Sync from Cloud on mount
+  // Sync auth verification on mount; load heavy store DBs only after Admin logs in
   useEffect(() => {
-    // Siapkan & buka audio context di background
     unlockAudio();
 
-    // 1. Ambil data pesanan transaksi terbaru dari Cloud
+    if (adminSession && adminSession.token) {
+      verifyAdminSessionViaSql(adminSession.token).then((res) => {
+        if (!res.valid) {
+          clearAdminSession();
+          setAdminSession(null);
+        }
+      });
+    }
+  }, []);
+
+  const isAdminLoggedIn = Boolean(adminSession);
+
+  // Initial Cloud Sync ONLY when Admin is authenticated (prevents quota drain on login screen)
+  useEffect(() => {
+    if (!isAdminLoggedIn) return;
+
+    // 1. Ambil data pesanan transaksi terbaru dari Cloud (SSE juga berjalan paralel)
     syncTransactionsFromCloud().then((fresh) => {
       if (fresh && fresh.length > 0) {
         setOrdersList(fresh);
       }
     });
 
-    // 2. Ambil data pengguna terdaftar dari Cloud
-    syncRegisteredUsersFromCloud().then((cloudUsers) => {
+    // 2. Ambil data pengguna terdaftar dari Cloud (tanpa unduh ulang permanent_visits 2x)
+    syncRegisteredUsersFromCloud({ includeVisits: false }).then((cloudUsers) => {
       if (cloudUsers && cloudUsers.length > 0) {
         setRegisteredUsers(cloudUsers);
       } else {
@@ -787,32 +802,19 @@ export default function AdminApp() {
       }
     });
 
-    // 3. Ambil log aktivitas pengguna dari Cloud
-    syncActivityLogsFromCloud().then((acts) => {
-      if (acts && acts.length > 0) setActivityLogs(acts);
-    });
-
-    // 4. Ambil riwayat kunjungan permanen dari Cloud
-    syncPermanentVisitsFromCloud().then((visits) => {
-      if (visits && visits.length > 0) setPermanentVisits(visits);
-    });
-
-    // 4B. Muat daftar chat transaksi dari SQLite
+    // 3. Muat aktivitas & kunjungan hanya saat berada di tab yang membutuhkannya (dashboard/users/activity/analytics)
+    // Muat daftar chat transaksi & backup ringan 1x
     refreshChatThreads();
+    syncBackupsFromCloud()
+      .then((fresh) => {
+        if (Array.isArray(fresh)) setBackupsList(fresh);
+      })
+      .catch(() => {});
+  }, [isAdminLoggedIn]);
 
-    // 5. Validasi token sesi admin dengan server database SQL
-    if (adminSession && adminSession.token) {
-      verifyAdminSessionViaSql(adminSession.token).then((res) => {
-        if (!res.valid) {
-          clearAdminSession();
-          setAdminSession(null);
-        }
-      });
-    }
-  }, []);
-
-  // Real-time synchronization (Storage & BroadcastChannel & Polling)
+  // Real-time synchronization (Storage & BroadcastChannel & Hemat-Kuota SSE/Polling)
   useEffect(() => {
+    if (!isAdminLoggedIn) return undefined;
     // Inisialisasi daftar deposit yang sudah diketahui agar tidak double alert
     try {
       const initDeps = getDeposits();
@@ -1081,63 +1083,34 @@ export default function AdminApp() {
       setTick((t) => t + 1);
     }, 1000);
 
-    // Gentle cloud poll fallback every 25s when page is active
+    // Gentle fallback sync every 90s ONLY when needed (SSE/listeners already handle realtime updates)
     const cloudPollInterval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
-      syncTransactionsFromCloud().then((fresh) => {
-        if (fresh && fresh.length > 0) {
-          const hasNew = fresh.some(
-            (o) =>
-              o &&
-              !isSellerOrder(o) &&
-              !knownOrderIdsRef.current.has(o.id) &&
-              (o.status === 'processing' || o.status === 'pending')
-          );
-          if (hasNew) {
-            playAdminOrderSound();
-            showToast('🔔 Pesanan baru masuk dari pelanggan!', 'fa-bell text-warning', 'success');
+      if (!isSocketConnected()) {
+        syncTransactionsFromCloud().then((fresh) => {
+          if (fresh && fresh.length > 0) {
+            const hasNew = fresh.some(
+              (o) =>
+                o &&
+                !isSellerOrder(o) &&
+                !knownOrderIdsRef.current.has(o.id) &&
+                (o.status === 'processing' || o.status === 'pending')
+            );
+            if (hasNew) {
+              playAdminOrderSound();
+              showToast('🔔 Pesanan baru masuk dari pelanggan!', 'fa-bell text-warning', 'success');
+            }
+            fresh.forEach((o) => knownOrderIdsRef.current.add(o.id));
+            setOrdersList(fresh);
           }
-          fresh.forEach((o) => knownOrderIdsRef.current.add(o.id));
-          setOrdersList(fresh);
-        }
-      });
-      syncRegisteredUsersFromCloud().then((fresh) => {
+        });
+      }
+      syncRegisteredUsersFromCloud({ includeVisits: false }).then((fresh) => {
         if (fresh && fresh.length > 0) {
           setRegisteredUsers(fresh);
         }
       });
-      syncPermanentVisitsFromCloud().then((fresh) => {
-        if (fresh && fresh.length > 0) {
-          setPermanentVisits(fresh);
-        }
-      });
-      syncDepositsFromCloud().then((fresh) => {
-        if (fresh && fresh.length > 0) {
-          fresh.forEach((d) => {
-            if (d && d.id && !knownDepositIdsRef.current.has(d.id)) {
-              handleNewDepositNotification(d);
-            }
-          });
-          setDepositsList(fresh);
-        }
-      });
-      syncVouchersFromCloud().then((freshVouchers) => {
-        if (Array.isArray(freshVouchers)) {
-          handleLiveVouchersUpdate(freshVouchers);
-        }
-      });
-      syncSellerStoresFromCloud()
-        .then(() => {
-          setSellerStoresList(getAllRegisteredStoresList());
-          setAllSellerStoresList(getAllStoresForAdminList());
-        })
-        .catch(() => {});
-      syncSellerWithdrawalsFromCloud()
-        .then((wds) => {
-          if (Array.isArray(wds)) setSellerWithdrawalsList(wds);
-        })
-        .catch(() => {});
-    }, 25000);
+    }, 90000);
 
     // Realtime streaming Gudang Voucher dari Firebase + BroadcastChannel + CustomEvent
     const unsubscribeVouchers = listenToVouchers((liveVouchers) => {
@@ -1198,22 +1171,9 @@ export default function AdminApp() {
     const unsubscribeSellerWithdrawals = listenToSellerWithdrawals((list) => {
       if (Array.isArray(list)) setSellerWithdrawalsList(list);
     });
+    // Realtime streaming password reset requests (hemat polling)
     const unsubscribePasswordResets = listenToPasswordResetUpdates(() => {
       setPasswordResetRequests(getLocalPasswordResetRequests());
-    });
-
-    // Realtime streaming riwayat aktivitas dari Firebase RTDB
-    const unsubscribeActivities = listenToActivityLogs((liveActs) => {
-      if (Array.isArray(liveActs) && liveActs.length > 0) {
-        setActivityLogs(liveActs);
-      }
-    });
-
-    // Realtime streaming kunjungan permanen dari Firebase RTDB
-    const unsubscribeVisits = listenToPermanentVisits((liveVisits) => {
-      if (Array.isArray(liveVisits) && liveVisits.length > 0) {
-        setPermanentVisits(liveVisits);
-      }
     });
 
     // Check initial dedicated server health
@@ -1402,8 +1362,6 @@ export default function AdminApp() {
       if (unsubscribeSellers) unsubscribeSellers();
       if (unsubscribeSellerWithdrawals) unsubscribeSellerWithdrawals();
       if (unsubscribePasswordResets) unsubscribePasswordResets();
-      if (unsubscribeActivities) unsubscribeActivities();
-      if (unsubscribeVisits) unsubscribeVisits();
       if (unsubscribeVouchers) unsubscribeVouchers();
       window.removeEventListener('storage', handleStorageChange);
       window.removeEventListener('chaiz_trx_updated', handleCustomTrx);
@@ -1413,7 +1371,7 @@ export default function AdminApp() {
       clearInterval(interval);
       clearInterval(cloudPollInterval);
     };
-  }, []);
+  }, [isAdminLoggedIn]);
 
   // Auto-reconcile: jika ada pesanan masuk yang memakai voucher tetapi voucher di gudang belum bertanda hangus, otomatis hanguskan
   useEffect(() => {
@@ -1450,9 +1408,33 @@ export default function AdminApp() {
     }
   }, [ordersList]);
 
-  // Sinkronkan voucher, backup, atau chat terbaru saat tab dibuka
+  // Sinkronkan data berat (aktivitas/kunjungan/backup/voucher) hanya saat tab terkait dibuka
   useEffect(() => {
-    if (activeAdminTab === 'vouchers') {
+    if (!isAdminLoggedIn) return;
+    if (activeAdminTab === 'dashboard') {
+      syncPermanentVisitsFromCloud()
+        .then((visits) => {
+          if (Array.isArray(visits) && visits.length > 0) setPermanentVisits(visits);
+        })
+        .catch(() => {});
+    } else if (activeAdminTab === 'activity') {
+      syncActivityLogsFromCloud(40)
+        .then((acts) => {
+          if (Array.isArray(acts) && acts.length > 0) setActivityLogs(acts);
+        })
+        .catch(() => {});
+      syncPermanentVisitsFromCloud()
+        .then((visits) => {
+          if (Array.isArray(visits) && visits.length > 0) setPermanentVisits(visits);
+        })
+        .catch(() => {});
+    } else if (activeAdminTab === 'users' || activeAdminTab === 'analytics') {
+      syncPermanentVisitsFromCloud()
+        .then((visits) => {
+          if (Array.isArray(visits) && visits.length > 0) setPermanentVisits(visits);
+        })
+        .catch(() => {});
+    } else if (activeAdminTab === 'vouchers') {
       syncVouchersFromCloud()
         .then((fresh) => {
           if (Array.isArray(fresh)) setVouchersList(fresh);
@@ -1472,7 +1454,7 @@ export default function AdminApp() {
           if (Array.isArray(fresh)) setDepositsList(fresh);
         })
         .catch(() => {});
-      syncRegisteredUsersFromCloud()
+      syncRegisteredUsersFromCloud({ includeVisits: false })
         .then((fresh) => {
           if (Array.isArray(fresh)) setRegisteredUsers(fresh);
         })
@@ -1490,16 +1472,7 @@ export default function AdminApp() {
         })
         .catch(() => {});
     }
-  }, [activeAdminTab]);
-
-  // Sinkronkan daftar backup saat awal dimuat
-  useEffect(() => {
-    syncBackupsFromCloud()
-      .then((fresh) => {
-        if (Array.isArray(fresh)) setBackupsList(fresh);
-      })
-      .catch(() => {});
-  }, []);
+  }, [activeAdminTab, isAdminLoggedIn]);
 
   // Sinkronkan toko seller & pencairan segera setelah admin masuk/terautentikasi
   useEffect(() => {

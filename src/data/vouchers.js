@@ -396,7 +396,7 @@ export function listenToVouchers(callback) {
       saveStoredVouchers(merged, { broadcast: false });
       callback(merged);
     },
-    { intervalMs: 4000 }
+    { intervalMs: 45000 }
   );
 
   // 2. LocalStorage & CustomEvent & BroadcastChannel listeners

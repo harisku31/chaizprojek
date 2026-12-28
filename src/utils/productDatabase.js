@@ -470,7 +470,7 @@ export function initProductDatabaseFirebaseSync() {
     } catch (err) {
       console.warn('Error syncing cloud products:', err);
     }
-  });
+  }, { intervalMs: 60000 });
 }
 
 // Auto init saat dimuat

@@ -35,6 +35,22 @@ const BANNED_KEY = 'chaiz_admin_banned_users';
 const ADMIN_AUTH_KEY = 'chaiz_admin_credentials';
 const ADMIN_SESSION_KEY = 'chaiz_admin_session';
 
+// Cegah gambar Base64 raksasa (~500 KB/baris) ikut tertulis berulang di log aktivitas/kunjungan
+function sanitizeLightweightPicture(pic) {
+  if (!pic || typeof pic !== 'string') return null;
+  const trimmed = pic.trim();
+  if (!trimmed || trimmed.startsWith('data:') || trimmed.length > 500) return null;
+  return trimmed;
+}
+
+function sanitizeActivityEntry(item) {
+  if (!item || typeof item !== 'object') return item;
+  return {
+    ...item,
+    userPicture: sanitizeLightweightPicture(item.userPicture)
+  };
+}
+
 /**
  * Check if current hostname is localhost or local IP
  */
@@ -569,13 +585,13 @@ export function saveRegisteredUsers(users) {
  * Sinkronkan seluruh data akun pengguna dari Cloud Firebase Realtime Database
  * Menggabungkan akun yang login dari Ponsel/HP & Laptop secara otomatis
  */
-export async function syncRegisteredUsersFromCloud() {
+export async function syncRegisteredUsersFromCloud({ includeVisits = false } = {}) {
   if (typeof window === 'undefined') return getRegisteredUsers();
 
   try {
     const [cloudUsersData, cloudVisitsData, sqlUsersData] = await Promise.all([
       readFromFirebase(FIREBASE_PATH_USERS).catch(() => null),
-      readFromFirebase(FIREBASE_PATH_VISITS).catch(() => null),
+      includeVisits ? readFromFirebase(FIREBASE_PATH_VISITS).catch(() => null) : Promise.resolve(null),
       fetchAllUsersFromSql().catch(() => null)
     ]);
 
@@ -751,47 +767,62 @@ export function saveActivityLogs(activities) {
   }
 }
 
-export async function syncActivityLogsFromCloud() {
+export async function syncActivityLogsFromCloud(limit = 40) {
   if (typeof window === 'undefined') return getActivityLogs();
   try {
-    const cloudData = await readFromFirebase(FIREBASE_PATH_ACTIVITIES);
+    const safeLimit = Math.max(10, Math.min(100, Number(limit) || 40));
+    const cloudData = await readFromFirebase(FIREBASE_PATH_ACTIVITIES, {
+      query: `orderBy=%22%24key%22&limitToLast=${safeLimit}`
+    });
     if (cloudData) {
-      const cloudList = Array.isArray(cloudData)
+      const cloudList = (Array.isArray(cloudData)
         ? cloudData.filter(Boolean)
-        : Object.values(cloudData).filter(Boolean);
-      const local = getActivityLogs();
+        : Object.values(cloudData).filter(Boolean)
+      ).map(sanitizeActivityEntry);
+      const local = getActivityLogs().map(sanitizeActivityEntry);
       const map = new Map();
       local.forEach((a) => map.set(a.id, a));
       cloudList.forEach((a) => map.set(a.id, a));
       const merged = Array.from(map.values());
       merged.sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
-      localStorage.setItem(ACTIVITY_KEY, JSON.stringify(merged.slice(0, 399)));
-      return merged;
+      const bounded = merged.slice(0, 200);
+      localStorage.setItem(ACTIVITY_KEY, JSON.stringify(bounded));
+      return bounded;
     }
   } catch (e) {}
   return getActivityLogs();
 }
 
-export function listenToActivityLogs(callback) {
+export function listenToActivityLogs(callback, { limit = 40, intervalMs = 120000 } = {}) {
   if (typeof window === 'undefined') return () => {};
-  return listenToFirebase(FIREBASE_PATH_ACTIVITIES, (cloudData) => {
-    if (!cloudData) return;
-    try {
-      const cloudList = Array.isArray(cloudData)
-        ? cloudData.filter(Boolean)
-        : Object.values(cloudData).filter(Boolean);
-      if (cloudList.length > 0) {
-        const local = getActivityLogs();
-        const map = new Map();
-        local.forEach((a) => map.set(a.id, a));
-        cloudList.forEach((a) => map.set(a.id, a));
-        const merged = Array.from(map.values());
-        merged.sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
-        localStorage.setItem(ACTIVITY_KEY, JSON.stringify(merged.slice(0, 399)));
-        callback(merged);
-      }
-    } catch (e) {}
-  });
+  const safeLimit = Math.max(10, Math.min(100, Number(limit) || 40));
+  return listenToFirebase(
+    FIREBASE_PATH_ACTIVITIES,
+    (cloudData) => {
+      if (!cloudData) return;
+      try {
+        const cloudList = (Array.isArray(cloudData)
+          ? cloudData.filter(Boolean)
+          : Object.values(cloudData).filter(Boolean)
+        ).map(sanitizeActivityEntry);
+        if (cloudList.length > 0) {
+          const local = getActivityLogs().map(sanitizeActivityEntry);
+          const map = new Map();
+          local.forEach((a) => map.set(a.id, a));
+          cloudList.forEach((a) => map.set(a.id, a));
+          const merged = Array.from(map.values());
+          merged.sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+          const bounded = merged.slice(0, 200);
+          localStorage.setItem(ACTIVITY_KEY, JSON.stringify(bounded));
+          callback(bounded);
+        }
+      } catch (e) {}
+    },
+    {
+      intervalMs,
+      query: `orderBy=%22%24key%22&limitToLast=${safeLimit}`
+    }
+  );
 }
 
 /**
@@ -803,13 +834,14 @@ export function recordUserActivity(user, actionType, description) {
   const device = parseDevice();
   const browser = parseBrowser();
   const userId = getUniqueUserId(user);
+  const lightweightPic = sanitizeLightweightPicture(user.picture);
 
   const newActivity = {
     id: `act_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
     userId,
     userName: user.name || 'Pengguna Chaiz',
     userEmail: user.email || 'tanpa_email@chaizstore.id',
-    userPicture: user.picture || null,
+    userPicture: lightweightPic,
     actionType: actionType || 'GENERAL_ACTION',
     description: description || 'Melakukan aktivitas di toko',
     timestamp: new Date().toISOString(),
@@ -958,7 +990,7 @@ export function recordUserVisit(user, activityDescription = 'Mengunjungi toko Ch
       ...existing,
       name: user.name || existing.name,
       email: user.email || existing.email,
-      picture: user.picture || existing.picture,
+      picture: sanitizeLightweightPicture(user.picture) || sanitizeLightweightPicture(existing.picture),
       lastActiveAt: nowIso,
       lastHeartbeat: Date.now(),
       currentActivity: activityDescription,
@@ -977,7 +1009,7 @@ export function recordUserVisit(user, activityDescription = 'Mengunjungi toko Ch
       userId,
       name: user.name || 'Pengunjung Chaiz',
       email: user.email || 'tanpa_email@chaizstore.id',
-      picture: user.picture || null,
+      picture: sanitizeLightweightPicture(user.picture),
       firstVisitedAt: nowIso,
       lastActiveAt: nowIso,
       lastHeartbeat: Date.now(),
@@ -1053,7 +1085,7 @@ export async function syncPermanentVisitsFromCloud() {
   return getPermanentVisits();
 }
 
-export function listenToPermanentVisits(callback) {
+export function listenToPermanentVisits(callback, { intervalMs = 120000 } = {}) {
   if (typeof window === 'undefined') return () => {};
 
   return listenToFirebase(FIREBASE_PATH_VISITS, (cloudData) => {
@@ -1084,7 +1116,7 @@ export function listenToPermanentVisits(callback) {
     } catch (err) {
       console.warn('Error in listenToPermanentVisits:', err);
     }
-  });
+  }, { intervalMs });
 }
 
 // =========================================================================
