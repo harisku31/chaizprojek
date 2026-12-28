@@ -1,8 +1,15 @@
 import crypto from 'node:crypto';
 
 const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
+const PIN_CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const TOKEN_PREFIX = 'adm_vrc_';
+const PIN_CHALLENGE_PREFIX = 'adm_pin_';
+const DEFAULT_ADMIN_PIN = '110903';
 const FIREBASE_DB_URL = 'https://chaizstore-default-rtdb.asia-southeast1.firebasedatabase.app';
+
+function isValidAdminPinFormat(pin) {
+  return /^\d{6,8}$/.test(String(pin || '').trim());
+}
 
 function sendJson(res, statusCode, data) {
   if (typeof res.status === 'function' && typeof res.json === 'function') {
@@ -108,12 +115,19 @@ function getEnvBootstrapConfig() {
       .digest('hex')
       .slice(0, 24);
 
+  const initialPin = String(process.env.ADMIN_PIN || DEFAULT_ADMIN_PIN).trim();
+  const pinHash = String(process.env.ADMIN_PIN_HASH || '').trim();
+  const pinSalt = String(process.env.ADMIN_PIN_SALT || '').trim();
+
   return {
     configured: true,
     username,
     password,
     passwordHash,
     passwordSalt,
+    pin: initialPin,
+    pinHash,
+    pinSalt,
     adminName,
     sessionSecret,
     vaultKey,
@@ -174,6 +188,9 @@ async function loadEffectiveAdminConfig() {
           password: '',
           passwordHash: String(decrypted.passwordHash),
           passwordSalt: String(decrypted.salt),
+          pin: decrypted.pinHash && decrypted.pinSalt ? '' : envConfig.pin,
+          pinHash: String(decrypted.pinHash || envConfig.pinHash || ''),
+          pinSalt: String(decrypted.pinSalt || envConfig.pinSalt || ''),
           adminName: String(decrypted.adminName || envConfig.adminName).trim(),
           updatedAtMs: Number(decrypted.updatedAtMs) || 0,
           source: 'vault'
@@ -185,15 +202,35 @@ async function loadEffectiveAdminConfig() {
   return envConfig;
 }
 
-async function saveVaultCredentials(envConfig, { username, newPassword, adminName }) {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const passwordHash = crypto.pbkdf2Sync(String(newPassword), salt, 100000, 64, 'sha512').toString('hex');
+function derivePbkdf2Hash(secretValue, saltHex) {
+  return crypto.pbkdf2Sync(String(secretValue), String(saltHex), 100000, 64, 'sha512').toString('hex');
+}
+
+async function saveVaultCredentials(
+  envConfig,
+  { username, newPassword = '', newPin = '', adminName }
+) {
+  const salt = newPassword ? crypto.randomBytes(16).toString('hex') : String(envConfig.passwordSalt || crypto.randomBytes(16).toString('hex'));
+  const passwordHash = newPassword
+    ? derivePbkdf2Hash(newPassword, salt)
+    : (envConfig.passwordHash || derivePbkdf2Hash(envConfig.password || '', salt));
+
+  const resolvedPinInput = newPin || (!envConfig.pinHash ? envConfig.pin || DEFAULT_ADMIN_PIN : '');
+  const pinSalt = resolvedPinInput
+    ? crypto.randomBytes(16).toString('hex')
+    : String(envConfig.pinSalt || '');
+  const pinHash = resolvedPinInput
+    ? derivePbkdf2Hash(resolvedPinInput, pinSalt)
+    : String(envConfig.pinHash || '');
+
   const updatedAtMs = Date.now();
 
   const envelope = encryptVaultPayload(envConfig.vaultKey, {
     username,
     passwordHash,
     salt,
+    pinHash,
+    pinSalt,
     adminName,
     updatedAtMs
   });
@@ -215,6 +252,9 @@ async function saveVaultCredentials(envConfig, { username, newPassword, adminNam
     password: '',
     passwordHash,
     passwordSalt: salt,
+    pin: '',
+    pinHash,
+    pinSalt,
     adminName,
     updatedAtMs,
     source: 'vault'
@@ -227,21 +267,19 @@ function safeEqualUtf8(a, b) {
   return crypto.timingSafeEqual(digestA, digestB);
 }
 
-function verifyAdminPassword(inputPassword, config) {
-  if (!config?.configured || inputPassword === undefined || inputPassword === null) {
-    return false;
-  }
+function verifyHashedOrPlainSecret(inputValue, hashHex, saltHex, plaintextFallback) {
+  if (inputValue === undefined || inputValue === null) return false;
 
-  if (config.passwordHash && config.passwordSalt) {
+  if (hashHex && saltHex) {
     try {
       const derived = crypto.pbkdf2Sync(
-        String(inputPassword),
-        config.passwordSalt,
+        String(inputValue),
+        String(saltHex),
         100000,
         64,
         'sha512'
       );
-      const expected = Buffer.from(config.passwordHash, 'hex');
+      const expected = Buffer.from(String(hashHex), 'hex');
       if (derived.length !== expected.length) return false;
       return crypto.timingSafeEqual(derived, expected);
     } catch {
@@ -249,33 +287,41 @@ function verifyAdminPassword(inputPassword, config) {
     }
   }
 
-  return safeEqualUtf8(String(inputPassword), config.password);
+  return safeEqualUtf8(String(inputValue), String(plaintextFallback || ''));
 }
 
-function createAdminSessionToken(config, options = {}) {
-  const now = Date.now();
-  const iat = Math.max(now, Number(options.iat) || 0);
-  const payload = {
-    sub: 'admin_root',
-    u: config.username,
-    n: config.adminName,
-    iat,
-    exp: now + SESSION_TTL_MS,
-    jti: crypto.randomBytes(8).toString('hex')
-  };
-  const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+function verifyAdminPassword(inputPassword, config) {
+  if (!config?.configured) return false;
+  return verifyHashedOrPlainSecret(
+    inputPassword,
+    config.passwordHash,
+    config.passwordSalt,
+    config.password
+  );
+}
+
+function verifyAdminPin(inputPin, config) {
+  if (!config?.configured || !isValidAdminPinFormat(inputPin)) return false;
+  return verifyHashedOrPlainSecret(
+    String(inputPin).trim(),
+    config.pinHash,
+    config.pinSalt,
+    config.pin || DEFAULT_ADMIN_PIN
+  );
+}
+
+function signAdminPayloadToken(prefix, secret, payloadClaims) {
+  const encodedPayload = Buffer.from(JSON.stringify(payloadClaims), 'utf8').toString('base64url');
   const sig = crypto
-    .createHmac('sha256', config.sessionSecret)
+    .createHmac('sha256', secret)
     .update(encodedPayload)
     .digest('base64url');
-  return `${TOKEN_PREFIX}${encodedPayload}.${sig}`;
+  return `${prefix}${encodedPayload}.${sig}`;
 }
 
-function verifyAdminSessionToken(token, config) {
-  if (!config?.configured || !token || typeof token !== 'string') return null;
-  if (!token.startsWith(TOKEN_PREFIX)) return null;
-
-  const raw = token.slice(TOKEN_PREFIX.length);
+function verifySignedPayloadToken(token, prefix, secret) {
+  if (!token || typeof token !== 'string' || !token.startsWith(prefix)) return null;
+  const raw = token.slice(prefix.length);
   const dotIdx = raw.indexOf('.');
   if (dotIdx <= 0) return null;
 
@@ -284,7 +330,7 @@ function verifyAdminSessionToken(token, config) {
   if (!encodedPayload || !providedSig) return null;
 
   const expectedSig = crypto
-    .createHmac('sha256', config.sessionSecret)
+    .createHmac('sha256', secret)
     .update(encodedPayload)
     .digest('base64url');
 
@@ -299,24 +345,56 @@ function verifyAdminSessionToken(token, config) {
     if (!payload || typeof payload.exp !== 'number' || payload.exp <= Date.now()) {
       return null;
     }
-    if (config.updatedAtMs > 0 && Number(payload.iat || 0) < config.updatedAtMs) {
-      return null;
-    }
-    if (
-      payload.sub !== 'admin_root' &&
-      String(payload.u || '').trim().toLowerCase() !== config.username.toLowerCase()
-    ) {
-      return null;
-    }
-    return {
-      valid: true,
-      token,
-      username: config.username,
-      adminName: config.adminName
-    };
+    return payload;
   } catch {
     return null;
   }
+}
+
+function createAdminSessionToken(config, options = {}) {
+  const now = Date.now();
+  const iat = Math.max(now, Number(options.iat) || 0);
+  return signAdminPayloadToken(TOKEN_PREFIX, config.sessionSecret, {
+    sub: 'admin_root',
+    u: config.username,
+    n: config.adminName,
+    iat,
+    exp: now + SESSION_TTL_MS,
+    jti: crypto.randomBytes(8).toString('hex')
+  });
+}
+
+function createPinChallengeToken(config) {
+  const now = Date.now();
+  return signAdminPayloadToken(PIN_CHALLENGE_PREFIX, config.sessionSecret, {
+    sub: 'admin_pin_challenge',
+    u: config.username,
+    n: config.adminName,
+    iat: now,
+    exp: now + PIN_CHALLENGE_TTL_MS,
+    jti: crypto.randomBytes(8).toString('hex')
+  });
+}
+
+function verifyAdminSessionToken(token, config) {
+  if (!config?.configured) return null;
+  const payload = verifySignedPayloadToken(token, TOKEN_PREFIX, config.sessionSecret);
+  if (!payload) return null;
+  if (config.updatedAtMs > 0 && Number(payload.iat || 0) < config.updatedAtMs) {
+    return null;
+  }
+  if (
+    payload.sub !== 'admin_root' &&
+    String(payload.u || '').trim().toLowerCase() !== config.username.toLowerCase()
+  ) {
+    return null;
+  }
+  return {
+    valid: true,
+    token,
+    username: config.username,
+    adminName: config.adminName
+  };
 }
 
 function resolveAction(req) {
@@ -1124,6 +1202,7 @@ export default async function handler(req, res) {
     if (action === 'login') {
       const username = String(body?.username || '').trim();
       const password = String(body?.password || '');
+      const pin = body?.pin !== undefined && body?.pin !== null ? String(body.pin).trim() : '';
 
       if (!username || !password) {
         return sendJson(res, 400, {
@@ -1139,6 +1218,80 @@ export default async function handler(req, res) {
         return sendJson(res, 401, {
           success: false,
           error: 'Username atau password admin salah! Periksa kembali huruf besar/kecil.'
+        });
+      }
+
+      // Tahap 1 sukses -> wajib verifikasi PIN Keamanan (6-8 digit angka)
+      if (!pin) {
+        const challengeToken = createPinChallengeToken(config);
+        return sendJson(res, 200, {
+          success: true,
+          requiresPin: true,
+          challengeToken,
+          admin: {
+            username: config.username,
+            adminName: config.adminName
+          }
+        });
+      }
+
+      if (!isValidAdminPinFormat(pin)) {
+        return sendJson(res, 400, {
+          success: false,
+          error: 'PIN Admin wajib terdiri dari 6 sampai 8 digit angka!'
+        });
+      }
+
+      if (!verifyAdminPin(pin, config)) {
+        return sendJson(res, 401, {
+          success: false,
+          error: 'PIN Keamanan salah!'
+        });
+      }
+
+      const token = createAdminSessionToken(config);
+      return sendJson(res, 200, {
+        success: true,
+        requiresPin: false,
+        token,
+        admin: {
+          username: config.username,
+          adminName: config.adminName
+        }
+      });
+    }
+
+    if (action === 'verify-pin') {
+      const challengeToken = String(body?.challengeToken || '').trim();
+      const pin = String(body?.pin || '').trim();
+
+      const challengePayload = verifySignedPayloadToken(
+        challengeToken,
+        PIN_CHALLENGE_PREFIX,
+        config.sessionSecret
+      );
+      if (
+        !challengePayload ||
+        challengePayload.sub !== 'admin_pin_challenge' ||
+        String(challengePayload.u || '').toLowerCase() !== config.username.toLowerCase()
+      ) {
+        return sendJson(res, 401, {
+          success: false,
+          error: 'Sesi verifikasi PIN telah kedaluwarsa. Silakan masukkan username & password kembali.'
+        });
+      }
+
+      if (!isValidAdminPinFormat(pin)) {
+        return sendJson(res, 400, {
+          success: false,
+          error: 'PIN Keamanan wajib minimal 6 digit dan maksimal 8 digit angka!'
+        });
+      }
+
+      if (!verifyAdminPin(pin, config)) {
+        return sendJson(res, 401, {
+          success: false,
+          error: 'PIN Keamanan tidak sesuai! Periksa kembali 6–8 digit PIN Anda.'
         });
       }
 
@@ -1194,6 +1347,50 @@ export default async function handler(req, res) {
       const savedConfig = await saveVaultCredentials(config, {
         username: finalUsername,
         newPassword,
+        adminName: config.adminName
+      });
+
+      const freshToken = createAdminSessionToken(savedConfig, { iat: savedConfig.updatedAtMs });
+      return sendJson(res, 200, {
+        success: true,
+        token: freshToken,
+        admin: {
+          username: savedConfig.username,
+          adminName: savedConfig.adminName
+        }
+      });
+    }
+
+    if (action === 'change-pin') {
+      const token = extractToken(req, body);
+      const session = verifyAdminSessionToken(token, config);
+      if (!session) {
+        return sendJson(res, 401, {
+          success: false,
+          error: 'Sesi admin tidak valid atau sudah kedaluwarsa. Silakan login kembali.'
+        });
+      }
+
+      const oldPin = String(body?.oldPin || '').trim();
+      const newPin = String(body?.newPin || '').trim();
+
+      if (!verifyAdminPin(oldPin, config)) {
+        return sendJson(res, 400, {
+          success: false,
+          error: 'PIN saat ini tidak sesuai!'
+        });
+      }
+
+      if (!isValidAdminPinFormat(newPin)) {
+        return sendJson(res, 400, {
+          success: false,
+          error: 'PIN baru wajib minimal 6 digit dan maksimal 8 digit angka!'
+        });
+      }
+
+      const savedConfig = await saveVaultCredentials(config, {
+        username: config.username,
+        newPin,
         adminName: config.adminName
       });
 

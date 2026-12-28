@@ -165,11 +165,21 @@ db.exec(`
     username TEXT UNIQUE NOT NULL,
     passwordHash TEXT NOT NULL,
     salt TEXT NOT NULL,
+    pinHash TEXT,
+    pinSalt TEXT,
     adminName TEXT DEFAULT 'Owner ChaizStore',
     failedAttempts INTEGER DEFAULT 0,
     lockedUntil INTEGER DEFAULT 0,
     createdAt TEXT,
     updatedAt TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS admin_pin_challenges (
+    token TEXT PRIMARY KEY,
+    adminId TEXT NOT NULL,
+    username TEXT NOT NULL,
+    expiresAt INTEGER NOT NULL,
+    createdAt TEXT
   );
 
   CREATE TABLE IF NOT EXISTS admin_sessions (
@@ -570,19 +580,42 @@ try {
   if (!existingAdmin && envUser && envPass) {
     const salt = crypto.randomBytes(16).toString('hex');
     const hash = crypto.pbkdf2Sync(String(envPass).trim(), salt, 100000, 64, 'sha512').toString('hex');
+    const initPin = String(process.env.ADMIN_PIN || '110903').trim();
+    const pSalt = crypto.randomBytes(16).toString('hex');
+    const pHash = crypto.pbkdf2Sync(initPin, pSalt, 100000, 64, 'sha512').toString('hex');
     db.prepare(`
-      INSERT INTO admin_auth (id, username, passwordHash, salt, adminName, failedAttempts, lockedUntil, createdAt, updatedAt)
-      VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?)
+      INSERT INTO admin_auth (id, username, passwordHash, salt, pinHash, pinSalt, adminName, failedAttempts, lockedUntil, createdAt, updatedAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
     `).run(
       'admin_root',
       String(envUser).trim(),
       hash,
       salt,
+      pHash,
+      pSalt,
       process.env.ADMIN_NAME || 'Owner ChaizStore',
       new Date().toISOString(),
       new Date().toISOString()
     );
-    console.log('🔒 [Database Auth]: Admin credentials initialized securely from private server environment.');
+    console.log('🔒 [Database Auth]: Admin credentials + hashed PIN initialized securely from server environment.');
+  }
+
+  // Migrasi aman kolom pinHash & pinSalt pada tabel admin_auth lama
+  const existingAdmCols = db.prepare('PRAGMA table_info(admin_auth)').all().map((c) => c.name);
+  if (!existingAdmCols.includes('pinHash')) {
+    try { db.exec('ALTER TABLE admin_auth ADD COLUMN pinHash TEXT;'); } catch (_) {}
+  }
+  if (!existingAdmCols.includes('pinSalt')) {
+    try { db.exec('ALTER TABLE admin_auth ADD COLUMN pinSalt TEXT;'); } catch (_) {}
+  }
+  const admNeedingPin = db.prepare("SELECT id FROM admin_auth WHERE pinHash IS NULL OR pinHash = ''").all();
+  if (admNeedingPin.length > 0) {
+    const fallbackPin = String(process.env.ADMIN_PIN || '110903').trim();
+    admNeedingPin.forEach((adm) => {
+      const pSalt = crypto.randomBytes(16).toString('hex');
+      const pHash = crypto.pbkdf2Sync(fallbackPin, pSalt, 100000, 64, 'sha512').toString('hex');
+      db.prepare('UPDATE admin_auth SET pinHash = ?, pinSalt = ? WHERE id = ?').run(pHash, pSalt, adm.id);
+    });
   }
 } catch (e) {
   console.error('[SQLite Admin Auth Init Error]:', e);
@@ -1458,7 +1491,42 @@ function hashPassword(password, salt) {
   return crypto.pbkdf2Sync(String(password), String(salt), 100000, 64, 'sha512').toString('hex');
 }
 
-export function verifyAdminLogin(username, password) {
+function isValidAdminPinFormat(pin) {
+  return /^\d{6,8}$/.test(String(pin || '').trim());
+}
+
+function verifyPbkdf2Match(inputValue, storedHash, storedSalt) {
+  if (!storedHash || !storedSalt || inputValue === undefined || inputValue === null) return false;
+  try {
+    const testHash = hashPassword(inputValue, storedSalt);
+    const bufA = Buffer.from(testHash, 'hex');
+    const bufB = Buffer.from(storedHash, 'hex');
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+  } catch {
+    return false;
+  }
+}
+
+function issueAdminSessionRow(row) {
+  const now = Date.now();
+  const token = 'adm_sess_' + crypto.randomBytes(32).toString('hex');
+  const expiresAt = now + 30 * 24 * 3600 * 1000;
+  db.prepare(`
+    INSERT INTO admin_sessions (token, adminId, username, adminName, expiresAt, createdAt)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(token, row.id, row.username, row.adminName || 'Owner ChaizStore', expiresAt, new Date().toISOString());
+  return token;
+}
+
+function registerFailedAttempt(row) {
+  const now = Date.now();
+  const newAttempts = (row.failedAttempts || 0) + 1;
+  const lockTime = newAttempts >= 5 ? now + 5 * 60 * 1000 : 0;
+  db.prepare('UPDATE admin_auth SET failedAttempts = ?, lockedUntil = ? WHERE id = ?').run(newAttempts, lockTime, row.id);
+}
+
+export function verifyAdminLogin(username, password, pin = '') {
   const cleanUser = String(username || '').trim().toLowerCase();
   const row = db.prepare('SELECT * FROM admin_auth WHERE LOWER(username) = ?').get(cleanUser);
   if (!row) {
@@ -1474,34 +1542,89 @@ export function verifyAdminLogin(username, password) {
     };
   }
 
-  const testHash = hashPassword(password, row.salt);
-  let isMatch = false;
-  try {
-    isMatch = crypto.timingSafeEqual(Buffer.from(testHash, 'hex'), Buffer.from(row.passwordHash, 'hex'));
-  } catch (_) {
-    isMatch = false;
-  }
-
-  if (!isMatch) {
-    const newAttempts = (row.failedAttempts || 0) + 1;
-    let lockTime = 0;
-    if (newAttempts >= 5) {
-      lockTime = now + 5 * 60 * 1000; // 5 minute lock
-    }
-    db.prepare('UPDATE admin_auth SET failedAttempts = ?, lockedUntil = ? WHERE id = ?').run(newAttempts, lockTime, row.id);
+  if (!verifyPbkdf2Match(password, row.passwordHash, row.salt)) {
+    registerFailedAttempt(row);
     return { success: false, reason: 'Username atau password admin salah! Periksa kembali huruf besar/kecil.' };
   }
 
-  // Reset failed attempts on success
-  db.prepare('UPDATE admin_auth SET failedAttempts = 0, lockedUntil = 0 WHERE id = ?').run(row.id);
+  const cleanPin = String(pin || '').trim();
+  if (!cleanPin) {
+    const challengeToken = 'adm_pin_' + crypto.randomBytes(24).toString('hex');
+    const expiresAt = now + 5 * 60 * 1000;
+    db.prepare('DELETE FROM admin_pin_challenges WHERE expiresAt <= ? OR adminId = ?').run(now, row.id);
+    db.prepare(`
+      INSERT INTO admin_pin_challenges (token, adminId, username, expiresAt, createdAt)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(challengeToken, row.id, row.username, expiresAt, new Date().toISOString());
 
-  // Generate secure session token
-  const token = 'adm_sess_' + crypto.randomBytes(32).toString('hex');
-  const expiresAt = now + 30 * 24 * 3600 * 1000; // 30 hari
-  db.prepare(`
-    INSERT INTO admin_sessions (token, adminId, username, adminName, expiresAt, createdAt)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(token, row.id, row.username, row.adminName || 'Owner ChaizStore', expiresAt, new Date().toISOString());
+    return {
+      success: true,
+      requiresPin: true,
+      challengeToken,
+      admin: {
+        username: row.username,
+        adminName: row.adminName || 'Owner ChaizStore'
+      }
+    };
+  }
+
+  if (!isValidAdminPinFormat(cleanPin)) {
+    return { success: false, reason: 'PIN Admin wajib terdiri dari 6 sampai 8 digit angka!' };
+  }
+
+  if (!verifyPbkdf2Match(cleanPin, row.pinHash, row.pinSalt)) {
+    registerFailedAttempt(row);
+    return { success: false, reason: 'PIN Keamanan salah!' };
+  }
+
+  db.prepare('UPDATE admin_auth SET failedAttempts = 0, lockedUntil = 0 WHERE id = ?').run(row.id);
+  const token = issueAdminSessionRow(row);
+
+  return {
+    success: true,
+    requiresPin: false,
+    token,
+    admin: {
+      username: row.username,
+      adminName: row.adminName || 'Owner ChaizStore'
+    }
+  };
+}
+
+export function verifyAdminPinStep(challengeToken, pin) {
+  const cleanToken = String(challengeToken || '').trim();
+  const cleanPin = String(pin || '').trim();
+  const now = Date.now();
+  const ch = db.prepare('SELECT * FROM admin_pin_challenges WHERE token = ? AND expiresAt > ?').get(cleanToken, now);
+  if (!ch) {
+    return { success: false, reason: 'Sesi verifikasi PIN sudah kedaluwarsa. Masukkan username & password kembali.' };
+  }
+
+  const row = db.prepare('SELECT * FROM admin_auth WHERE id = ?').get(ch.adminId);
+  if (!row) {
+    return { success: false, reason: 'Akun admin tidak ditemukan.' };
+  }
+
+  if (row.lockedUntil && row.lockedUntil > now) {
+    const remainingSecs = Math.ceil((row.lockedUntil - now) / 1000);
+    return {
+      success: false,
+      reason: `Akun terkunci sementara. Coba lagi dalam ${remainingSecs} detik.`
+    };
+  }
+
+  if (!isValidAdminPinFormat(cleanPin)) {
+    return { success: false, reason: 'PIN Keamanan wajib minimal 6 digit dan maksimal 8 digit angka!' };
+  }
+
+  if (!verifyPbkdf2Match(cleanPin, row.pinHash, row.pinSalt)) {
+    registerFailedAttempt(row);
+    return { success: false, reason: 'PIN Keamanan salah! Periksa kembali 6–8 digit PIN Anda.' };
+  }
+
+  db.prepare('DELETE FROM admin_pin_challenges WHERE token = ?').run(cleanToken);
+  db.prepare('UPDATE admin_auth SET failedAttempts = 0, lockedUntil = 0 WHERE id = ?').run(row.id);
+  const token = issueAdminSessionRow(row);
 
   return {
     success: true,
@@ -1509,6 +1632,45 @@ export function verifyAdminLogin(username, password) {
     admin: {
       username: row.username,
       adminName: row.adminName || 'Owner ChaizStore'
+    }
+  };
+}
+
+export function updateAdminPinInDb(token, oldPin, newPin) {
+  const session = verifyAdminSessionToken(token);
+  if (!session) {
+    return { success: false, reason: 'Sesi admin tidak valid atau sudah kedaluwarsa. Silakan login kembali.' };
+  }
+
+  const row = db.prepare('SELECT * FROM admin_auth WHERE LOWER(username) = ?').get(session.username.toLowerCase());
+  if (!row) {
+    return { success: false, reason: 'Data admin tidak ditemukan di database server!' };
+  }
+
+  if (!verifyPbkdf2Match(String(oldPin || '').trim(), row.pinHash, row.pinSalt)) {
+    return { success: false, reason: 'PIN saat ini tidak sesuai!' };
+  }
+
+  const cleanNewPin = String(newPin || '').trim();
+  if (!isValidAdminPinFormat(cleanNewPin)) {
+    return { success: false, reason: 'PIN baru wajib minimal 6 digit dan maksimal 8 digit angka!' };
+  }
+
+  const newPinSalt = crypto.randomBytes(16).toString('hex');
+  const newPinHash = hashPassword(cleanNewPin, newPinSalt);
+
+  db.prepare('UPDATE admin_auth SET pinHash = ?, pinSalt = ?, updatedAt = ? WHERE id = ?').run(
+    newPinHash,
+    newPinSalt,
+    new Date().toISOString(),
+    row.id
+  );
+
+  return {
+    success: true,
+    admin: {
+      username: row.username,
+      adminName: row.adminName
     }
   };
 }

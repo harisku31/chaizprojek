@@ -102,8 +102,10 @@ import { subscribeAdminSocket, isSocketConnected } from '../utils/socketClient';
 import {
   checkSqlBackendHealth,
   adminLoginViaSql,
+  verifyAdminPinViaSql,
   verifyAdminSessionViaSql,
   changeAdminPasswordViaSql,
+  changeAdminPinViaSql,
   adminLogoutViaSql,
   fetchAdminChatThreads
 } from '../utils/sqlApi';
@@ -357,6 +359,9 @@ export default function AdminApp() {
   const [loginUser, setLoginUser] = useState('');
   const [loginPass, setLoginPass] = useState('');
   const [showPass, setShowPass] = useState(false);
+  const [pinChallenge, setPinChallenge] = useState(null); // { challengeToken, username, adminName }
+  const [loginPin, setLoginPin] = useState('');
+  const [showPin, setShowPin] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [loginError, setLoginError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
@@ -714,11 +719,16 @@ export default function AdminApp() {
   const [customBanMinutes, setCustomBanMinutes] = useState('120');
   const [banReason, setBanReason] = useState('Pelanggaran aturan toko');
 
-  // Change Password Form State
+  // Change Password & PIN Form State
+  const [credsModalTab, setCredsModalTab] = useState('password'); // 'password' | 'pin'
   const [oldPass, setOldPass] = useState('');
   const [newUsername, setNewUsername] = useState('');
   const [newPass, setNewPass] = useState('');
   const [confirmPass, setConfirmPass] = useState('');
+  const [oldPinInput, setOldPinInput] = useState('');
+  const [newPinInput, setNewPinInput] = useState('');
+  const [confirmPinInput, setConfirmPinInput] = useState('');
+  const [showChangePinDigits, setShowChangePinDigits] = useState(false);
   const [credsError, setCredsError] = useState('');
   const [credsSuccess, setCredsSuccess] = useState('');
 
@@ -3373,7 +3383,13 @@ export default function AdminApp() {
     }
   };
 
-  // Handle Admin Login (Verified via Server Database SQLite & Cryptographic PBKDF2)
+  // Helper sanitizer untuk input PIN angka 6-8 digit
+  const handleNumericPinInput = (setter) => (e) => {
+    const clean = String(e.target.value || '').replace(/\D/g, '').slice(0, 8);
+    setter(clean);
+  };
+
+  // Handle Admin Login Tahap 1: Username & Password -> Verifikasi PIN (6-8 digit)
   const handleLoginSubmit = async (e) => {
     e.preventDefault();
     setLoginError('');
@@ -3381,6 +3397,18 @@ export default function AdminApp() {
 
     try {
       const res = await adminLoginViaSql(loginUser, loginPass);
+      if (res.success && res.requiresPin) {
+        setPinChallenge({
+          challengeToken: res.challengeToken || '',
+          username: res.admin?.username || loginUser.trim(),
+          adminName: res.admin?.adminName || 'Owner ChaizStore'
+        });
+        setLoginPin('');
+        setShowPin(false);
+        setIsLoggingIn(false);
+        return;
+      }
+
       if (res.success && res.token) {
         const sessionInfo = {
           token: res.token,
@@ -3401,6 +3429,47 @@ export default function AdminApp() {
     }
   };
 
+  // Handle Admin Login Tahap 2: Verifikasi PIN Keamanan (Minimal 6, Maksimal 8 digit)
+  const handlePinSubmit = async (e) => {
+    e.preventDefault();
+    setLoginError('');
+    const cleanPin = String(loginPin || '').replace(/\D/g, '');
+    if (!/^\d{6,8}$/.test(cleanPin)) {
+      setLoginError('PIN Keamanan wajib minimal 6 digit dan maksimal 8 digit angka!');
+      return;
+    }
+
+    setIsLoggingIn(true);
+    try {
+      const res = await verifyAdminPinViaSql({
+        challengeToken: pinChallenge?.challengeToken || '',
+        username: loginUser,
+        password: loginPass,
+        pin: cleanPin
+      });
+      if (res.success && res.token) {
+        const sessionInfo = {
+          token: res.token,
+          username: res.admin?.username || pinChallenge?.username || loginUser.trim(),
+          adminName: res.admin?.adminName || pinChallenge?.adminName || 'Owner ChaizStore'
+        };
+        saveAdminSession(sessionInfo, rememberMe);
+        setAdminSession(sessionInfo);
+        setPinChallenge(null);
+        setLoginPin('');
+        setLoginPass('');
+        setIsLoggingIn(false);
+        showToast(`Selamat datang, ${sessionInfo.adminName}! Verifikasi Username, Password & PIN berhasil.`, 'fa-shield-halved');
+      } else {
+        setIsLoggingIn(false);
+        setLoginError(res.error || 'PIN Keamanan salah!');
+      }
+    } catch (err) {
+      setIsLoggingIn(false);
+      setLoginError('Gagal memverifikasi PIN ke server: ' + (err.message || 'Error'));
+    }
+  };
+
   // Handle Logout
   const handleLogout = () => {
     if (adminSession?.token) {
@@ -3408,11 +3477,13 @@ export default function AdminApp() {
     }
     clearAdminSession();
     setAdminSession(null);
+    setPinChallenge(null);
     setLoginPass('');
+    setLoginPin('');
     showToast('Anda telah keluar dari Portal Admin.', 'fa-right-from-bracket', 'info');
   };
 
-  // Handle Change Credentials (Stored securely hashed in SQLite on backend)
+  // Handle Change Credentials (Stored securely hashed in SQLite/Vault on backend)
   const handleChangeCredsSubmit = async (e) => {
     e.preventDefault();
     setCredsError('');
@@ -3444,7 +3515,7 @@ export default function AdminApp() {
         };
         saveAdminSession(updatedSession, rememberMe);
         setAdminSession(updatedSession);
-        setCredsSuccess('Kredensial Admin berhasil diperbarui dan disimpan terenkripsi di Database SQL!');
+        setCredsSuccess('Kredensial Admin berhasil diperbarui dan disimpan terenkripsi!');
         showToast('Nama akun & password admin berhasil diubah!', 'fa-key');
         setOldPass('');
         setNewPass('');
@@ -3458,6 +3529,56 @@ export default function AdminApp() {
       }
     } catch (err) {
       setCredsError('Koneksi ke database server gagal: ' + err.message);
+    }
+  };
+
+  // Handle Change Security PIN (6-8 digit angka)
+  const handleChangePinSubmit = async (e) => {
+    e.preventDefault();
+    setCredsError('');
+    setCredsSuccess('');
+
+    const cleanOld = String(oldPinInput || '').replace(/\D/g, '');
+    const cleanNew = String(newPinInput || '').replace(/\D/g, '');
+    const cleanConfirm = String(confirmPinInput || '').replace(/\D/g, '');
+
+    if (!/^\d{6,8}$/.test(cleanOld)) {
+      setCredsError('Masukkan PIN saat ini (6–8 digit angka)!');
+      return;
+    }
+    if (!/^\d{6,8}$/.test(cleanNew)) {
+      setCredsError('PIN baru wajib minimal 6 digit dan maksimal 8 digit angka!');
+      return;
+    }
+    if (cleanNew !== cleanConfirm) {
+      setCredsError('Konfirmasi PIN baru tidak cocok!');
+      return;
+    }
+
+    try {
+      const res = await changeAdminPinViaSql(adminSession?.token, cleanOld, cleanNew);
+      if (res.success) {
+        const updatedSession = {
+          ...adminSession,
+          token: res.token || adminSession.token,
+          username: res.admin?.username || adminSession.username
+        };
+        saveAdminSession(updatedSession, rememberMe);
+        setAdminSession(updatedSession);
+        setCredsSuccess('PIN Keamanan Admin berhasil diubah & dienkripsi!');
+        showToast('🔐 PIN Keamanan Admin berhasil diperbarui!', 'fa-shield-halved', 'success');
+        setOldPinInput('');
+        setNewPinInput('');
+        setConfirmPinInput('');
+        setTimeout(() => {
+          setIsChangeCredsOpen(false);
+          setCredsSuccess('');
+        }, 1500);
+      } else {
+        setCredsError(res.error || 'PIN saat ini tidak sesuai atau sesi kedaluwarsa!');
+      }
+    } catch (err) {
+      setCredsError('Koneksi ke server keamanan gagal: ' + err.message);
     }
   };
 
@@ -4100,16 +4221,22 @@ export default function AdminApp() {
             </div>
           </aside>
 
-          {/* Kolom Kanan: Panel Formulir Login Admin */}
+          {/* Kolom Kanan: Panel Formulir Login Admin (2-Step: Akun/PW -> PIN 6-8 Digit) */}
           <section className="login-form-panel">
             <div className="admin-login-header">
               <div className="admin-shield-icon">
-                <i className="fa-solid fa-lock"></i>
+                <i className={`fa-solid ${pinChallenge ? 'fa-shield-halved' : 'fa-lock'}`}></i>
               </div>
-              <span className="admin-portal-badge">SECURE GATEKEEPER</span>
-              <h2 className="admin-login-title">Masuk ke Portal Admin</h2>
+              <span className="admin-portal-badge">
+                {pinChallenge ? 'TAHAP 2/2 • VERIFIKASI PIN KEAMANAN' : 'TAHAP 1/2 • SECURE GATEKEEPER'}
+              </span>
+              <h2 className="admin-login-title">
+                {pinChallenge ? 'Masukkan PIN Keamanan' : 'Masuk ke Portal Admin'}
+              </h2>
               <p className="admin-login-desc">
-                Masukkan kredensial administrator resmi untuk membuka pusat kendali toko.
+                {pinChallenge
+                  ? `Akun @${pinChallenge.username} terverifikasi. Masukkan PIN 6 sampai 8 digit angka untuk masuk.`
+                  : 'Masukkan username & password admin, lalu lanjutkan dengan verifikasi PIN keamanan.'}
               </p>
             </div>
 
@@ -4120,6 +4247,88 @@ export default function AdminApp() {
               </div>
             )}
 
+            {pinChallenge ? (
+              <form className="admin-login-form" onSubmit={handlePinSubmit}>
+                <div className="admin-pin-verified-pill">
+                  <span>
+                    <i className="fa-solid fa-circle-check text-emerald"></i> Username &amp; Password Terverifikasi (<strong>@{pinChallenge.username}</strong>)
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-pin-back-account"
+                    onClick={() => {
+                      setPinChallenge(null);
+                      setLoginPin('');
+                      setLoginError('');
+                    }}
+                  >
+                    Ubah Akun
+                  </button>
+                </div>
+
+                <div className="admin-form-group">
+                  <label htmlFor="adminPinInput">
+                    <i className="fa-solid fa-hashtag text-warning"></i> PIN Keamanan Admin (6–8 Digit)
+                  </label>
+                  <div className="admin-input-wrap">
+                    <input
+                      id="adminPinInput"
+                      type={showPin ? 'text' : 'password'}
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      autoComplete="one-time-code"
+                      maxLength={8}
+                      className="admin-pin-code-input"
+                      placeholder="Masukkan 6–8 digit PIN..."
+                      value={loginPin}
+                      onChange={handleNumericPinInput(setLoginPin)}
+                      required
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      className="admin-pass-toggle"
+                      onClick={() => setShowPin(!showPin)}
+                      title={showPin ? 'Sembunyikan PIN' : 'Lihat PIN'}
+                    >
+                      <i className={`fa-solid ${showPin ? 'fa-eye-slash' : 'fa-eye'}`}></i>
+                    </button>
+                  </div>
+
+                  <div className="admin-pin-dots-bar" aria-live="polite">
+                    <div className="pin-dots-row">
+                      {[...Array(8)].map((_, i) => (
+                        <span
+                          key={i}
+                          className={`pin-dot-pip ${i < loginPin.length ? 'filled' : ''} ${i >= 6 ? 'optional-slot' : ''}`}
+                        ></span>
+                      ))}
+                    </div>
+                    <small className={loginPin.length >= 6 ? 'text-emerald' : 'text-muted'}>
+                      {loginPin.length} digit terisi (Min. 6 – Maks. 8 digit)
+                    </small>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="admin-login-btn"
+                  disabled={isLoggingIn}
+                >
+                  {isLoggingIn ? (
+                    <>
+                      <i className="fa-solid fa-circle-notch fa-spin"></i>
+                      <span>Memverifikasi PIN...</span>
+                    </>
+                  ) : (
+                    <>
+                      <i className="fa-solid fa-shield-check"></i>
+                      <span>Verifikasi PIN &amp; Buka Command Center</span>
+                    </>
+                  )}
+                </button>
+              </form>
+            ) : (
             <form className="admin-login-form" onSubmit={handleLoginSubmit}>
               <div className="admin-form-group">
                 <label htmlFor="adminUser">
@@ -4181,16 +4390,17 @@ export default function AdminApp() {
                 {isLoggingIn ? (
                   <>
                     <i className="fa-solid fa-circle-notch fa-spin"></i>
-                    <span>Memverifikasi Kredensial...</span>
+                    <span>Memverifikasi Akun...</span>
                   </>
                 ) : (
                   <>
-                    <i className="fa-solid fa-right-to-bracket"></i>
-                    <span>Buka Command Center</span>
+                    <i className="fa-solid fa-arrow-right"></i>
+                    <span>Lanjutkan ke PIN Keamanan</span>
                   </>
                 )}
               </button>
             </form>
+            )}
 
             <div className="login-security-note">
               <i className="fa-solid fa-shield-halved"></i>
@@ -4487,7 +4697,7 @@ export default function AdminApp() {
               }}
             >
               <i className="fa-solid fa-key"></i>
-              <span>Ubah Akun</span>
+              <span>Akun &amp; PIN</span>
             </button>
             <button
               type="button"
@@ -4614,10 +4824,10 @@ export default function AdminApp() {
                 setNewUsername(adminSession?.username || 'chaiz');
                 setIsChangeCredsOpen(true);
               }}
-              title="Ganti Username & Password Admin"
+              title="Keamanan Akun, Password & PIN Admin"
             >
-              <i className="fa-solid fa-key"></i>
-              <span className="btn-label-hide-mobile">Akun</span>
+              <i className="fa-solid fa-shield-halved"></i>
+              <span className="btn-label-hide-mobile">Akun &amp; PIN</span>
             </button>
 
             <button
@@ -4773,7 +4983,7 @@ export default function AdminApp() {
                 }}
               >
                 <i className="fa-solid fa-key"></i>
-                <span>Ubah Akun</span>
+                <span>Akun &amp; PIN</span>
               </button>
 
               <button
@@ -10278,15 +10488,15 @@ export default function AdminApp() {
       )}
 
       {/* ===================================================================
-          MODAL: GANTI USERNAME & PASSWORD ADMIN
+          MODAL: KEAMANAN ADMIN (GANTI AKUN/PASSWORD & GANTI PIN 6-8 DIGIT)
           =================================================================== */}
       {isChangeCredsOpen && (
         <div className="admin-modal-backdrop" onClick={() => setIsChangeCredsOpen(false)}>
           <div className="admin-modal-box" onClick={(e) => e.stopPropagation()}>
             <div className="admin-modal-header">
               <div className="modal-title-wrap">
-                <i className="fa-solid fa-key text-warning"></i>
-                <h3>Keamanan: Ganti Akun & Password Admin</h3>
+                <i className="fa-solid fa-shield-halved text-warning"></i>
+                <h3>Keamanan: Akun, Password &amp; PIN Admin</h3>
               </div>
               <button
                 type="button"
@@ -10297,6 +10507,119 @@ export default function AdminApp() {
               </button>
             </div>
 
+            <div className="admin-security-modal-tabs">
+              <button
+                type="button"
+                className={`admin-sec-tab-btn ${credsModalTab === 'password' ? 'active' : ''}`}
+                onClick={() => {
+                  setCredsModalTab('password');
+                  setCredsError('');
+                  setCredsSuccess('');
+                }}
+              >
+                <i className="fa-solid fa-key"></i> Ganti Akun &amp; Password
+              </button>
+              <button
+                type="button"
+                className={`admin-sec-tab-btn ${credsModalTab === 'pin' ? 'active' : ''}`}
+                onClick={() => {
+                  setCredsModalTab('pin');
+                  setCredsError('');
+                  setCredsSuccess('');
+                }}
+              >
+                <i className="fa-solid fa-hashtag"></i> Ganti PIN Login (6–8 Digit)
+              </button>
+            </div>
+
+            {credsModalTab === 'pin' ? (
+              <form onSubmit={handleChangePinSubmit}>
+                <div className="admin-modal-body">
+                  {credsError && (
+                    <div className="admin-login-alert mb-3">
+                      <i className="fa-solid fa-triangle-exclamation"></i>
+                      <span>{credsError}</span>
+                    </div>
+                  )}
+                  {credsSuccess && (
+                    <div className="admin-login-success mb-3">
+                      <i className="fa-solid fa-circle-check"></i>
+                      <span>{credsSuccess}</span>
+                    </div>
+                  )}
+
+                  <div className="admin-form-group mb-3">
+                    <label htmlFor="oldPinInput">PIN Saat Ini (6–8 Digit) <span className="text-danger">*</span></label>
+                    <div className="password-input-wrapper">
+                      <input
+                        id="oldPinInput"
+                        type={showChangePinDigits ? 'text' : 'password'}
+                        inputMode="numeric"
+                        maxLength={8}
+                        className="admin-text-input"
+                        placeholder="Masukkan PIN yang sedang aktif..."
+                        value={oldPinInput}
+                        onChange={handleNumericPinInput(setOldPinInput)}
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="btn-toggle-eye"
+                        onClick={() => setShowChangePinDigits(!showChangePinDigits)}
+                      >
+                        <i className={`fa-solid ${showChangePinDigits ? 'fa-eye-slash' : 'fa-eye'}`}></i>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="admin-form-group mb-3">
+                    <label htmlFor="newPinInput">PIN Baru (Min. 6 – Maks. 8 Digit Angka) <span className="text-danger">*</span></label>
+                    <input
+                      id="newPinInput"
+                      type={showChangePinDigits ? 'text' : 'password'}
+                      inputMode="numeric"
+                      maxLength={8}
+                      className="admin-text-input"
+                      placeholder="Contoh: 6 sampai 8 angka..."
+                      value={newPinInput}
+                      onChange={handleNumericPinInput(setNewPinInput)}
+                      required
+                    />
+                    <small className="form-hint">
+                      Terisi {newPinInput.length} digit (wajib 6 sampai 8 digit angka).
+                    </small>
+                  </div>
+
+                  <div className="admin-form-group mb-3">
+                    <label htmlFor="confirmPinInput">Konfirmasi PIN Baru <span className="text-danger">*</span></label>
+                    <input
+                      id="confirmPinInput"
+                      type={showChangePinDigits ? 'text' : 'password'}
+                      inputMode="numeric"
+                      maxLength={8}
+                      className="admin-text-input"
+                      placeholder="Ketik ulang PIN baru..."
+                      value={confirmPinInput}
+                      onChange={handleNumericPinInput(setConfirmPinInput)}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="admin-modal-footer">
+                  <button
+                    type="button"
+                    className="btn-modal-cancel"
+                    onClick={() => setIsChangeCredsOpen(false)}
+                  >
+                    Batal
+                  </button>
+                  <button type="submit" className="btn-modal-save">
+                    <i className="fa-solid fa-shield-check"></i> Simpan PIN Baru
+                  </button>
+                </div>
+              </form>
+            ) : (
             <form onSubmit={handleChangeCredsSubmit}>
               <div className="admin-modal-body">
                 {credsError && (
@@ -10381,6 +10704,7 @@ export default function AdminApp() {
                 </button>
               </div>
             </form>
+            )}
           </div>
         </div>
       )}

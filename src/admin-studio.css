@@ -8336,3 +8336,116 @@ body.admin-body[data-admin-theme="daylight"] {
 [data-admin-theme="daylight"] .cropper-opt-btn {
   background: #e2e8f0;
 }
+
+/* ===================================================================
+   ADMIN 2FA PIN GATE & KEAMANAN PIN MODAL
+   =================================================================== */
+.admin-pin-verified-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #d1fae5;
+  font-size: 12px;
+}
+
+.btn-pin-back-account {
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.65);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.admin-pin-code-input {
+  letter-spacing: 0.28em;
+  font-size: 18px !important;
+  font-weight: 800;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.admin-pin-dots-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.pin-dots-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pin-dot-pip {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: rgba(148, 163, 184, 0.25);
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  transition: all 0.16s ease;
+}
+
+.pin-dot-pip.optional-slot {
+  border-style: dashed;
+}
+
+.pin-dot-pip.filled {
+  background: #10b981;
+  border-color: #34d399;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.55);
+}
+
+.admin-security-modal-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 12px 18px 0;
+}
+
+.admin-sec-tab-btn {
+  flex: 1;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.55);
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.admin-sec-tab-btn.active {
+  background: linear-gradient(135deg, #059669, #10b981);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+[data-admin-theme="daylight"] .admin-pin-verified-pill {
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+[data-admin-theme="daylight"] .btn-pin-back-account,
+[data-admin-theme="daylight"] .admin-sec-tab-btn {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #334155;
+}
+
+[data-admin-theme="daylight"] .admin-sec-tab-btn.active {
+  color: #ffffff;
+}

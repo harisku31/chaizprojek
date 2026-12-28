@@ -750,16 +750,18 @@ export async function deleteBackupFromSql(id) {
 // ADMIN AUTHENTICATION API (SQL DATABASE BACKED)
 // ===================================================================
 
-export async function adminLoginViaSql(username, password) {
+export async function adminLoginViaSql(username, password, pin = '') {
   const urls = getCandidateUrls();
   let lastError = 'Server database tidak terjangkau. Pastikan server backend Node.js aktif.';
 
   for (const baseUrl of urls) {
     try {
+      const payload = { username, password };
+      if (pin) payload.pin = String(pin).trim();
       const res = await fetch(`${baseUrl}/api/admin/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password })
+        body: JSON.stringify(payload)
       });
       if (res.status === 404) {
         lastError = 'Endpoint /api/admin/login tidak tersedia (HTTP 404).';
@@ -767,9 +769,43 @@ export async function adminLoginViaSql(username, password) {
       }
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
-        return { success: true, token: data.token, admin: data.admin };
+        return {
+          success: true,
+          requiresPin: Boolean(data.requiresPin),
+          challengeToken: data.challengeToken || null,
+          token: data.token || null,
+          admin: data.admin
+        };
       }
       return { success: false, error: data.error || 'Username atau password admin salah!' };
+    } catch (e) {
+      lastError = e.message;
+    }
+  }
+
+  return { success: false, error: `Gagal terhubung ke database server: ${lastError}` };
+}
+
+export async function verifyAdminPinViaSql({ challengeToken = '', username = '', password = '', pin = '' } = {}) {
+  const urls = getCandidateUrls();
+  let lastError = 'Server database tidak terjangkau.';
+
+  for (const baseUrl of urls) {
+    try {
+      const res = await fetch(`${baseUrl}/api/admin/verify-pin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challengeToken, username, password, pin: String(pin || '').trim() })
+      });
+      if (res.status === 404) {
+        lastError = 'Endpoint /api/admin/verify-pin tidak tersedia (HTTP 404).';
+        continue;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success && data.token) {
+        return { success: true, token: data.token, admin: data.admin };
+      }
+      return { success: false, error: data.error || 'PIN Keamanan salah!' };
     } catch (e) {
       lastError = e.message;
     }
@@ -832,6 +868,38 @@ export async function changeAdminPasswordViaSql(token, oldPassword, newUsername,
         return { success: true, token: data.token, admin: data.admin };
       }
       return { success: false, error: data.error || 'Gagal mengubah password' };
+    } catch (e) {
+      lastError = `Koneksi ke database server gagal: ${e.message}`;
+    }
+  }
+
+  return { success: false, error: lastError };
+}
+
+export async function changeAdminPinViaSql(token, oldPin, newPin) {
+  if (!token) return { success: false, error: 'Sesi admin tidak sah' };
+  const urls = getCandidateUrls();
+  let lastError = 'Server database tidak merespons';
+
+  for (const baseUrl of urls) {
+    try {
+      const res = await fetch(`${baseUrl}/api/admin/change-pin`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ token, oldPin: String(oldPin || '').trim(), newPin: String(newPin || '').trim() })
+      });
+      if (res.status === 404) {
+        lastError = 'Endpoint /api/admin/change-pin tidak tersedia (HTTP 404).';
+        continue;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        return { success: true, token: data.token, admin: data.admin };
+      }
+      return { success: false, error: data.error || 'Gagal mengubah PIN' };
     } catch (e) {
       lastError = `Koneksi ke database server gagal: ${e.message}`;
     }

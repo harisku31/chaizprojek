@@ -41,9 +41,11 @@ import {
   deleteDeposit,
   clearDeposits,
   verifyAdminLogin,
+  verifyAdminPinStep,
   verifyAdminSessionToken,
   deleteAdminSession,
   updateAdminPasswordInDb,
+  updateAdminPinInDb,
   getAllVouchers,
   getVoucherByIdOrCode,
   saveVoucher,
@@ -303,15 +305,17 @@ app.get('/health', (req, res) => {
 // Admin Login via SQLite Database
 app.post('/api/admin/login', (req, res) => {
   try {
-    const { username, password } = req.body || {};
+    const { username, password, pin } = req.body || {};
     if (!username || !password) {
       return res.status(400).json({ success: false, error: 'Username dan password admin wajib diisi!' });
     }
-    const result = verifyAdminLogin(username, password);
+    const result = verifyAdminLogin(username, password, pin);
     if (result.success) {
       res.json({
         success: true,
-        token: result.token,
+        requiresPin: Boolean(result.requiresPin),
+        challengeToken: result.challengeToken || null,
+        token: result.token || null,
         admin: result.admin
       });
     } else {
@@ -320,6 +324,26 @@ app.post('/api/admin/login', (req, res) => {
   } catch (err) {
     console.error('[Admin Login Error]:', err);
     res.status(500).json({ success: false, error: 'Terjadi kesalahan sistem pada database server' });
+  }
+});
+
+// Admin Step-2 PIN Verification (6-8 digit numeric)
+app.post('/api/admin/verify-pin', (req, res) => {
+  try {
+    const { challengeToken, username, password, pin } = req.body || {};
+    if (!pin) {
+      return res.status(400).json({ success: false, error: 'PIN Keamanan wajib diisi!' });
+    }
+    const result = challengeToken
+      ? verifyAdminPinStep(challengeToken, pin)
+      : verifyAdminLogin(username, password, pin);
+    if (result.success && result.token) {
+      res.json({ success: true, token: result.token, admin: result.admin });
+    } else {
+      res.status(401).json({ success: false, error: result.reason || 'PIN Keamanan salah!' });
+    }
+  } catch (err) {
+    res.status(500).json({ success: false, error: 'Gagal memverifikasi PIN admin' });
   }
 });
 
@@ -359,6 +383,26 @@ app.post('/api/admin/change-password', (req, res) => {
     }
   } catch (err) {
     res.status(500).json({ success: false, error: 'Gagal memperbarui kredensial di database server' });
+  }
+});
+
+// Admin Change PIN in SQLite Database (6-8 digit numeric)
+app.post('/api/admin/change-pin', (req, res) => {
+  try {
+    const authHeader = req.headers.authorization;
+    const token = req.body?.token || (authHeader ? authHeader.replace(/^Bearer\s+/i, '') : null);
+    const { oldPin, newPin } = req.body || {};
+    if (!token) {
+      return res.status(401).json({ success: false, error: 'Sesi admin tidak sah' });
+    }
+    const result = updateAdminPinInDb(token, oldPin, newPin);
+    if (result.success) {
+      res.json({ success: true, admin: result.admin });
+    } else {
+      res.status(400).json({ success: false, error: result.reason });
+    }
+  } catch (err) {
+    res.status(500).json({ success: false, error: 'Gagal memperbarui PIN admin di database server' });
   }
 });
 
