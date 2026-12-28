@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { formatRupiah } from '../utils/format';
+import { formatRupiah, resolveVideoMediaMeta } from '../utils/format';
 import { STORE_CLOSURE_CONFIG, notifyPurchaseClosed } from '../data/config';
 import {
   getProductRatingSummary,
@@ -28,6 +28,7 @@ export default function ProductModal({
   const [draftStars, setDraftStars] = useState(5);
   const [draftComment, setDraftComment] = useState('');
   const [isSavingRating, setIsSavingRating] = useState(false);
+  const [mediaTab, setMediaTab] = useState('photo'); // 'photo' | 'video'
 
   useEffect(() => {
     if (product && product.durations && product.durations.length > 0) {
@@ -36,6 +37,7 @@ export default function ProductModal({
     setIsRatingFormOpen(false);
     setDraftStars(5);
     setDraftComment('');
+    setMediaTab('photo');
   }, [product, isOpen]);
 
   useEffect(() => {
@@ -58,6 +60,7 @@ export default function ProductModal({
 
   const isOutOfStock = product.stock === 0 || !!currentDur.outOfStock;
   const currentPrice = currentDur.price || 0;
+  const videoMeta = resolveVideoMediaMeta(product.videoUrl, product.videoDriveFileId);
 
   const handleAddToCart = () => {
     if (isPurchaseClosed) {
@@ -148,25 +151,64 @@ export default function ProductModal({
           <i className="fa-solid fa-xmark"></i>
         </button>
 
-        {/* Modal Header Centered with Large Logo */}
+        {/* Modal Header Centered with Large Logo / Video Switcher */}
         <div className="modal-header-centered">
-          <div className="modal-logo-center-wrap">
-            <ProductThumbnailImg
-              image={product.image}
-              driveFileId={product.driveFileId}
-              alt={product.name}
-              className="modal-logo-large-img"
-              loading="eager"
-              fallback={
-                <div
-                  className="modal-logo-large-icon"
-                  style={{ color: product.iconColor || 'var(--primary)' }}
-                >
-                  <i className={product.icon || 'fa-solid fa-cube'}></i>
-                </div>
-              }
-            />
-          </div>
+          {videoMeta && (
+            <div className="modal-media-tabs">
+              <button
+                type="button"
+                className={`modal-media-tab-btn ${mediaTab === 'photo' ? 'active' : ''}`}
+                onClick={() => setMediaTab('photo')}
+              >
+                <i className="fa-solid fa-image"></i> Foto Produk
+              </button>
+              <button
+                type="button"
+                className={`modal-media-tab-btn ${mediaTab === 'video' ? 'active' : ''}`}
+                onClick={() => setMediaTab('video')}
+              >
+                <i className="fa-solid fa-play-circle"></i> Video Preview
+              </button>
+            </div>
+          )}
+
+          {mediaTab === 'video' && videoMeta ? (
+            <div className="modal-video-player-wrap">
+              {videoMeta.kind === 'iframe' ? (
+                <iframe
+                  src={videoMeta.src}
+                  title={`Video ${product.name}`}
+                  allowFullScreen
+                />
+              ) : (
+                <video
+                  src={videoMeta.src}
+                  controls
+                  playsInline
+                  autoPlay
+                  muted
+                />
+              )}
+            </div>
+          ) : (
+            <div className="modal-logo-center-wrap">
+              <ProductThumbnailImg
+                image={product.image}
+                driveFileId={product.driveFileId}
+                alt={product.name}
+                className={`modal-logo-large-img ${product.imageFit === 'contain' ? 'is-contain' : ''}`}
+                loading="eager"
+                fallback={
+                  <div
+                    className="modal-logo-large-icon"
+                    style={{ color: product.iconColor || 'var(--primary)' }}
+                  >
+                    <i className={product.icon || 'fa-solid fa-cube'}></i>
+                  </div>
+                }
+              />
+            </div>
+          )}
 
           <div className="modal-header-badges">
             <span className="modal-tag">{(product.categoryLabel || product.category || 'PRODUK').toUpperCase()}</span>

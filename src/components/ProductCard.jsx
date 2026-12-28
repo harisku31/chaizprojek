@@ -121,7 +121,7 @@ export default function ProductCard({
           image={product.image}
           driveFileId={product.driveFileId}
           alt={product.name}
-          className="itemku-card-thumb-img"
+          className={`itemku-card-thumb-img ${product.imageFit === 'contain' ? 'is-contain' : ''}`}
           fallback={
             <div
               className={`itemku-card-thumb-fallback ${isUnreleased ? 'is-sealed-thumb' : ''}`}
@@ -159,10 +159,15 @@ export default function ProductCard({
             }
             return (
               <span className="itemku-badge-instant">
-                <i className="fa-solid fa-bolt"></i> Instan
+                <i className="fa-solid fa-bolt"></i> {product.deliveryMode === 'instant' ? 'Instan Auto' : 'Instan'}
               </span>
             );
           })()}
+          {Boolean(product.videoUrl || product.videoDriveFileId) && (
+            <span className="itemku-badge-video" title="Tersedia Video Promo Produk">
+              <i className="fa-solid fa-play"></i> Video
+            </span>
+          )}
           {discountPercent && (
             <span className="itemku-badge-discount">-{discountPercent}%</span>
           )}

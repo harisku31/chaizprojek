@@ -74,11 +74,13 @@ export default function ProductCatalog({
 
   const allCombinedRatings = useMemo(() => getAllCombinedRatingEntries(), [ratingsTick]);
 
-  // 1. Produk Katalog Resmi
-  const officialCatalogProducts = (products || []).map((prod) => ({
-    ...prod,
-    ratingSummary: getProductRatingSummary(prod.id, allCombinedRatings)
-  }));
+  // 1. Produk Katalog Resmi (eksklusif Akun Premium & Produk Custom; Top Up bawaan ditangani menu TopUp)
+  const officialCatalogProducts = (products || [])
+    .filter((prod) => prod && !prod.isTopUpService)
+    .map((prod) => ({
+      ...prod,
+      ratingSummary: getProductRatingSummary(prod.id, allCombinedRatings)
+    }));
 
   const filteredOfficialProducts = officialCatalogProducts.filter((product) => {
     if (!product) return false;

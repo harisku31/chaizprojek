@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { formatRupiah } from '../utils/format';
+import { getDatabaseProducts, subscribeToProductChanges } from '../utils/productDatabase';
 import SteamKeyModal, { STEAM_KEY_PACKAGES } from './SteamKeyModal';
 import { STORE_CLOSURE_CONFIG, notifyPurchaseClosed } from '../data/config';
 
@@ -20,6 +21,14 @@ export default function SteamPage({
   const [isSteamModalOpen, setIsSteamModalOpen] = useState(false);
   const [modalKeyId, setModalKeyId] = useState('original');
   const [pendingKeyId, setPendingKeyId] = useState(null);
+  const [dbProducts, setDbProducts] = useState(() => getDatabaseProducts());
+
+  useEffect(() => {
+    const unsub = subscribeToProductChanges((nextList) => {
+      if (Array.isArray(nextList)) setDbProducts(nextList);
+    });
+    return unsub;
+  }, []);
 
   // Jika user baru saja login dan sebelumnya sedang memilih paket Steam Key
   useEffect(() => {
@@ -245,16 +254,27 @@ export default function SteamPage({
                   </li>
                 </ul>
 
-                {/* Indikator Sisa Stok */}
-                <div className="card-stock-marketing stock-status-available">
-                  <div className="stock-mkt-left">
-                    <i className="fa-solid fa-bolt-lightning text-emerald"></i>
-                    <span className="stock-mkt-label">Sisa Stok:</span>
-                  </div>
-                  <span className="stock-mkt-badge badge-available">
-                    <strong>50</strong> Key Ready
-                  </span>
-                </div>
+                {/* Indikator Sisa Stok Live dari Gudang Top Up */}
+                {(() => {
+                  const matched = (dbProducts || []).find((p) => p && p.id === `steam-${pkg.id}`);
+                  const liveStock = matched && typeof matched.stock === 'number' ? matched.stock : 50;
+                  const isReady = liveStock > 0;
+                  return (
+                    <div className={`card-stock-marketing ${isReady ? 'stock-status-available' : 'stock-status-empty'}`}>
+                      <div className="stock-mkt-left">
+                        <i className={`fa-solid ${isReady ? 'fa-bolt-lightning text-emerald' : 'fa-circle-xmark text-danger'}`}></i>
+                        <span className="stock-mkt-label">Sisa Stok:</span>
+                      </div>
+                      <span className={`stock-mkt-badge ${isReady ? 'badge-available' : 'badge-empty'}`}>
+                        {isReady ? (
+                          <><strong>{liveStock}</strong> Key Ready</>
+                        ) : (
+                          <strong>Stok Kosong</strong>
+                        )}
+                      </span>
+                    </div>
+                  );
+                })()}
 
                 {/* Price Box */}
                 <div className="product-price-box">

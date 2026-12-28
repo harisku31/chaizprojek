@@ -297,3 +297,34 @@ export function getGdriveProxyFallbackSrc(image, driveFileId = '') {
   const fid = String(driveFileId || extractGdriveFileId(image) || '').trim();
   return fid ? `/api/media/gdrive/${encodeURIComponent(fid)}` : '';
 }
+
+/**
+ * Menormalkan link/dataUrl video produk menjadi { kind: 'video' | 'iframe', src }
+ * agar dapat diputar di modal produk Admin & Storefront.
+ */
+export function resolveVideoMediaMeta(rawVideoUrl = '', videoDriveFileId = '') {
+  const raw = String(rawVideoUrl || '').trim();
+  const driveId = String(videoDriveFileId || extractGdriveFileId(raw) || '').trim();
+  if (!raw && !driveId) return null;
+
+  const ytMatch = raw.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/)([A-Za-z0-9_-]{6,32})/i);
+  if (ytMatch) {
+    return {
+      kind: 'iframe',
+      src: `https://www.youtube.com/embed/${encodeURIComponent(ytMatch[1])}?rel=0`
+    };
+  }
+
+  if (driveId && (!raw || raw.includes('drive.google.com'))) {
+    return {
+      kind: 'video',
+      src: `/api/media/gdrive/${encodeURIComponent(driveId)}`,
+      iframeFallbackSrc: `https://drive.google.com/file/d/${encodeURIComponent(driveId)}/preview`
+    };
+  }
+
+  return {
+    kind: 'video',
+    src: raw
+  };
+}

@@ -767,16 +767,18 @@ export default async function handler(req, res) {
     const candidates = [
       buildGdriveThumbUrl(fileId),
       `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}=w1000`,
+      `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`,
       `https://drive.google.com/uc?export=view&id=${encodeURIComponent(fileId)}`
     ];
     for (const targetUrl of candidates) {
       try {
         const upstream = await fetch(targetUrl, {
           redirect: 'follow',
-          signal: AbortSignal.timeout(12000)
+          signal: AbortSignal.timeout(15000)
         });
         const contentType = upstream.headers.get('content-type') || '';
-        if (upstream.ok && contentType.toLowerCase().startsWith('image/')) {
+        const lowerCt = contentType.toLowerCase();
+        if (upstream.ok && (lowerCt.startsWith('image/') || lowerCt.startsWith('video/'))) {
           const buffer = Buffer.from(await upstream.arrayBuffer());
           res.setHeader?.('Content-Type', contentType);
           res.setHeader?.('Cache-Control', 'public, max-age=86400');
@@ -788,7 +790,7 @@ export default async function handler(req, res) {
         }
       } catch (_) {}
     }
-    return sendJson(res, 404, { success: false, error: 'Image unavailable from Google Drive' });
+    return sendJson(res, 404, { success: false, error: 'Media unavailable from Google Drive' });
   }
 
   if (req.method === 'POST' && action === 'seller-upload-image') {
@@ -796,21 +798,26 @@ export default async function handler(req, res) {
       const body = await parseBody(req);
       const { dataUrl, fileName, sellerId, sellerStoreName, productName } = body || {};
       const rawDataUrl = String(dataUrl || '').trim();
-      const match = rawDataUrl.match(/^data:(image\/(?:jpeg|jpg|png|webp|gif));base64,([A-Za-z0-9+/=\r\n]+)$/i);
+      const match = rawDataUrl.match(/^data:((?:image\/(?:jpeg|jpg|png|webp|gif))|(?:video\/(?:mp4|webm|quicktime|ogg)));base64,([A-Za-z0-9+/=\r\n]+)$/i);
       if (!match) {
         return sendJson(res, 400, {
           success: false,
-          error: 'Format foto tidak valid. Gunakan gambar JPG, PNG, atau WEBP.'
+          error: 'Format media tidak valid. Gunakan foto (JPG, PNG, WEBP, GIF) atau video (MP4, WEBM).'
         });
       }
 
-      const mimeType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase();
+      const rawMime = match[1].toLowerCase();
+      const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+      const isVideo = mimeType.startsWith('video/');
       const base64Data = match[2].replace(/\s+/g, '');
       const estimatedBytes = Math.floor((base64Data.length * 3) / 4);
-      if (estimatedBytes > 5 * 1024 * 1024) {
+      const maxUploadBytes = isVideo ? 3.2 * 1024 * 1024 : 4 * 1024 * 1024;
+      if (estimatedBytes > maxUploadBytes) {
         return sendJson(res, 400, {
           success: false,
-          error: 'Ukuran foto setelah kompresi masih melebihi 5 MB.'
+          error: isVideo
+            ? 'Ukuran video melebihi 3 MB. Untuk video besar, upload ke Google Drive lalu tempel link Google Drive-nya.'
+            : 'Ukuran foto setelah kompresi masih melebihi 4 MB.'
         });
       }
 
@@ -823,7 +830,21 @@ export default async function handler(req, res) {
         });
       }
 
-      const ext = mimeType.split('/')[1] === 'png' ? 'png' : mimeType.split('/')[1] === 'webp' ? 'webp' : 'jpg';
+      const subType = mimeType.split('/')[1] || (isVideo ? 'mp4' : 'jpg');
+      const ext =
+        subType === 'png'
+          ? 'png'
+          : subType === 'webp'
+          ? 'webp'
+          : subType === 'gif'
+          ? 'gif'
+          : subType === 'webm'
+          ? 'webm'
+          : subType === 'quicktime'
+          ? 'mov'
+          : isVideo
+          ? 'mp4'
+          : 'jpg';
       const slugBase =
         String(sellerStoreName || productName || fileName || sellerId || 'produk')
           .toLowerCase()
@@ -835,6 +856,7 @@ export default async function handler(req, res) {
       const driveRes = await callGdriveAppsScript({
         webAppUrl: settings.webAppUrl,
         secret: settings.secret,
+        timeoutMs: isVideo ? 40000 : 24000,
         payload: {
           action: 'upload',
           fileName: finalFileName,
@@ -855,9 +877,11 @@ export default async function handler(req, res) {
         success: true,
         data: {
           fileId,
+          mediaType: isVideo ? 'video' : 'image',
           fileName: driveRes.fileName || finalFileName,
           folderName: driveRes.folderName || settings.lastFolderName || 'ChaizStore_Produk',
-          imageUrl: driveRes.thumbnailUrl || buildGdriveThumbUrl(fileId),
+          imageUrl: isVideo ? '' : (driveRes.thumbnailUrl || buildGdriveThumbUrl(fileId)),
+          videoUrl: isVideo ? `/api/media/gdrive/${encodeURIComponent(fileId)}` : '',
           proxyUrl: `/api/media/gdrive/${encodeURIComponent(fileId)}`,
           viewUrl: driveRes.viewUrl || `https://drive.google.com/file/d/${fileId}/view`,
           sizeBytes: driveRes.sizeBytes || estimatedBytes
@@ -866,7 +890,7 @@ export default async function handler(req, res) {
     } catch (err) {
       return sendJson(res, 502, {
         success: false,
-        error: err?.message || 'Gagal mengunggah foto ke Google Drive.'
+        error: err?.message || 'Gagal mengunggah media ke Google Drive.'
       });
     }
   }

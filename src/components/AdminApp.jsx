@@ -39,6 +39,7 @@ import {
   deleteAccountFromProduct,
   updateStockManuality,
   updateProductDeliveryMode,
+  deleteCustomProductFromDatabase,
   deductProductStock,
   parseDurationSpec,
   subscribeToProductChanges
@@ -95,7 +96,7 @@ import {
   rejectAdminPasswordReset,
   listenToPasswordResetUpdates
 } from '../utils/passwordReset';
-import { compressImageFile, formatRupiah } from '../utils/format';
+import { compressImageFile, formatRupiah, resolveProductImageSrc } from '../utils/format';
 import { playAdminOrderSound, playUserSuccessSound, isSoundEnabled, setSoundEnabled, unlockAudio, isAudioContextUnlocked } from '../utils/audioNotification';
 import { subscribeAdminSocket, isSocketConnected } from '../utils/socketClient';
 import {
@@ -136,6 +137,7 @@ import AdminChatTab from './AdminChatTab';
 import AdminDepositSellerPanel from './AdminDepositSellerPanel';
 import AdminSellerTokoTab from './AdminSellerTokoTab';
 import InstallAdminAppModal from './InstallAdminAppModal';
+import AdminProductFormModal from './AdminProductFormModal';
 import { getAccountVerificationBadgeInfo } from '../utils/userAuth';
 
 // Helper: Bersihkan nomor HP untuk format WhatsApp internasional (62xxxx)
@@ -481,6 +483,7 @@ export default function AdminApp() {
   const [gudangCategory, setGudangCategory] = useState('all');
   const [selectedProductForRestock, setSelectedProductForRestock] = useState(null);
   const [selectedProductForViewRestock, setSelectedProductForViewRestock] = useState(null);
+  const [productFormModalState, setProductFormModalState] = useState({ isOpen: false, product: null });
   const [openCardMenuProductId, setOpenCardMenuProductId] = useState(null);
   const [openVaultRowMenuId, setOpenVaultRowMenuId] = useState(null);
   const [viewRestockDurationFilter, setViewRestockDurationFilter] = useState('all');
@@ -1581,21 +1584,26 @@ export default function AdminApp() {
     };
   }, [productsList]);
 
-  // Filtered Gudang Products List
+  // Filtered Gudang Products List (Top Up tampil saat filter 'topup' / Restock Top Up / atau saat mencari nama item Top Up)
   const filteredGudangProducts = useMemo(() => {
     const safeProducts = Array.isArray(productsList) ? productsList.filter(Boolean) : [];
+    const q = (gudangSearch || '').trim().toLowerCase();
     return safeProducts.filter((prod) => {
       if (!prod) return false;
+      const isTopUpItem = Boolean(prod.isTopUpService || String(prod.category || '').toLowerCase() === 'topup');
       let matchCat = true;
-      if (gudangCategory === 'low') {
+      if (gudangCategory === 'topup') {
+        matchCat = isTopUpItem;
+      } else if (gudangCategory === 'low') {
         matchCat = (prod.stock || 0) <= 5;
-      } else if (gudangCategory !== 'all') {
+      } else if (gudangCategory === 'all') {
+        matchCat = q ? true : !isTopUpItem;
+      } else {
         matchCat = prod.category === gudangCategory;
       }
 
-      const q = (gudangSearch || '').trim().toLowerCase();
       const pName = String(prod.name || '').toLowerCase();
-      const pCat = String(prod.category || '').toLowerCase();
+      const pCat = String(prod.categoryLabel || prod.category || '').toLowerCase();
       const pBadge = String(prod.badge || '').toLowerCase();
       const matchSearch =
         !q ||
@@ -1606,6 +1614,18 @@ export default function AdminApp() {
       return matchCat && matchSearch;
     });
   }, [productsList, gudangCategory, gudangSearch]);
+
+  const handleDeleteCustomProduct = (product) => {
+    if (!product?.id || !product.isCustomProduct) return;
+    if (!window.confirm(`Hapus produk "${product.name}" dari Gudang dan Storefront?`)) return;
+    try {
+      deleteCustomProductFromDatabase(product.id);
+      setOpenCardMenuProductId(null);
+      showToast(`🗑️ Produk "${product.name}" dihapus dari Gudang & Katalog.`, 'fa-trash-can', 'info');
+    } catch (err) {
+      showToast(err?.message || 'Gagal menghapus produk.', 'fa-circle-xmark', 'error');
+    }
+  };
 
   // Helper menentukan durasi awal berdasarkan paket produk (mis. CapCut 7 Hari / 1 Bulan)
   const resolveDefaultDurationForProduct = (product) => {
@@ -6698,7 +6718,7 @@ export default function AdminApp() {
               </div>
             </section>
 
-            {/* Filter & Search Bar Gudang (Redesigned) */}
+            {/* Filter & Search Bar Gudang (Redesigned + Tambah Produk & Restock Top Up) */}
             <section className="gudang-controls-card">
               <div className="gudang-controls-top">
                 <div className="gudang-search-box">
@@ -6708,7 +6728,7 @@ export default function AdminApp() {
                   <input
                     type="text"
                     className="gudang-search-input"
-                    placeholder="Cari produk restock (Gemini, YouTube, Canva, CapCut, Netflix...)..."
+                    placeholder="Cari produk restock (Gemini, CapCut, Netflix, Steam, Robux...)..."
                     value={gudangSearch}
                     onChange={(e) => setGudangSearch(e.target.value)}
                   />
@@ -6724,6 +6744,29 @@ export default function AdminApp() {
                   )}
                 </div>
 
+                <div className="gudang-quick-actions">
+                  <button
+                    type="button"
+                    className="btn-gudang-add-product"
+                    onClick={() => setProductFormModalState({ isOpen: true, product: null })}
+                  >
+                    <i className="fa-solid fa-plus-circle"></i>
+                    <span>Tambahkan Produk</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`btn-gudang-restock-topup ${gudangCategory === 'topup' ? 'active' : ''}`}
+                    onClick={() =>
+                      setGudangCategory((prev) => (prev === 'topup' ? 'all' : 'topup'))
+                    }
+                    title="Tampilkan & kelola restock Top Up (Steam, Robux, MLBB, WuWa, Blood Strike)"
+                  >
+                    <i className="fa-solid fa-gamepad"></i>
+                    <span>Restock Top Up</span>
+                  </button>
+                </div>
+
                 <div className="gudang-search-meta">
                   <span className="search-result-pill">
                     <i className="fa-solid fa-cubes text-cyan"></i>
@@ -6736,12 +6779,19 @@ export default function AdminApp() {
                 <div className="gudang-filter-tabs">
                   {(() => {
                     const safeProducts = Array.isArray(productsList) ? productsList.filter(Boolean) : [];
+                    const nonTopUpProducts = safeProducts.filter(
+                      (p) => !p.isTopUpService && String(p.category || '').toLowerCase() !== 'topup'
+                    );
+                    const topUpProducts = safeProducts.filter(
+                      (p) => Boolean(p.isTopUpService || String(p.category || '').toLowerCase() === 'topup')
+                    );
                     return [
-                      { id: 'all', label: 'Semua Produk', icon: 'fa-solid fa-shapes', color: '#38bdf8', count: safeProducts.length },
+                      { id: 'all', label: 'Akun Premium', icon: 'fa-solid fa-shapes', color: '#38bdf8', count: nonTopUpProducts.length },
+                      { id: 'topup', label: 'Top Up (Steam & Robux)', icon: 'fa-solid fa-gamepad', color: '#a855f7', count: topUpProducts.length },
                       { id: 'ai', label: 'AI (Gemini / Grok)', icon: 'fa-solid fa-wand-magic-sparkles', color: '#06b6d4', count: safeProducts.filter(p => p && p.category === 'ai').length },
                       { id: 'streaming', label: 'Streaming & Video', icon: 'fa-solid fa-film', color: '#f43f5e', count: safeProducts.filter(p => p && p.category === 'streaming').length },
                       { id: 'produktivitas', label: 'Produktivitas & Desain', icon: 'fa-solid fa-palette', color: '#10b981', count: safeProducts.filter(p => p && p.category === 'produktivitas').length },
-                      { id: 'musik', label: 'Musik', icon: 'fa-solid fa-headphones', color: '#22c55e', count: safeProducts.filter(p => p && p.category === 'musik').length },
+                      { id: 'utility', label: 'VPN & Utilitas', icon: 'fa-solid fa-shield-virus', color: '#38bdf8', count: safeProducts.filter(p => p && p.category === 'utility').length },
                       { id: 'low', label: 'Stok Menipis / Kosong', icon: 'fa-solid fa-triangle-exclamation', color: '#f59e0b', count: gudangStats.lowStockCount, isAlert: true }
                     ];
                   })().map((tab) => {
@@ -6781,19 +6831,30 @@ export default function AdminApp() {
                     >
                       <div className="gudang-card-header">
                         <div className="gudang-item-avatar">
-                          {prod.image ? (
-                            <img
-                              src={`/${prod.image}`}
-                              alt={prod.name}
-                              className="gudang-item-img"
-                              onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                            />
-                          ) : (
-                            <i className={prod.icon || 'fa-solid fa-box'} style={{ color: prod.iconColor || '#38bdf8' }}></i>
-                          )}
+                          {(() => {
+                            const thumbSrc = resolveProductImageSrc(prod.image, prod.driveFileId);
+                            return thumbSrc ? (
+                              <img
+                                src={thumbSrc}
+                                alt={prod.name}
+                                className="gudang-item-img"
+                                style={{ objectFit: prod.imageFit === 'contain' ? 'contain' : 'cover' }}
+                                onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                              />
+                            ) : (
+                              <i className={prod.icon || 'fa-solid fa-box'} style={{ color: prod.iconColor || '#38bdf8' }}></i>
+                            );
+                          })()}
                         </div>
                         <div className="gudang-item-meta">
-                          <span className="gudang-cat-badge">{prod.category.toUpperCase()}</span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <span className="gudang-cat-badge">{(prod.categoryLabel || prod.category || 'PRODUK').toUpperCase()}</span>
+                            {(prod.videoUrl || prod.videoDriveFileId) && (
+                              <span className="gudang-video-chip">
+                                <i className="fa-solid fa-film"></i> Video
+                              </span>
+                            )}
+                          </div>
                           <h3 className="gudang-item-name">{prod.name}</h3>
                           <span className="gudang-warranty">
                             <i className="fa-solid fa-shield-check text-cyan"></i> Garansi {prod.warranty}
@@ -6925,6 +6986,29 @@ export default function AdminApp() {
                                   <i className="fa-solid fa-plus-circle text-emerald"></i>
                                   <span>Tambah Restock</span>
                                 </button>
+                                <button
+                                  type="button"
+                                  className="gudang-more-item"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setOpenCardMenuProductId(null);
+                                    setProductFormModalState({ isOpen: true, product: prod });
+                                  }}
+                                >
+                                  <i className="fa-solid fa-pen-ruler text-warning"></i>
+                                  <span>Edit Produk / Foto &amp; Video</span>
+                                </button>
+                                {prod.isCustomProduct && (
+                                  <button
+                                    type="button"
+                                    className="gudang-more-item is-danger"
+                                    role="menuitem"
+                                    onClick={() => handleDeleteCustomProduct(prod)}
+                                  >
+                                    <i className="fa-solid fa-trash-can"></i>
+                                    <span>Hapus Produk</span>
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>
@@ -10865,6 +10949,14 @@ export default function AdminApp() {
           </div>
         );
       })()}
+
+      {/* MODAL: TAMBAH / EDIT PRODUK (UPLOAD FOTO + EDIT UKURAN/CROP & VIDEO) */}
+      <AdminProductFormModal
+        isOpen={productFormModalState.isOpen}
+        productToEdit={productFormModalState.product}
+        onClose={() => setProductFormModalState({ isOpen: false, product: null })}
+        onShowToast={showToast}
+      />
 
       {/* ===================================================================
           MODAL: FULFILLMENT PESANAN (KIRIM AKUN, PW, PIN, CATATAN KHUSUS ADMIN)

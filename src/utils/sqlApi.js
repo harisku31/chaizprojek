@@ -1139,8 +1139,10 @@ export async function uploadSellerProductImageToGdriveInSql(payload) {
   return fetchSqlJsonDetailed('/api/seller-products/upload-image', {
     method: 'POST',
     body: JSON.stringify(payload || {})
-  }, 35000);
+  }, 45000);
 }
+
+export const uploadAdminMediaToGdriveInSql = uploadSellerProductImageToGdriveInSql;
 
 export async function fetchAllSellerProductsFromSql() {
   const res = await fetchSqlJson('/api/seller-products', {}, 8000);

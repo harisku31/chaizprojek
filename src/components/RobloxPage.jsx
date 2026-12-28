@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { formatRupiah } from '../utils/format';
+import { getDatabaseProducts, subscribeToProductChanges } from '../utils/productDatabase';
 import RobloxBuyModal, { ROBUX_PACKAGES } from './RobloxBuyModal';
 
 export default function RobloxPage({
@@ -20,6 +21,14 @@ export default function RobloxPage({
   const [isRobloxModalOpen, setIsRobloxModalOpen] = useState(false);
   const [modalPackageId, setModalPackageId] = useState('100r');
   const [pendingPackageId, setPendingPackageId] = useState(null);
+  const [dbProducts, setDbProducts] = useState(() => getDatabaseProducts());
+
+  useEffect(() => {
+    const unsub = subscribeToProductChanges((nextList) => {
+      if (Array.isArray(nextList)) setDbProducts(nextList);
+    });
+    return unsub;
+  }, []);
 
   useEffect(() => {
     if (authUser && pendingPackageId) {
@@ -241,16 +250,23 @@ export default function RobloxPage({
                   </li>
                 </ul>
 
-                {/* Status Stok */}
-                <div className="card-stock-marketing stock-status-available roblox-card-stock">
-                  <div className="stock-mkt-left">
-                    <i className="fa-solid fa-bolt-lightning"></i>
-                    <span className="stock-mkt-label">Status:</span>
-                  </div>
-                  <span className="stock-mkt-badge badge-available">
-                    <strong>Ready Stock</strong>
-                  </span>
-                </div>
+                {/* Status Stok Live dari Gudang Top Up */}
+                {(() => {
+                  const matched = (dbProducts || []).find((p) => p && p.id === 'topup-roblox');
+                  const liveStock = matched && typeof matched.stock === 'number' ? matched.stock : 2000;
+                  const isReady = liveStock > 0;
+                  return (
+                    <div className={`card-stock-marketing ${isReady ? 'stock-status-available' : 'stock-status-empty'} roblox-card-stock`}>
+                      <div className="stock-mkt-left">
+                        <i className={`fa-solid ${isReady ? 'fa-bolt-lightning' : 'fa-circle-xmark text-danger'}`}></i>
+                        <span className="stock-mkt-label">Status:</span>
+                      </div>
+                      <span className={`stock-mkt-badge ${isReady ? 'badge-available' : 'badge-empty'}`}>
+                        {isReady ? <strong>Ready Stock ({liveStock})</strong> : <strong>Stok Kosong</strong>}
+                      </span>
+                    </div>
+                  );
+                })()}
 
                 {/* Price Box */}
                 <div className="product-price-box roblox-card-price-box">

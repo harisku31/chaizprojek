@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { formatRupiah } from '../utils/format';
+import { getDatabaseProducts, subscribeToProductChanges } from '../utils/productDatabase';
 import { WUWA_LUNITE_IMAGE_URL } from './WutheringWavesBuyModal';
 import { BLOODSTRIKE_PRODUCT_IMAGE_URL } from './BloodStrikeBuyModal';
 
@@ -58,6 +59,31 @@ export default function TopUpPage({
 }) {
   const [activeCategory, setActiveCategory] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [dbProducts, setDbProducts] = useState(() => getDatabaseProducts());
+
+  useEffect(() => {
+    const unsub = subscribeToProductChanges((nextList) => {
+      if (Array.isArray(nextList)) setDbProducts(nextList);
+    });
+    return unsub;
+  }, []);
+
+  const getLiveTopUpInfo = (productId, fallbackStock = 9999) => {
+    const match = (dbProducts || []).find((p) => p && p.id === productId);
+    if (!match) return { stock: fallbackStock, deliveryMode: 'manual' };
+    return {
+      stock: typeof match.stock === 'number' ? match.stock : fallbackStock,
+      deliveryMode: match.deliveryMode === 'instant' ? 'instant' : 'manual'
+    };
+  };
+
+  const steamAgg = (() => {
+    const steamItems = (dbProducts || []).filter((p) => p && String(p.id || '').startsWith('steam-'));
+    if (steamItems.length === 0) return { stock: 50, deliveryMode: 'manual' };
+    const totalStock = steamItems.reduce((sum, p) => sum + (Number(p.stock) || 0), 0);
+    const hasInstant = steamItems.some((p) => p.deliveryMode === 'instant');
+    return { stock: totalStock, deliveryMode: hasInstant ? 'instant' : 'manual' };
+  })();
 
   const categories = [
     { id: 'all', label: 'Semua Layanan (5)', icon: 'fa-border-all' },
@@ -586,16 +612,29 @@ export default function TopUpPage({
                 ))}
               </ul>
 
-              {/* Indikator Sisa Stok */}
-              <div className="card-stock-marketing stock-status-available">
-                <div className="stock-mkt-left">
-                  <i className="fa-solid fa-bolt-lightning text-emerald"></i>
-                  <span className="stock-mkt-label">Status Layanan:</span>
-                </div>
-                <span className="stock-mkt-badge badge-available">
-                  <strong>Ready Stock</strong> • Proses Instant
-                </span>
-              </div>
+              {/* Indikator Sisa Stok Live dari Gudang Top Up */}
+              {(() => {
+                const liveInfo = svc.id === 'steam-game-valve' ? steamAgg : getLiveTopUpInfo(svc.id, svc.stock);
+                const isReady = liveInfo.stock > 0;
+                return (
+                  <div className={`card-stock-marketing ${isReady ? 'stock-status-available' : 'stock-status-empty'}`}>
+                    <div className="stock-mkt-left">
+                      <i className={`fa-solid ${isReady ? 'fa-bolt-lightning text-emerald' : 'fa-circle-xmark text-danger'}`}></i>
+                      <span className="stock-mkt-label">Status Layanan:</span>
+                    </div>
+                    <span className={`stock-mkt-badge ${isReady ? 'badge-available' : 'badge-empty'}`}>
+                      {isReady ? (
+                        <>
+                          <strong>Ready Stock ({liveInfo.stock})</strong> •{' '}
+                          {liveInfo.deliveryMode === 'instant' ? 'Kirim Otomatis' : 'Proses Cepat'}
+                        </>
+                      ) : (
+                        <strong>Stok Habis (Restock Admin)</strong>
+                      )}
+                    </span>
+                  </div>
+                );
+              })()}
 
               {/* Price Box */}
               <div className="product-price-box">
