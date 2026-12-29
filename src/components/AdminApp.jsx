@@ -43,7 +43,9 @@ import {
   deleteCustomProductFromDatabase,
   deductProductStock,
   parseDurationSpec,
-  subscribeToProductChanges
+  subscribeToProductChanges,
+  syncProductsFromCloud,
+  getPendingProductSyncCount
 } from '../utils/productDatabase';
 import {
   formatBadgeCount,
@@ -663,13 +665,14 @@ export default function AdminApp() {
   const handleForceCloudSync = async () => {
     setIsRefreshingOrders(true);
     try {
-      const [freshOrders, freshUsers, freshVisits, freshActs, freshVouchers, freshBackups] = await Promise.all([
+      const [freshOrders, freshUsers, freshVisits, freshActs, freshVouchers, freshBackups, prodSync] = await Promise.all([
         syncTransactionsFromCloud(),
         syncRegisteredUsersFromCloud(),
         syncPermanentVisitsFromCloud(),
         syncActivityLogsFromCloud(),
         syncVouchersFromCloud(),
-        syncBackupsFromCloud()
+        syncBackupsFromCloud(),
+        syncProductsFromCloud({ force: true })
       ]);
       if (freshOrders && freshOrders.length > 0) setOrdersList(freshOrders);
       if (freshUsers && freshUsers.length > 0) setRegisteredUsers(freshUsers);
@@ -677,6 +680,7 @@ export default function AdminApp() {
       if (freshActs && freshActs.length > 0) setActivityLogs(freshActs);
       if (Array.isArray(freshVouchers)) setVouchersList(freshVouchers);
       if (Array.isArray(freshBackups)) setBackupsList(freshBackups);
+      if (prodSync?.products) setProductsList(prodSync.products);
       showToast('Seluruh data berhasil disinkronkan dari Cloud Database!', 'fa-cloud-arrow-down text-success', 'success');
     } catch {
       showToast('Gagal menyinkronkan data dari cloud', 'fa-circle-xmark', 'error');
@@ -738,6 +742,11 @@ export default function AdminApp() {
     // 3. Muat aktivitas & kunjungan hanya saat berada di tab yang membutuhkannya (dashboard/users/activity/analytics)
     // Muat daftar chat transaksi & backup ringan 1x
     refreshChatThreads();
+    syncProductsFromCloud({ force: true })
+      .then((res) => {
+        if (Array.isArray(res?.products)) setProductsList(res.products);
+      })
+      .catch(() => {});
     syncBackupsFromCloud()
       .then((fresh) => {
         if (Array.isArray(fresh)) setBackupsList(fresh);
@@ -1385,6 +1394,15 @@ export default function AdminApp() {
         if (Array.isArray(payload.outbox)) {
           setWaBotOutbox(payload.outbox);
         }
+      },
+      onProductsUpdated: (cloudProducts) => {
+        if (Array.isArray(cloudProducts) && cloudProducts.length > 0) {
+          syncProductsFromCloud({ force: false })
+            .then((res) => {
+              if (Array.isArray(res?.products)) setProductsList(res.products);
+            })
+            .catch(() => {});
+        }
       }
     });
 
@@ -1491,6 +1509,12 @@ export default function AdminApp() {
           }
         });
       }
+    } else if (activeAdminTab === 'gudang') {
+      syncProductsFromCloud({ force: true })
+        .then((res) => {
+          if (Array.isArray(res?.products)) setProductsList(res.products);
+        })
+        .catch(() => {});
     } else if (activeAdminTab === 'chat') {
       refreshChatThreads();
     } else if (activeAdminTab === 'deposits' || activeAdminTab === 'sellers') {
@@ -1715,7 +1739,20 @@ export default function AdminApp() {
     setTimeout(() => setCopiedAccId(null), 2000);
   };
 
-  const handleAddAccountSubmit = (e) => {
+  const notifyCloudSyncOutcome = async (cloudSyncPromise, successMsg, offlineMsg) => {
+    try {
+      const syncRes = await cloudSyncPromise;
+      if (syncRes && syncRes.ok === false) {
+        showToast(offlineMsg, 'fa-triangle-exclamation text-warning', 'warning');
+      } else {
+        showToast(successMsg, 'fa-circle-check', 'success');
+      }
+    } catch {
+      showToast(offlineMsg, 'fa-triangle-exclamation text-warning', 'warning');
+    }
+  };
+
+  const handleAddAccountSubmit = async (e) => {
     e.preventDefault();
     if (!selectedProductForRestock) return;
     if ((!newAccEmail.trim() && !newAccUsername.trim()) || (!newAccPassword.trim() && !newAccPin.trim())) {
@@ -1744,17 +1781,10 @@ export default function AdminApp() {
       const ident = newAccEmail.trim() || newAccUsername.trim();
       const durText = res.addedAccount?.durationLabel || `${durNum} ${newAccDurationUnit}`;
 
-      // Log activity in tracker
       recordUserActivity(
         adminSession || { name: 'Admin ChaizStore', email: 'admin@chaizstore.local' },
         'RESTOCK_ACCOUNT',
         `Menambahkan 1 akun (${durText}) ke Gudang ${targetProd.name}: ${ident} (Stok jadi ${res.newStock})`
-      );
-
-      showToast(
-        `✅ Restock ${targetProd.name} (${durText}) berhasil! Stok sekarang: ${res.newStock} Akun.`,
-        'fa-circle-check',
-        'success'
       );
 
       setNewAccEmail('');
@@ -1763,8 +1793,13 @@ export default function AdminApp() {
       setNewAccPin('');
       setNewAccNote('');
       setManualStockInput(String(res.newStock));
-      // Keluar otomatis dari jendela restock agar Admin langsung melihat jumlah stok terbaru di kartu gudang
       setSelectedProductForRestock(null);
+
+      await notifyCloudSyncOutcome(
+        res.cloudSyncPromise,
+        `✅ Restock ${targetProd.name} (${durText}) berhasil & tersinkron ke Cloud (Laptop & HP)! Stok: ${res.newStock} Akun.`,
+        `⚠️ Restock ${targetProd.name} tersimpan di perangkat ini (Stok: ${res.newStock}), tapi gagal upload ke Cloud. Klik Sync Gudang saat online!`
+      );
     } catch (err) {
       showToast(err.message || 'Gagal menambahkan akun', 'fa-circle-xmark', 'error');
     }
@@ -1823,8 +1858,12 @@ export default function AdminApp() {
         'RESTOCK_ACCOUNT',
         `Mengubah data restock ${targetProduct.name} (${res.updatedAccount?.durationLabel || ''})`
       );
-      showToast('✅ Data restock berhasil diperbarui!', 'fa-circle-check', 'success');
       setEditingVaultAccount(null);
+      notifyCloudSyncOutcome(
+        res.cloudSyncPromise,
+        '✅ Data restock berhasil diperbarui & tersinkron ke Cloud!',
+        '⚠️ Perubahan tersimpan lokal, gagal sinkron ke Cloud. Klik Sync Gudang saat online!'
+      );
     } catch (err) {
       showToast(err.message || 'Gagal memperbarui akun restock', 'fa-circle-xmark', 'error');
     }
@@ -1844,15 +1883,15 @@ export default function AdminApp() {
         'RESTOCK_ACCOUNT',
         `Menghapus akun ${accLabel || accId} dari Gudang ${targetProduct.name} (Sisa stok ${res.newStock})`
       );
-      showToast(`Akun dihapus dari vault. Sisa stok: ${res.newStock}`, 'fa-trash-can', 'info');
-      setOpenVaultRowMenuId(null);
-      if (selectedProductForRestock?.id === targetProduct.id) {
-        setSelectedProductForRestock(res.product);
-      }
       if (selectedProductForViewRestock?.id === targetProduct.id) {
         setSelectedProductForViewRestock(res.product);
       }
       setManualStockInput(String(res.newStock));
+      notifyCloudSyncOutcome(
+        res.cloudSyncPromise,
+        `Akun dihapus dari vault & tersinkron ke Cloud. Sisa stok: ${res.newStock}`,
+        `⚠️ Akun dihapus lokal (Sisa stok: ${res.newStock}), gagal sync Cloud!`
+      );
     } catch (err) {
       showToast(err.message || 'Gagal menghapus akun', 'fa-circle-xmark', 'error');
     }
@@ -2023,7 +2062,7 @@ export default function AdminApp() {
     </>
   );
 
-  const handleConfirmManuality = (e) => {
+  const handleConfirmManuality = async (e) => {
     e.preventDefault();
     if (!selectedProductForRestock) return;
     const val = parseInt(manualStockInput, 10);
@@ -2033,18 +2072,19 @@ export default function AdminApp() {
     }
 
     try {
-      const res = updateStockManuality(selectedProductForRestock.id, val);
+      const targetProd = selectedProductForRestock;
+      const res = updateStockManuality(targetProd.id, val);
       recordUserActivity(
         adminSession || { name: 'Admin ChaizStore', email: 'admin@chaizstore.local' },
         'RESTOCK_MANUAL',
-        `Restock Manual: Stok ${selectedProductForRestock.name} diubah menjadi ${val} akun (User pembeli langsung melihat stok baru)`
-      );
-      showToast(
-        `Stok ${selectedProductForRestock.name} berhasil diubah jadi ${val} akun! Tampilan pembeli di toko langsung terupdate realtime.`,
-        'fa-boxes-stacked',
-        'success'
+        `Restock Manual: Stok ${targetProd.name} diubah menjadi ${val} akun (User pembeli langsung melihat stok baru)`
       );
       setSelectedProductForRestock(res.product);
+      await notifyCloudSyncOutcome(
+        res.cloudSyncPromise,
+        `Stok ${targetProd.name} berhasil diubah jadi ${val} akun & tersinkron ke Cloud!`,
+        `⚠️ Stok ${targetProd.name} diubah ke ${val} di perangkat ini, tapi gagal sync ke Cloud!`
+      );
     } catch (err) {
       showToast(err.message || 'Gagal mengubah stok manual', 'fa-circle-xmark', 'error');
     }
@@ -7042,6 +7082,24 @@ export default function AdminApp() {
                   >
                     <i className="fa-solid fa-gamepad"></i>
                     <span>Restock Top Up</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-gudang-sync-cloud"
+                    onClick={async () => {
+                      const syncRes = await syncProductsFromCloud({ force: true });
+                      if (syncRes?.products) setProductsList(syncRes.products);
+                      if (syncRes?.ok) {
+                        showToast('✅ Gudang berhasil disinkronkan dari Cloud!', 'fa-rotate', 'success');
+                      } else {
+                        showToast('⚠️ Gagal menyinkronkan Gudang dari Cloud. Cek internet Anda.', 'fa-triangle-exclamation', 'warning');
+                      }
+                    }}
+                    title="Sinkronkan ulang stok & akun Gudang dari Cloud agar sama di Laptop & HP"
+                  >
+                    <i className="fa-solid fa-rotate"></i>
+                    <span>Sync Gudang{getPendingProductSyncCount() > 0 ? ` (${getPendingProductSyncCount()})` : ''}</span>
                   </button>
                 </div>
 

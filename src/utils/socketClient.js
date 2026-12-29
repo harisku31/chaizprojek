@@ -73,7 +73,8 @@ export function subscribeAdminSocket({
   onSellerWalletUpdated,
   onPasswordResetIncoming,
   onPasswordResetUpdated,
-  onWaBotStatus
+  onWaBotStatus,
+  onProductsUpdated
 }) {
   const socket = getSocket();
   if (!socket) return () => {};
@@ -207,6 +208,12 @@ export function subscribeAdminSocket({
     }
   };
 
+  const productsUpdatedHandler = (products) => {
+    if (typeof onProductsUpdated === 'function' && Array.isArray(products)) {
+      onProductsUpdated(products);
+    }
+  };
+
   socket.on('order:incoming', incomingHandler);
   socket.on('order:updated', updateHandler);
   socket.on('orders:cleared', clearHandler);
@@ -227,6 +234,7 @@ export function subscribeAdminSocket({
   socket.on('password_reset:incoming', passwordResetIncomingHandler);
   socket.on('password_reset:updated', passwordResetUpdatedHandler);
   socket.on('wa_bot:status', waBotStatusHandler);
+  socket.on('products:updated', productsUpdatedHandler);
 
   return () => {
     socket.off('order:incoming', incomingHandler);
@@ -249,6 +257,25 @@ export function subscribeAdminSocket({
     socket.off('password_reset:incoming', passwordResetIncomingHandler);
     socket.off('password_reset:updated', passwordResetUpdatedHandler);
     socket.off('wa_bot:status', waBotStatusHandler);
+    socket.off('products:updated', productsUpdatedHandler);
+  };
+}
+
+/**
+ * Langganan realtime update gudang/stok produk via WebSocket untuk semua perangkat
+ */
+export function subscribeProductsSocket({ onProductsUpdated } = {}) {
+  const socket = getSocket();
+  if (!socket) return () => {};
+
+  const handler = (products) => {
+    if (typeof onProductsUpdated === 'function' && Array.isArray(products)) {
+      onProductsUpdated(products);
+    }
+  };
+  socket.on('products:updated', handler);
+  return () => {
+    socket.off('products:updated', handler);
   };
 }
 
@@ -388,6 +415,12 @@ export function subscribeUserSocket(
   const waBotStatusHandler = (payload) => {
     if (typeof onWaBotStatus === 'function' && payload) {
       onWaBotStatus(payload);
+    }
+  };
+
+  const productsUpdatedHandler = (products) => {
+    if (typeof onProductsUpdated === 'function' && Array.isArray(products)) {
+      onProductsUpdated(products);
     }
   };
 

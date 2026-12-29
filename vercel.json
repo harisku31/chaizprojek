@@ -38,6 +38,7 @@
     { "source": "/api/password-resets", "destination": "/api/admin?action=password-resets-root" },
     { "source": "/api/admin/password-resets/execute", "destination": "/api/admin?action=admin-password-resets-execute" },
     { "source": "/api/admin/password-resets/:id/reject", "destination": "/api/admin?action=admin-password-resets-reject&id=:id" },
+    { "source": "/api/products", "destination": "/api/admin?action=products" },
     { "source": "/api/wa-bot/:action", "destination": "/api/admin?action=wa-bot-:action" },
     { "source": "/api/admin/:action", "destination": "/api/admin?action=:action" },
     { "source": "/api/transactions/seller/:sellerId", "destination": "/api/transactions?sellerId=:sellerId" },

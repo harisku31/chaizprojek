@@ -1429,3 +1429,21 @@ export async function sendWaBotReceiptViaSql(payload = {}, adminToken = '') {
     body: JSON.stringify(payload || {})
   }, 10000);
 }
+
+// ===================================================================
+// GRANULAR PRODUCTS & GUDANG RESTOCK SYNC API
+// ===================================================================
+
+export async function fetchProductsFromSql() {
+  const res = await fetchSqlJson('/api/products', { method: 'GET' }, 7000);
+  return Array.isArray(res?.data) ? res.data : null;
+}
+
+export async function mutateProductInSql(mutation = {}, adminToken = '') {
+  const headers = adminToken ? { 'Authorization': `Bearer ${adminToken}` } : {};
+  return fetchSqlJsonDetailed('/api/products', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(mutation || {})
+  }, 10000);
+}

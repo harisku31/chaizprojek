@@ -228,6 +228,13 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_backups_createdAt ON data_backups (createdAt);
 
+  CREATE TABLE IF NOT EXISTS products_catalog (
+    id TEXT PRIMARY KEY,
+    sortOrder INTEGER DEFAULT 0,
+    dataJson TEXT NOT NULL,
+    updatedAt TEXT
+  );
+
   CREATE TABLE IF NOT EXISTS transaction_chats (
     id TEXT PRIMARY KEY,
     orderId TEXT NOT NULL,
@@ -4690,4 +4697,47 @@ export function deleteDirectChatMessagesByIds(threadId, messageIds = []) {
     deletedIds,
     thread: formatDirectThreadRow(db.prepare('SELECT * FROM direct_chat_threads WHERE threadId = ?').get(cleanId))
   };
+}
+
+// ===================================================================
+// PRODUCTS & VAULT WAREHOUSE CATALOG STORAGE (SQLITE)
+// ===================================================================
+
+export function getAllProductsFromDb() {
+  try {
+    const rows = db.prepare('SELECT dataJson FROM products_catalog ORDER BY sortOrder ASC, rowid ASC').all();
+    return rows
+      .map((r) => {
+        try {
+          return JSON.parse(r.dataJson);
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+export function saveAllProductsInDb(productsList) {
+  const safeList = Array.isArray(productsList) ? productsList.filter((p) => p && p.id) : [];
+  const nowIso = new Date().toISOString();
+  try {
+    db.exec('BEGIN IMMEDIATE;');
+    db.prepare('DELETE FROM products_catalog').run();
+    const stmt = db.prepare(
+      'INSERT INTO products_catalog (id, sortOrder, dataJson, updatedAt) VALUES (?, ?, ?, ?)'
+    );
+    safeList.forEach((prod, idx) => {
+      stmt.run(String(prod.id), idx, JSON.stringify(prod), nowIso);
+    });
+    db.exec('COMMIT;');
+    return true;
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK;');
+    } catch (_) {}
+    throw err;
+  }
 }

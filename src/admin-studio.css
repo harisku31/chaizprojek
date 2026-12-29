@@ -7983,7 +7983,8 @@ body.admin-body[data-admin-theme="daylight"] {
 }
 
 .btn-gudang-add-product,
-.btn-gudang-restock-topup {
+.btn-gudang-restock-topup,
+.btn-gudang-sync-cloud {
   border: 1px solid transparent;
   border-radius: 11px;
   padding: 9px 14px;
@@ -8015,6 +8016,18 @@ body.admin-body[data-admin-theme="daylight"] {
   border-color: transparent;
   color: #ffffff;
   box-shadow: 0 4px 14px rgba(168, 85, 247, 0.38);
+}
+
+.btn-gudang-sync-cloud {
+  background: rgba(6, 182, 212, 0.14);
+  border-color: rgba(6, 182, 212, 0.4);
+  color: #67e8f9;
+}
+
+.btn-gudang-sync-cloud:hover {
+  background: linear-gradient(135deg, #0891b2, #06b6d4);
+  border-color: transparent;
+  color: #ffffff;
 }
 
 .gudang-video-chip {
@@ -8315,6 +8328,12 @@ body.admin-body[data-admin-theme="daylight"] {
   color: #7c3aed;
   background: #f5f3ff;
   border-color: #c4b5fd;
+}
+
+[data-admin-theme="daylight"] .btn-gudang-sync-cloud {
+  color: #0e7490;
+  background: #ecfeff;
+  border-color: #a5f3fc;
 }
 
 [data-admin-theme="daylight"] .media-upload-box,

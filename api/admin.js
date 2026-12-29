@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { normalizeIndonesianWaPhone } from '../src/utils/format.js';
+import { mergeProductsWithCatalog, applyProductMutationOnList } from '../src/utils/productCatalogCore.js';
 
 const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
 const PIN_CHALLENGE_TTL_MS = 5 * 60 * 1000;
@@ -405,6 +406,7 @@ function resolveAction(req) {
 
   const pathname = parsedUrl.pathname || '';
   if (pathname === '/api/auth') return 'users-auth';
+  if (pathname === '/api/products') return 'products';
   if (pathname === '/api/users') return 'users-root';
   if (pathname.startsWith('/api/users/by-username/')) return 'users-by-username';
   if (/^\/api\/users\/[^/]+\/ban$/.test(pathname)) return 'users-ban';
@@ -1014,7 +1016,7 @@ export default async function handler(req, res) {
 
   if (
     req.method !== 'POST' &&
-    !(req.method === 'GET' && (action === 'gdrive-settings' || action === 'password-resets-root' || action === 'wa-bot-status')) &&
+    !(req.method === 'GET' && (action === 'gdrive-settings' || action === 'password-resets-root' || action === 'wa-bot-status' || action === 'products')) &&
     !(req.method === 'PATCH' && action === 'admin-password-resets-reject')
   ) {
     return sendJson(res, 405, { success: false, error: 'Method Not Allowed' });
@@ -1035,6 +1037,49 @@ export default async function handler(req, res) {
     }
 
     const body = req.method === 'POST' ? await parseBody(req) : {};
+
+    if (action === 'products') {
+      if (req.method === 'GET') {
+        const rawCloud = await fbGetJson('products');
+        const merged = rawCloud ? mergeProductsWithCatalog(rawCloud) : [];
+        return sendJson(res, 200, { success: true, data: merged });
+      }
+
+      const mutAction = String(body?.action || '').trim();
+      if (!mutAction) {
+        return sendJson(res, 400, { success: false, error: 'Aksi mutasi produk wajib diisi.' });
+      }
+      const token = extractToken(req, body);
+      const session = token ? verifyAdminSessionToken(token, config) : null;
+      const isOrderDeduction = mutAction === 'deduct_stock' || mutAction === 'claim_instant';
+
+      if (!session) {
+        if (!isOrderDeduction || !body?.orderId) {
+          return sendJson(res, 401, {
+            success: false,
+            error: 'Sesi admin diperlukan untuk mengubah stok & data Gudang produk.'
+          });
+        }
+        const trx = await fbGetJson(`transactions/${fbSafeKey(body.orderId)}`);
+        if (!trx || !trx.id) {
+          return sendJson(res, 401, {
+            success: false,
+            error: 'Transaksi orderId tidak terverifikasi untuk pengurangan stok.'
+          });
+        }
+      }
+
+      const rawCloud = await fbGetJson('products');
+      const nextCatalog = applyProductMutationOnList(rawCloud, body);
+      const ok = await fbWriteJson('products', 'PUT', nextCatalog);
+      if (!ok) {
+        return sendJson(res, 502, {
+          success: false,
+          error: 'Gagal menyimpan pembaruan Gudang ke Firebase Cloud.'
+        });
+      }
+      return sendJson(res, 200, { success: true, data: nextCatalog });
+    }
 
     if (action === 'wa-bot-status' && req.method === 'GET') {
       const token = extractToken(req, body);

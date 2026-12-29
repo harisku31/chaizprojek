@@ -109,8 +109,11 @@ import {
   getRecentTransactionChatMessagesBySender,
   deleteTransactionChatMessagesByIds,
   getRecentDirectChatMessagesBySender,
-  deleteDirectChatMessagesByIds
+  deleteDirectChatMessagesByIds,
+  getAllProductsFromDb,
+  saveAllProductsInDb
 } from './db.js';
+import { mergeProductsWithCatalog, applyProductMutationOnList } from '../src/utils/productCatalogCore.js';
 import { inspectChatMessageWithSecurityAi } from './chatSecurityAi.js';
 import chatAiApiHandler from '../api/chat.js';
 import {
@@ -2889,6 +2892,105 @@ app.post('/api/wa-bot/send', async (req, res) => {
       return res.status(400).json({ success: false, error: result.error || 'Gagal mengirim struk WhatsApp.' });
     }
     res.json({ success: true, data: result.data });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// -------------------------------------------------------------------
+// GRANULAR PRODUCTS & GUDANG RESTOCK SYNC ENDPOINTS
+// -------------------------------------------------------------------
+const PRODUCTS_FIREBASE_URL = 'https://chaizstore-default-rtdb.asia-southeast1.firebasedatabase.app/products.json';
+
+app.get('/api/products', async (req, res) => {
+  try {
+    let rawCloud = null;
+    try {
+      const fbRes = await fetch(`${PRODUCTS_FIREBASE_URL}?ts=${Date.now()}`, {
+        signal: AbortSignal.timeout(5000)
+      });
+      if (fbRes.ok) {
+        rawCloud = await fbRes.json().catch(() => null);
+      }
+    } catch (_) {}
+
+    const baseList = rawCloud || getAllProductsFromDb();
+    const merged = baseList && (Array.isArray(baseList) ? baseList.length > 0 : Object.keys(baseList).length > 0)
+      ? mergeProductsWithCatalog(baseList)
+      : [];
+    if (merged.length > 0) {
+      saveAllProductsInDb(merged);
+    }
+    res.json({ success: true, data: merged });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/products', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const mutAction = String(body.action || '').trim();
+    if (!mutAction) {
+      return res.status(400).json({ success: false, error: 'Aksi mutasi produk wajib diisi.' });
+    }
+
+    const token = extractAdminToken(req);
+    const adminSess = token ? verifyAdminSessionToken(token) : null;
+    const isOrderDeduction = mutAction === 'deduct_stock' || mutAction === 'claim_instant';
+
+    if (!adminSess) {
+      if (!isOrderDeduction || !body.orderId) {
+        return res.status(401).json({
+          success: false,
+          error: 'Sesi admin diperlukan untuk mengubah stok & data Gudang produk.'
+        });
+      }
+      let trx = getTransactionById(String(body.orderId).trim());
+      if (!trx) {
+        try {
+          const fbRes = await fetch(
+            `https://chaizstore-default-rtdb.asia-southeast1.firebasedatabase.app/transactions/${encodeURIComponent(String(body.orderId).trim())}.json`,
+            { signal: AbortSignal.timeout(4000) }
+          );
+          if (fbRes.ok) trx = await fbRes.json().catch(() => null);
+        } catch (_) {}
+      }
+      if (!trx || !trx.id) {
+        return res.status(401).json({
+          success: false,
+          error: 'Transaksi orderId tidak terverifikasi untuk pengurangan stok.'
+        });
+      }
+    }
+
+    let rawCloud = null;
+    try {
+      const fbRes = await fetch(`${PRODUCTS_FIREBASE_URL}?ts=${Date.now()}`, {
+        signal: AbortSignal.timeout(5000)
+      });
+      if (fbRes.ok) {
+        rawCloud = await fbRes.json().catch(() => null);
+      }
+    } catch (_) {}
+
+    const baseList = rawCloud || getAllProductsFromDb();
+    const nextCatalog = applyProductMutationOnList(baseList, body);
+    saveAllProductsInDb(nextCatalog);
+
+    let firebaseOk = false;
+    try {
+      const putRes = await fetch(PRODUCTS_FIREBASE_URL, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nextCatalog),
+        signal: AbortSignal.timeout(8000)
+      });
+      firebaseOk = putRes.ok;
+    } catch (_) {}
+
+    io.emit('products:updated', nextCatalog);
+    res.json({ success: true, firebaseSynced: firebaseOk, data: nextCatalog });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

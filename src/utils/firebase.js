@@ -213,8 +213,9 @@ export function listenToFirebase(path, callback, options = {}) {
   let hasInitialDelivery = false;
   let debounceTimer = null;
   let fallbackInitialTimer = null;
+  let lastSseActivityAt = 0;
 
-  const pollIntervalMs = options.intervalMs || (
+  const pollIntervalMs = options.pollIntervalMs || options.intervalMs || (
     cleanPath === 'transactions' || cleanPath === 'deposits' ? 20000 :
     cleanPath.includes('activity') || cleanPath.includes('visit') || cleanPath.includes('review') ? 120000 :
     45000
@@ -249,13 +250,25 @@ export function listenToFirebase(path, callback, options = {}) {
   const isCriticalStream = cleanPath === 'transactions' || cleanPath === 'deposits' || cleanPath === 'products';
   const allowSse = isCriticalStream && !query && activeSseCount < 3;
 
-  if (allowSse && typeof EventSource !== 'undefined') {
+  const connectSseStream = () => {
+    if (isClosed || !allowSse || typeof EventSource === 'undefined') return;
     try {
+      if (eventSource) {
+        try {
+          eventSource.close();
+          activeSseCount = Math.max(0, activeSseCount - 1);
+        } catch {}
+      }
       eventSource = new EventSource(url);
       activeSseCount++;
 
+      eventSource.addEventListener('open', () => {
+        lastSseActivityAt = Date.now();
+      });
+
       eventSource.addEventListener('put', (e) => {
         if (isClosed) return;
+        lastSseActivityAt = Date.now();
         try {
           const parsed = JSON.parse(e.data);
           if (!parsed.path || parsed.path === '/' || parsed.path === '') {
@@ -270,7 +283,7 @@ export function listenToFirebase(path, callback, options = {}) {
             scheduleDelivery(currentData);
           }
         } catch {
-          readFromFirebase(cleanPath, { query, ttlMs: 1500 }).then((refreshed) => {
+          readFromFirebase(cleanPath, { query, ttlMs: 0 }).then((refreshed) => {
             if (refreshed !== undefined) scheduleDelivery(refreshed);
           });
         }
@@ -278,6 +291,7 @@ export function listenToFirebase(path, callback, options = {}) {
 
       eventSource.addEventListener('patch', (e) => {
         if (isClosed) return;
+        lastSseActivityAt = Date.now();
         try {
           const parsed = JSON.parse(e.data);
           if (!parsed.path || parsed.path === '/' || parsed.path === '') {
@@ -290,39 +304,45 @@ export function listenToFirebase(path, callback, options = {}) {
             }
           } else {
             const parts = parsed.path.replace(/^\/+|\/+$/g, '').split('/');
-            if (!currentData || typeof currentData !== 'object') {
-              currentData = {};
+            if (!currentData || typeof currentData === 'object') {
+              if (!currentData || typeof currentData !== 'object') {
+                currentData = {};
+              }
+              applyDeepDelta(currentData, parts, parsed.data, true);
+              scheduleDelivery(currentData);
             }
-            applyDeepDelta(currentData, parts, parsed.data, true);
-            scheduleDelivery(currentData);
           }
         } catch {
-          readFromFirebase(cleanPath, { query, ttlMs: 1500 }).then((refreshed) => {
+          readFromFirebase(cleanPath, { query, ttlMs: 0 }).then((refreshed) => {
             if (refreshed !== undefined) scheduleDelivery(refreshed);
           });
         }
       });
 
       eventSource.onerror = () => {};
-
-      // Hanya fallback REST jika SSE gagal tersambung & belum ada delivery dalam 8 detik (cegah unduh ganda 280+ KB)
-      fallbackInitialTimer = setTimeout(() => {
-        if (!isClosed && !hasInitialDelivery && (!eventSource || eventSource.readyState !== 1)) {
-          readFromFirebase(cleanPath, { query, ttlMs: 8000 }).then((initData) => {
-            if (!isClosed && !hasInitialDelivery && initData !== undefined) {
-              currentData = initData;
-              deliverIfChanged(initData);
-            }
-          });
-        }
-      }, 8000);
     } catch (esErr) {
       console.warn(`[EventSource init error for ${cleanPath}]:`, esErr);
       eventSource = null;
     }
+  };
+
+  if (allowSse && typeof EventSource !== 'undefined') {
+    connectSseStream();
+
+    // Hanya fallback REST jika SSE gagal tersambung & belum ada delivery dalam 6 detik
+    fallbackInitialTimer = setTimeout(() => {
+      if (!isClosed && !hasInitialDelivery && (!eventSource || eventSource.readyState !== 1)) {
+        readFromFirebase(cleanPath, { query, ttlMs: 0 }).then((initData) => {
+          if (!isClosed && !hasInitialDelivery && initData !== undefined) {
+            currentData = initData;
+            deliverIfChanged(initData);
+          }
+        });
+      }
+    }, 6000);
   }
 
-  // Untuk path non-SSE: lakukan initial fetch 1x (ter-coalesce dengan TTL cache)
+  // Untuk path non-SSE: lakukan initial fetch 1x
   if (!eventSource) {
     readFromFirebase(cleanPath, { query, ttlMs: 2500 }).then((initData) => {
       if (!isClosed && initData !== undefined) {
@@ -332,14 +352,42 @@ export function listenToFirebase(path, callback, options = {}) {
     });
   }
 
-  // Polling hemat kuota: hanya berjalan saat tab aktif & SSE tidak aktif
+  // Saat aplikasi HP/tab dibuka kembali dari background, segarkan data & hidupkan SSE bila putus
+  let lastResumeRefreshAt = 0;
+  const handleResumeRefresh = () => {
+    if (isClosed) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    const now = Date.now();
+    if (now - lastResumeRefreshAt < 4000) return;
+    lastResumeRefreshAt = now;
+
+    if (allowSse && (!eventSource || eventSource.readyState === 2)) {
+      connectSseStream();
+    }
+    readFromFirebase(cleanPath, { query, ttlMs: 0 }).then((refreshed) => {
+      if (!isClosed && refreshed !== undefined) {
+        scheduleDelivery(refreshed);
+      }
+    });
+  };
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleResumeRefresh);
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', handleResumeRefresh);
+    window.addEventListener('online', handleResumeRefresh);
+  }
+
+  // Polling hemat kuota: hanya berjalan saat tab aktif & SSE mati/stagnan
   const pollInterval = setInterval(() => {
     if (isClosed) return;
     if (typeof document !== 'undefined' && document.hidden) return;
 
-    if (eventSource && eventSource.readyState === 1) return;
+    if (eventSource && eventSource.readyState === 1 && Date.now() - lastSseActivityAt < 45000) {
+      return;
+    }
 
-    readFromFirebase(cleanPath, { query, ttlMs: 2500 }).then((refreshed) => {
+    readFromFirebase(cleanPath, { query, ttlMs: 0 }).then((refreshed) => {
       if (!isClosed && refreshed !== undefined) {
         scheduleDelivery(refreshed);
       }
@@ -351,6 +399,13 @@ export function listenToFirebase(path, callback, options = {}) {
     if (debounceTimer) clearTimeout(debounceTimer);
     if (fallbackInitialTimer) clearTimeout(fallbackInitialTimer);
     clearInterval(pollInterval);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleResumeRefresh);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('focus', handleResumeRefresh);
+      window.removeEventListener('online', handleResumeRefresh);
+    }
     if (eventSource) {
       try {
         eventSource.close();
