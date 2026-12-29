@@ -580,9 +580,11 @@ function normalizeWaBotSnapshot(rawState, rawOutboxMap) {
   return { state, outbox };
 }
 
-async function fbGetJson(path) {
+async function fbGetJson(path, query = '') {
   try {
-    const res = await fetch(`${FIREBASE_DB_URL}/${path}.json?ts=${Date.now()}`, {
+    const cleanQuery = String(query || '').replace(/^\?+/, '').trim();
+    const qs = cleanQuery ? `${cleanQuery}&ts=${Date.now()}` : `ts=${Date.now()}`;
+    const res = await fetch(`${FIREBASE_DB_URL}/${path}.json?${qs}`, {
       signal: AbortSignal.timeout(5000)
     });
     if (!res.ok) return null;
@@ -1042,7 +1044,7 @@ export default async function handler(req, res) {
       }
       const [rawState, rawOutbox] = await Promise.all([
         fbGetJson('chaiz_wa_bot/state'),
-        fbGetJson('chaiz_wa_bot/outbox')
+        fbGetJson('chaiz_wa_bot/outbox', 'orderBy="$key"&limitToLast=25')
       ]);
       return sendJson(res, 200, {
         success: true,
@@ -1085,15 +1087,21 @@ export default async function handler(req, res) {
         shouldStayActive: true,
         status: workerOnline ? (sameNumberAlreadyConnected ? 'connected' : 'connecting') : 'offline',
         active24h: sameNumberAlreadyConnected ? Boolean(existingRawState.active24h) : false,
-        qrDataUrl: sameNumberAlreadyConnected ? '' : (workerOnline ? '' : ''),
+        qrDataUrl: sameNumberAlreadyConnected ? '' : (existingRawState.qrDataUrl && existingRawState.botPhone === norm.display08 && workerOnline ? existingRawState.qrDataUrl : ''),
         errorMessage: workerOnline
           ? ''
           : 'Bot Worker 24 Jam (Node.js) belum aktif. Jalankan server bot di komputer/VPS agar QR Code muncul otomatis.'
       };
-      await Promise.all([
-        fbWriteJson('chaiz_wa_bot/command', 'PUT', command),
-        fbWriteJson('chaiz_wa_bot/state', 'PUT', statePatch)
-      ]);
+      // Update state dulu lalu kirim command agar QR baru dari worker tidak tertimpa race condition
+      await fbWriteJson('chaiz_wa_bot/state', 'PATCH', {
+        botName: statePatch.botName,
+        botPhone: statePatch.botPhone,
+        shouldStayActive: statePatch.shouldStayActive,
+        status: statePatch.status,
+        active24h: statePatch.active24h,
+        errorMessage: statePatch.errorMessage
+      });
+      await fbWriteJson('chaiz_wa_bot/command', 'PUT', command);
       const snap = normalizeWaBotSnapshot(statePatch, null);
       return sendJson(res, 200, {
         success: true,

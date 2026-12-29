@@ -1519,11 +1519,12 @@ export default function AdminApp() {
     }
   }, [activeAdminTab, isAdminLoggedIn]);
 
-  // Polling cepat 2 detik KHUSUS saat menunggu QR / proses pairing di menu Login WhatsApp
+  // Polling cepat 2 detik saat menunggu QR / pairing, dan 5 detik saat tab Login WhatsApp terbuka
   useEffect(() => {
     if (!isAdminLoggedIn || !adminSession?.token) return undefined;
     if (activeAdminTab !== 'wa_bot') return undefined;
-    if (waBotState.status !== 'connecting' && waBotState.status !== 'waiting_qr') return undefined;
+    const pollMs =
+      waBotState.status === 'connecting' || waBotState.status === 'waiting_qr' ? 2000 : 5000;
 
     const timer = setInterval(() => {
       fetchWaBotStatusViaSql(adminSession.token)
@@ -1543,7 +1544,7 @@ export default function AdminApp() {
           if (Array.isArray(res.data.outbox)) setWaBotOutbox(res.data.outbox);
         })
         .catch(() => {});
-    }, 2000);
+    }, pollMs);
 
     return () => clearInterval(timer);
   }, [activeAdminTab, isAdminLoggedIn, adminSession?.token, waBotState.status]);

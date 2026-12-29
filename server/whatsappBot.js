@@ -36,6 +36,8 @@ let waSock = null;
 let reconnectTimer = null;
 let heartbeatTimer = null;
 let isStartingSocket = false;
+let isSseConnected = false;
+let consecutiveQrTimeouts = 0;
 let lastHandledCommandId = '';
 const processedOutboxIds = new Set();
 
@@ -57,8 +59,13 @@ let botState = {
 
 let recentOutboxLogs = [];
 
-async function fbRequest(fbPath, method = 'GET', data = undefined) {
-  const clean = String(fbPath || '').replace(/^\/+|\/+$/g, '');
+async function fbRequest(fbPath, method = 'GET', data = undefined, query = '') {
+  const [rawPath, inlineQuery] = String(fbPath || '').split('?');
+  const clean = rawPath.replace(/^\/+|\/+$/g, '');
+  const qs = String(query || inlineQuery || '').replace(/^\?+/, '').trim();
+  const targetUrl = qs
+    ? `${FIREBASE_DB_URL}/${clean}.json?${qs}`
+    : `${FIREBASE_DB_URL}/${clean}.json`;
   const opts = {
     method,
     headers: { 'Content-Type': 'application/json' },
@@ -67,7 +74,7 @@ async function fbRequest(fbPath, method = 'GET', data = undefined) {
   if (data !== undefined && method !== 'GET') {
     opts.body = JSON.stringify(data);
   }
-  const res = await fetch(`${FIREBASE_DB_URL}/${clean}.json`, opts);
+  const res = await fetch(targetUrl, opts);
   if (!res.ok) return null;
   return res.json().catch(() => null);
 }
@@ -203,6 +210,7 @@ async function startBaileysConnection({ resetAuth = false } = {}) {
       }
 
       if (connection === 'open') {
+        consecutiveQrTimeouts = 0;
         const rawJid = String(sock.user?.id || '');
         const cleanDigits = rawJid.split(':')[0].split('@')[0].replace(/\D/g, '');
         const norm = normalizeIndonesianWaPhone(cleanDigits);
@@ -233,6 +241,7 @@ async function startBaileysConnection({ resetAuth = false } = {}) {
 
         waSock = null;
         if (isLoggedOut) {
+          consecutiveQrTimeouts = 0;
           clearAuthDirectory();
           botState = {
             ...botState,
@@ -248,6 +257,25 @@ async function startBaileysConnection({ resetAuth = false } = {}) {
           return;
         }
 
+        const isRestartRequired = statusCode === DisconnectReason.restartRequired || statusCode === 515;
+        const isNotPairedYet = !hasSavedCredentials() || (!botState.connectedAt && botState.status === 'waiting_qr');
+
+        if (!isRestartRequired && isNotPairedYet) {
+          consecutiveQrTimeouts += 1;
+          if (consecutiveQrTimeouts >= 8) {
+            botState = {
+              ...botState,
+              status: 'offline',
+              active24h: false,
+              shouldStayActive: false,
+              qrDataUrl: '',
+              errorMessage: 'Waktu tunggu scan QR habis. Klik Aktifkan lagi untuk memunculkan QR baru.'
+            };
+            await syncStateToCloudAndSocket();
+            return;
+          }
+        }
+
         botState = {
           ...botState,
           status: 'connecting',
@@ -258,7 +286,7 @@ async function startBaileysConnection({ resetAuth = false } = {}) {
         if (botState.shouldStayActive) {
           reconnectTimer = setTimeout(() => {
             startBaileysConnection({ resetAuth: false }).catch(() => {});
-          }, 4000);
+          }, isRestartRequired ? 500 : 3500);
         }
       }
     });
@@ -285,6 +313,7 @@ export async function activateWhatsappBot({ botName = '', botPhone = '' } = {}) 
     };
   }
 
+  consecutiveQrTimeouts = 0;
   const sameNumber = botState.botPhone === norm.display08;
   botState = {
     ...botState,
@@ -487,7 +516,13 @@ function startFirebaseSseBridge() {
       const res = await fetch(sseUrl, {
         headers: { Accept: 'text/event-stream' }
       });
-      if (!res.ok || !res.body) return;
+      if (!res.ok || !res.body) {
+        isSseConnected = false;
+        return;
+      }
+      isSseConnected = true;
+      await pollCloudCommandAndOutbox();
+
       const reader = res.body.getReader();
       const decoder = new TextDecoder('utf-8');
       let buf = '';
@@ -495,21 +530,28 @@ function startFirebaseSseBridge() {
         const { done, value } = await reader.read();
         if (done) break;
         buf += decoder.decode(value, { stream: true });
-        const events = buf.split('\n\n');
+        const events = buf.split(/\r?\n\r?\n/);
         buf = events.pop() || '';
         for (const chunk of events) {
-          const dataLine = chunk.split('\n').find((l) => l.startsWith('data: '));
-          if (!dataLine) continue;
+          const dataLines = chunk
+            .split(/\r?\n/)
+            .filter((l) => l.startsWith('data:'))
+            .map((l) => l.slice(5).trim())
+            .join('\n');
+          if (!dataLines || dataLines === 'null') continue;
           try {
-            const parsed = JSON.parse(dataLine.slice(6));
+            const parsed = JSON.parse(dataLines);
             if (parsed && (parsed.path?.includes('command') || parsed.path?.includes('outbox') || parsed.path === '/')) {
               await pollCloudCommandAndOutbox();
             }
           } catch (_) {}
         }
       }
-    } catch (_) {}
-    setTimeout(connectStream, 8000);
+    } catch (_) {
+    } finally {
+      isSseConnected = false;
+    }
+    setTimeout(connectStream, 6000);
   };
   connectStream().catch(() => {});
 }
@@ -537,16 +579,26 @@ export async function initWhatsappBotWorker(io = null) {
         shouldStayActive: Boolean(cloudState.shouldStayActive)
       };
     }
+    let activatedFromFreshCmd = false;
     const existingCmd = await fbRequest(WA_COMMAND_PATH, 'GET');
     if (existingCmd?.id) {
       lastHandledCommandId = existingCmd.id;
+      const reqMs = Date.parse(existingCmd.requestedAt || '');
+      const isFresh = !isNaN(reqMs) && Date.now() - reqMs < 3 * 60 * 1000;
+      if (isFresh && existingCmd.action === 'activate' && existingCmd.botPhone) {
+        activatedFromFreshCmd = true;
+        await activateWhatsappBot({ botName: existingCmd.botName, botPhone: existingCmd.botPhone });
+      }
     }
-  } catch (_) {}
 
-  await syncStateToCloudAndSocket();
-
-  if (hasSavedCredentials() || botState.shouldStayActive) {
-    startBaileysConnection({ resetAuth: false }).catch(() => {});
+    if (!activatedFromFreshCmd) {
+      await syncStateToCloudAndSocket();
+      if (hasSavedCredentials() || botState.shouldStayActive) {
+        startBaileysConnection({ resetAuth: false }).catch(() => {});
+      }
+    }
+  } catch (_) {
+    await syncStateToCloudAndSocket();
   }
 
   startFirebaseSseBridge();
@@ -555,4 +607,10 @@ export async function initWhatsappBotWorker(io = null) {
   heartbeatTimer = setInterval(() => {
     syncStateToCloudAndSocket().catch(() => {});
   }, 45000);
+
+  setInterval(() => {
+    if (!isSseConnected) {
+      pollCloudCommandAndOutbox().catch(() => {});
+    }
+  }, 6000);
 }

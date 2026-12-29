@@ -2907,11 +2907,15 @@ server.listen(PORT, '0.0.0.0', async () => {
   runScheduledChatCleanup();
   setInterval(runScheduledChatCleanup, 15 * 60 * 1000);
 
-  // Sinkronkan Google Drive Bridge ke Firebase agar Vercel & localhost memakai konfigurasi sama
-  await pullGdriveBridgeFromFirebaseIfMissing();
+  // Inisialisasi WhatsApp Multi-Device Bot 24 Jam (Struk Otomatis) lebih dulu agar langsung online
+  initWhatsappBotWorker(io).catch((err) => {
+    console.warn('⚠️ [WA Bot Init Warning]:', err?.message || err);
+  });
 
-  // Inisialisasi WhatsApp Multi-Device Bot 24 Jam (Struk Otomatis)
-  initWhatsappBotWorker(io);
+  // Sinkronkan Google Drive Bridge ke Firebase agar Vercel & localhost memakai konfigurasi sama
+  try {
+    await pullGdriveBridgeFromFirebaseIfMissing();
+  } catch (_) {}
 
   // Seeding check on start
   if (
