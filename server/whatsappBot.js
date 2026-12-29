@@ -158,7 +158,10 @@ async function startBaileysConnection({ resetAuth = false } = {}) {
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
     let version;
     try {
-      const latest = await fetchLatestBaileysVersion();
+      const latest = await Promise.race([
+        fetchLatestBaileysVersion(),
+        new Promise((resolve) => setTimeout(() => resolve(null), 2500))
+      ]);
       version = latest?.version;
     } catch (_) {}
 
@@ -198,6 +201,7 @@ async function startBaileysConnection({ resetAuth = false } = {}) {
             active24h: false,
             errorMessage: ''
           };
+          console.log(`📲 [WA Bot]: QR Code baru siap discan (${botState.botPhone || botState.botName})`);
           await syncStateToCloudAndSocket();
         } catch (qrErr) {
           botState = {

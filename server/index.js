@@ -1397,12 +1397,12 @@ export async function syncFromFirebase() {
   try {
     console.log('🔄 [Auto-Sync]: Checking & seeding database from Cloud Firebase...');
     const [trxRes, usersRes, visitsRes, actsRes, vouchersRes, depositsRes] = await Promise.all([
-      fetch(`${FIREBASE_DB_URL}/transactions.json`).catch(() => null),
-      fetch(`${FIREBASE_DB_URL}/registered_users.json`).catch(() => null),
-      fetch(`${FIREBASE_DB_URL}/permanent_visits.json`).catch(() => null),
-      fetch(`${FIREBASE_DB_URL}/activity_logs.json`).catch(() => null),
-      fetch(`${FIREBASE_DB_URL}/vouchers.json`).catch(() => null),
-      fetch(`${FIREBASE_DB_URL}/deposits.json`).catch(() => null)
+      fetch(`${FIREBASE_DB_URL}/transactions.json`, { signal: AbortSignal.timeout(8000) }).catch(() => null),
+      fetch(`${FIREBASE_DB_URL}/registered_users.json`, { signal: AbortSignal.timeout(8000) }).catch(() => null),
+      fetch(`${FIREBASE_DB_URL}/permanent_visits.json?orderBy="$key"&limitToLast=80`, { signal: AbortSignal.timeout(8000) }).catch(() => null),
+      fetch(`${FIREBASE_DB_URL}/activity_logs.json?orderBy="$key"&limitToLast=80`, { signal: AbortSignal.timeout(8000) }).catch(() => null),
+      fetch(`${FIREBASE_DB_URL}/vouchers.json`, { signal: AbortSignal.timeout(6000) }).catch(() => null),
+      fetch(`${FIREBASE_DB_URL}/deposits.json`, { signal: AbortSignal.timeout(6000) }).catch(() => null)
     ]);
 
     if (trxRes && trxRes.ok) {
@@ -2917,12 +2917,10 @@ server.listen(PORT, '0.0.0.0', async () => {
     await pullGdriveBridgeFromFirebaseIfMissing();
   } catch (_) {}
 
-  // Seeding check on start
+  // Seeding check on start (hanya jika database SQLite benar-benar kosong)
   if (
-    getAllTransactions().length === 0 ||
-    getAllUsers().length === 0 ||
-    getAllVouchers().length === 0 ||
-    getAllDeposits().length === 0
+    getAllTransactions().length === 0 &&
+    getAllUsers().length === 0
   ) {
     await syncFromFirebase();
   }
