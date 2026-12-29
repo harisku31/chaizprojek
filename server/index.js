@@ -740,23 +740,48 @@ app.post('/api/transactions', (req, res) => {
     }
 
     res.status(201).json({ success: true, data: saved });
+    fetch('https://chaizstore-default-rtdb.asia-southeast1.firebasedatabase.app/chaiz_orders_pulse.json', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lastOrderId: saved.id, status: saved.status, updatedAtMs: Date.now() })
+    }).catch(() => {});
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
 });
 
 // Update Transaksi (Proses / Kirim Akun / Tolak)
-const handleUpdateTransaction = (req, res) => {
+const handleUpdateTransaction = async (req, res) => {
   try {
-    const id = req.params.id || req.body.id;
-    const patch = req.body;
+    const id = String(req.params.id || req.body?.id || '').trim();
+    const patch = req.body || {};
     let updated = updateTransaction(id, patch);
+
+    if (!updated && id) {
+      // Ambil dari Firebase bila pesanan baru dibuat lewat Vercel
+      try {
+        const fbRes = await fetch(
+          `https://chaizstore-default-rtdb.asia-southeast1.firebasedatabase.app/transactions/${encodeURIComponent(id)}.json`,
+          { signal: AbortSignal.timeout(4000) }
+        );
+        const cloudTrx = fbRes.ok ? await fbRes.json().catch(() => null) : null;
+        if (cloudTrx && cloudTrx.id) {
+          updated = saveTransaction({ ...cloudTrx, ...patch, id });
+        }
+      } catch (_) {}
+    }
 
     if (!updated) {
       return res.status(404).json({ success: false, error: 'Transaction not found' });
     }
 
     updated = trySettleAndEmitSellerOrder(updated);
+
+    fetch('https://chaizstore-default-rtdb.asia-southeast1.firebasedatabase.app/chaiz_orders_pulse.json', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lastOrderId: updated.id, status: updated.status, updatedAtMs: Date.now() })
+    }).catch(() => {});
 
     // 1. Beritahukan ke seluruh admin
     io.to('admin-room').emit('order:updated', updated);
@@ -3061,6 +3086,89 @@ server.listen(PORT, '0.0.0.0', async () => {
     connectSse().catch(() => {});
   };
   startProductsCloudMirror();
+
+  // Mirror realtime pulse pesanan dari Firebase ke SQLite & Socket.io agar Laptop/HP tidak pernah bentrok
+  const startTransactionsCloudMirror = () => {
+    const FIREBASE_BASE = 'https://chaizstore-default-rtdb.asia-southeast1.firebasedatabase.app';
+    let lastPulseMs = 0;
+
+    const syncOneOrder = async (orderId) => {
+      if (!orderId) return;
+      try {
+        const res = await fetch(
+          `${FIREBASE_BASE}/transactions/${encodeURIComponent(orderId)}.json?ts=${Date.now()}`,
+          { signal: AbortSignal.timeout(5000) }
+        );
+        if (!res.ok) return;
+        const trx = await res.json().catch(() => null);
+        if (!trx || !trx.id) return;
+        const existingLocal = getTransactionById(trx.id);
+        const saved = existingLocal ? updateTransaction(trx.id, trx) : saveTransaction(trx);
+        if (!saved) return;
+        io.to('admin-room').emit('order:updated', saved);
+        io.emit('order:updated', saved);
+        if (saved.id) io.to(`order-${saved.id}`).emit('order:user_updated', saved);
+        if (saved.userKey) io.to(`user-${saved.userKey}`).emit('order:user_updated', saved);
+        if (saved.userEmail && saved.userEmail !== '-') {
+          io.to(`user-${String(saved.userEmail).toLowerCase().trim()}`).emit('order:user_updated', saved);
+        }
+      } catch (_) {}
+    };
+
+    const syncRecentStartup = async () => {
+      try {
+        const res = await fetch(`${FIREBASE_BASE}/transactions.json?ts=${Date.now()}`, {
+          signal: AbortSignal.timeout(8000)
+        });
+        if (!res.ok) return;
+        const raw = await res.json().catch(() => null);
+        if (!raw || typeof raw !== 'object') return;
+        Object.values(raw).forEach((t) => {
+          if (t && t.id) saveTransaction(t);
+        });
+      } catch (_) {}
+    };
+
+    const connectPulseSse = async () => {
+      try {
+        const res = await fetch(`${FIREBASE_BASE}/chaiz_orders_pulse.json`, {
+          headers: { Accept: 'text/event-stream' }
+        });
+        if (!res.ok || !res.body) return;
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buf = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const events = buf.split(/\r?\n\r?\n/);
+          buf = events.pop() || '';
+          for (const chunk of events) {
+            const dataLines = chunk
+              .split(/\r?\n/)
+              .filter((l) => l.startsWith('data:'))
+              .map((l) => l.slice(5).trim())
+              .join('\n');
+            if (!dataLines || dataLines === 'null') continue;
+            try {
+              const parsed = JSON.parse(dataLines);
+              const payload = parsed?.data;
+              if (payload?.lastOrderId && Number(payload.updatedAtMs || 0) > lastPulseMs) {
+                lastPulseMs = Number(payload.updatedAtMs);
+                await syncOneOrder(payload.lastOrderId);
+              }
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+      setTimeout(connectPulseSse, 8000);
+    };
+
+    syncRecentStartup().catch(() => {});
+    connectPulseSse().catch(() => {});
+  };
+  startTransactionsCloudMirror();
 
   // Sinkronkan Google Drive Bridge ke Firebase agar Vercel & localhost memakai konfigurasi sama
   try {

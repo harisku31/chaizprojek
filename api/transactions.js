@@ -68,9 +68,20 @@ async function fbWrite(path, method, payload) {
   });
 }
 
+async function emitOrderPulse(orderId, status) {
+  await fbWrite('chaiz_orders_pulse', 'PUT', {
+    lastOrderId: String(orderId || '').trim(),
+    status: String(status || 'updated').trim(),
+    updatedAtMs: Date.now()
+  }).catch(() => {});
+}
+
 async function syncTrxEverywhere(trxId, patchData, existingTrx = null) {
   const safeId = encodeURIComponent(String(trxId || '').trim());
-  const tasks = [fbWrite(`transactions/${safeId}`, 'PATCH', patchData)];
+  const tasks = [
+    fbWrite(`transactions/${safeId}`, 'PATCH', patchData),
+    emitOrderPulse(trxId, patchData.status || existingTrx?.status || 'updated')
+  ];
   const uKey = patchData.userKey || patchData.userId || existingTrx?.userKey || existingTrx?.userId;
   if (uKey) {
     const cleanKey = encodeURIComponent(String(uKey).toLowerCase().trim());
@@ -384,6 +395,13 @@ export default async function handler(req, res) {
 
     // 1. GET: Ambil Transaksi
     if (req.method === 'GET') {
+      if (orderIdParam && !sellerIdParam && !userKeyParam) {
+        const one = await fbGetJson(`transactions/${encodeURIComponent(orderIdParam)}`);
+        if (!one) {
+          return sendJson(res, 404, { success: false, error: 'Transaction not found' });
+        }
+        return sendJson(res, 200, { success: true, data: one });
+      }
       if (sellerIdParam || storeNameQuery) {
         const cleanSellerId = String(sellerIdParam || '').trim();
         const cleanStore = String(storeNameQuery || '').trim().toLowerCase();
@@ -583,23 +601,27 @@ export default async function handler(req, res) {
         status: body.status || 'processing'
       };
 
-      // Simpan ke node root transaksi Firebase
-      await fetch(`${FIREBASE_DB_URL}/transactions/${id}.json`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(trxData)
-      });
-
-      // Simpan ke node user privat jika ada
-      const uKey = trxData.userKey || trxData.userId;
-      if (uKey) {
-        const cleanKey = encodeURIComponent(String(uKey).toLowerCase().trim());
-        await fetch(`${FIREBASE_DB_URL}/user_transactions/${cleanKey}/${id}.json`, {
+      // Simpan ke node root & privat secara paralel
+      const writes = [
+        fetch(`${FIREBASE_DB_URL}/transactions/${encodeURIComponent(id)}.json`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(trxData)
-        });
+        }),
+        emitOrderPulse(id, trxData.status)
+      ];
+      const uKey = trxData.userKey || trxData.userId;
+      if (uKey) {
+        const cleanKey = encodeURIComponent(String(uKey).toLowerCase().trim());
+        writes.push(
+          fetch(`${FIREBASE_DB_URL}/user_transactions/${cleanKey}/${encodeURIComponent(id)}.json`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(trxData)
+          })
+        );
       }
+      await Promise.allSettled(writes);
 
       const settledTrx = await settleSellerSaleInFirebase(trxData);
       return sendJson(res, 201, { success: true, data: settledTrx });
@@ -608,39 +630,26 @@ export default async function handler(req, res) {
     // 3. PATCH / PUT: Update Transaksi
     if (req.method === 'PATCH' || req.method === 'PUT') {
       const body = await parseBody(req);
-      const id = orderIdParam || body.id;
+      const id = String(orderIdParam || body.id || '').trim();
       if (!id) {
         return sendJson(res, 400, { success: false, error: 'Transaction ID is required' });
       }
 
+      const existing = await fbGetJson(`transactions/${encodeURIComponent(id)}`);
       const patchData = {
         ...body,
         updatedAt: new Date().toISOString()
       };
 
-      await fetch(`${FIREBASE_DB_URL}/transactions/${id}.json`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(patchData)
-      });
-
-      const uKey = patchData.userKey || patchData.userId;
-      if (uKey) {
-        const cleanKey = encodeURIComponent(String(uKey).toLowerCase().trim());
-        await fetch(`${FIREBASE_DB_URL}/user_transactions/${cleanKey}/${id}.json`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(patchData)
-        });
-      }
-
-      return sendJson(res, 200, { success: true, data: patchData });
+      await syncTrxEverywhere(id, patchData, existing);
+      const mergedTrx = { ...(existing || {}), ...patchData, id };
+      return sendJson(res, 200, { success: true, data: mergedTrx, transaction: mergedTrx });
     }
 
     // 4. DELETE: Hapus Foto Bukti atau Transaksi
     if (req.method === 'DELETE') {
       const id = orderIdParam;
-      const isProofDelete = pathParts[3] === 'proof';
+      const isProofDelete = actionParam === 'proof' || pathParts[3] === 'proof';
 
       if (id && isProofDelete) {
         const existingRes = await fetch(`${FIREBASE_DB_URL}/transactions/${encodeURIComponent(id)}.json?ts=${Date.now()}`);

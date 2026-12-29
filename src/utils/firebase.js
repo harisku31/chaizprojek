@@ -248,7 +248,7 @@ export function listenToFirebase(path, callback, options = {}) {
 
   // Stream SSE untuk path kritis (transactions, deposits, products): 0 KB saat idle!
   const isCriticalStream = cleanPath === 'transactions' || cleanPath === 'deposits' || cleanPath === 'products';
-  const allowSse = isCriticalStream && !query && activeSseCount < 3;
+  const allowSse = isCriticalStream && !query && activeSseCount < 5;
 
   const connectSseStream = () => {
     if (isClosed || !allowSse || typeof EventSource === 'undefined') return;

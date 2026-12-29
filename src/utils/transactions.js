@@ -33,6 +33,124 @@ const CHANNEL_NAME = 'chaiz_admin_sync';
 const FIREBASE_PATH_TRX = 'transactions';
 const FIREBASE_PATH_USER_TRX = 'user_transactions';
 const FIREBASE_PATH_REVIEWS = 'customer_reviews';
+const FIREBASE_PATH_ORDERS_PULSE = 'chaiz_orders_pulse';
+
+let lastSeenOrdersPulseMs = 0;
+
+function mergeSingleTrxIntoLocalLists(trx) {
+  if (!trx || !trx.id) return getTransactions();
+  const transactions = getTransactions();
+  let found = false;
+  const nextList = transactions.map((t) => {
+    if (t && t.id === trx.id) {
+      found = true;
+      return { ...t, ...trx };
+    }
+    return t;
+  });
+  if (!found) {
+    nextList.unshift(trx);
+  }
+  saveTransactions(nextList, { broadcast: false });
+
+  const userKey =
+    trx.userKey ||
+    trx.userId ||
+    (trx.customerEmail && trx.customerEmail !== '-'
+      ? getUserKey({ email: trx.customerEmail, name: trx.customerName })
+      : null);
+  if (userKey) {
+    const userTrxList = getUserTransactions({ id: userKey, email: trx.customerEmail });
+    let foundU = false;
+    const nextUserList = userTrxList.map((t) => {
+      if (t && t.id === trx.id) {
+        foundU = true;
+        return { ...t, ...trx };
+      }
+      return t;
+    });
+    if (!foundU) nextUserList.unshift(trx);
+    saveUserTransactions({ id: userKey }, nextUserList, { broadcast: false });
+  }
+  return nextList;
+}
+
+async function emitOrdersPulse(orderId, status) {
+  try {
+    const nowMs = Date.now();
+    lastSeenOrdersPulseMs = Math.max(lastSeenOrdersPulseMs, nowMs);
+    await writeToFirebase(FIREBASE_PATH_ORDERS_PULSE, {
+      lastOrderId: String(orderId || '').trim(),
+      status: String(status || 'updated').trim(),
+      updatedAtMs: nowMs
+    });
+  } catch {}
+}
+
+async function syncOrderMutationToFirebase({ id, userKey, patchData, fullTrx }) {
+  const patchGlobal = async () => {
+    const res = await updateInFirebase(`${FIREBASE_PATH_TRX}/${id}`, patchData).catch(() => null);
+    if (!res || !res.success) {
+      await writeToFirebase(`${FIREBASE_PATH_TRX}/${id}`, fullTrx).catch(() => {});
+    }
+  };
+  const tasks = [patchGlobal(), emitOrdersPulse(id, patchData.status || fullTrx?.status || 'updated')];
+  if (userKey) {
+    tasks.push(
+      (async () => {
+        const resU = await updateInFirebase(`${FIREBASE_PATH_USER_TRX}/${userKey}/${id}`, patchData).catch(() => null);
+        if (!resU || !resU.success) {
+          await writeToFirebase(`${FIREBASE_PATH_USER_TRX}/${userKey}/${id}`, fullTrx).catch(() => {});
+        }
+      })()
+    );
+  }
+  await Promise.allSettled(tasks);
+}
+
+/**
+ * Tarik 1 pesanan spesifik dari Firebase & gabungkan ke state lokal secara instan (<50ms).
+ */
+export async function syncSingleTransactionFromCloud(orderId) {
+  if (!orderId) return null;
+  try {
+    const cloudTrx = await readFromFirebase(`${FIREBASE_PATH_TRX}/${orderId}`, { ttlMs: 0 });
+    if (cloudTrx && cloudTrx.id) {
+      const updatedList = mergeSingleTrxIntoLocalLists(cloudTrx);
+      broadcastSync('TRANSACTIONS_UPDATED', updatedList);
+      return { trx: cloudTrx, list: updatedList };
+    }
+  } catch {}
+  return null;
+}
+
+/**
+ * Cek sinyal ringan (~70 byte) untuk mendeteksi pesanan baru/selesai dari perangkat lain (HP <-> Laptop)
+ * tanpa mengunduh seluruh database transaksi & foto bukti berulang-ulang.
+ */
+export async function checkOrdersPulseAndSync() {
+  try {
+    const pulse = await readFromFirebase(FIREBASE_PATH_ORDERS_PULSE, { ttlMs: 0 });
+    if (!pulse || typeof pulse !== 'object' || !pulse.lastOrderId) {
+      return { changed: false };
+    }
+    const pulseMs = Number(pulse.updatedAtMs) || 0;
+    const localList = getTransactions();
+    const localHit = localList.find((t) => t && t.id === pulse.lastOrderId);
+    const localDiffers = !localHit || (pulse.status && localHit.status !== pulse.status);
+
+    if (pulseMs > lastSeenOrdersPulseMs || localDiffers) {
+      lastSeenOrdersPulseMs = Math.max(lastSeenOrdersPulseMs, pulseMs);
+      const single = await syncSingleTransactionFromCloud(pulse.lastOrderId);
+      if (single?.list) {
+        return { changed: true, trx: single.trx, list: single.list };
+      }
+      const fullList = await syncTransactionsFromCloud();
+      return { changed: true, list: fullList };
+    }
+  } catch {}
+  return { changed: false };
+}
 
 // Database awal transaksi harus KOSONG (0 demo order) agar riwayat akun baru benar-benar bersih & privat
 const INITIAL_TRANSACTIONS = [];
@@ -445,7 +563,23 @@ export function saveTransactions(transactions, options = { broadcast: true }) {
  * Tarik Data Transaksi Paling Segar dari Firebase Cloud (Admin)
  */
 export async function syncTransactionsFromCloud() {
-  // PRIORITAS 1: Tarik seluruh data dari database SQL jika aktif
+  // Ambil dari Firebase langsung (atau /api/transactions) agar selalu mendapat status paling mutakhir
+  try {
+    const cloudData = await readFromFirebase(FIREBASE_PATH_TRX, { ttlMs: 0 });
+    if (cloudData) {
+      const list = Array.isArray(cloudData)
+        ? cloudData.filter(Boolean)
+        : Object.values(cloudData).filter(Boolean);
+
+      const filtered = list.filter((t) => t && t.id !== 'TRX-20261003-CANVA1' && t.id !== 'TRX-20261003-NETFLIX2');
+      filtered.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+      saveTransactions(filtered, { broadcast: false });
+      return purgeExpiredProofs(filtered);
+    }
+  } catch (err) {
+    console.warn('Gagal sync transaksi dari Firebase:', err);
+  }
+
   try {
     const sqlAll = await fetchAllTransactionsFromSql();
     if (Array.isArray(sqlAll) && sqlAll.length > 0) {
@@ -454,37 +588,8 @@ export async function syncTransactionsFromCloud() {
       saveTransactions(filtered, { broadcast: false });
       return purgeExpiredProofs(filtered);
     }
-  } catch (sqlErr) {
-    // Fallback ke Firebase
-  }
+  } catch (sqlErr) {}
 
-  try {
-    const cloudData = await readFromFirebase(FIREBASE_PATH_TRX);
-    if (cloudData) {
-      const list = Array.isArray(cloudData)
-        ? cloudData.filter(Boolean)
-        : Object.values(cloudData).filter(Boolean);
-
-      const filtered = list.filter((t) => t && t.id !== 'TRX-20261003-CANVA1' && t.id !== 'TRX-20261003-NETFLIX2');
-      filtered.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
-      try {
-        localStorage.setItem(STORAGE_KEY_TRX, JSON.stringify(filtered));
-      } catch (storageErr) {
-        try {
-          const stripped = filtered.map((t) => ({
-            ...t,
-            proofUrl: t.proofUrl && t.proofUrl.length > 500 ? null : t.proofUrl
-          }));
-          localStorage.setItem(STORAGE_KEY_TRX, JSON.stringify(stripped));
-        } catch (innerErr) {
-          console.warn('LocalStorage quota exceeded in syncTransactionsFromCloud:', innerErr);
-        }
-      }
-      return filtered;
-    }
-  } catch (err) {
-    console.warn('Gagal sync transaksi dari cloud:', err);
-  }
   return getTransactions();
 }
 
@@ -676,9 +781,9 @@ export function createTransaction({
     saveUserTransactions({ id: computedUserKey }, updatedUserList);
   }
 
-  // 3. Simpan ke Firebase Realtime Database
-  // A. Node Admin Global: transactions/{id}
+  // 3. Simpan ke Firebase Realtime Database & sinyal pulse
   const fbMainWritePromise = writeToFirebase(`${FIREBASE_PATH_TRX}/${newTrx.id}`, newTrx);
+  emitOrdersPulse(newTrx.id, newTrx.status);
   // B. Node Privat Database User: user_transactions/{userKey}/{id}
   if (computedUserKey) {
     writeToFirebase(`${FIREBASE_PATH_USER_TRX}/${computedUserKey}/${newTrx.id}`, newTrx);
@@ -903,13 +1008,24 @@ export async function fulfillTransaction(id, credentials = {}, adminNote = '', f
   const transactions = getTransactions();
   let existing = transactions.find((trx) => trx.id === id) || fallbackOrder;
 
-  // Jika tidak ditemukan di localStorage maupun fallback, ambil dari cloud
-  if (!existing) {
-    try {
-      const fromCloud = await readFromFirebase(`${FIREBASE_PATH_TRX}/${id}`);
-      if (fromCloud) existing = fromCloud;
-    } catch (e) {}
-  }
+  // Cek kondisi cloud terbaru (maks 1.2 detik) untuk cegah bentrok antar HP & Laptop
+  try {
+    const cloudLatest = await Promise.race([
+      readFromFirebase(`${FIREBASE_PATH_TRX}/${id}`, { ttlMs: 0 }),
+      new Promise((resolve) => setTimeout(() => resolve(undefined), 1200))
+    ]);
+    if (cloudLatest && cloudLatest.id) {
+      if (cloudLatest.status === 'completed' && !extraMeta.allowOverwrite) {
+        mergeSingleTrxIntoLocalLists(cloudLatest);
+        broadcastSync('TRANSACTION_FULFILLED', {
+          updatedTrx: cloudLatest,
+          userKey: cloudLatest.userKey || cloudLatest.userId || null
+        });
+        return { ...cloudLatest, alreadyProcessedOnOtherDevice: true };
+      }
+      existing = { ...(existing || {}), ...cloudLatest };
+    }
+  } catch (e) {}
 
   const userKey =
     existing?.userKey ||
@@ -982,7 +1098,7 @@ export async function fulfillTransaction(id, credentials = {}, adminNote = '', f
     saveUserTransactions({ id: userKey }, updatedUserList, { broadcast: false });
   }
 
-  // 3. Sinkronisasi atomic ke Firebase Realtime Database
+  // 3. Sinkronisasi atomic paralel ke Firebase Global, User & Pulse (cegah lambat beruntun)
   const patchData = {
     status: 'completed',
     deliveryMethod,
@@ -994,45 +1110,20 @@ export async function fulfillTransaction(id, credentials = {}, adminNote = '', f
     isRead: false
   };
 
-  try {
-    const res = await updateInFirebase(`${FIREBASE_PATH_TRX}/${id}`, patchData);
-    if (!res || !res.success) {
-      await writeToFirebase(`${FIREBASE_PATH_TRX}/${id}`, updatedTrx);
-    }
-  } catch (patchErr) {
-    try {
-      await writeToFirebase(`${FIREBASE_PATH_TRX}/${id}`, updatedTrx);
-    } catch (writeErr) {
-      console.error('Gagal menulis ke Firebase global:', writeErr);
-    }
-  }
-
-  // Juga perbarui node privat database user di Firebase
-  if (userKey) {
-    try {
-      const resUser = await updateInFirebase(`${FIREBASE_PATH_USER_TRX}/${userKey}/${id}`, patchData);
-      if (!resUser || !resUser.success) {
-        await writeToFirebase(`${FIREBASE_PATH_USER_TRX}/${userKey}/${id}`, updatedTrx);
-      }
-    } catch (userPatchErr) {
-      try {
-        await writeToFirebase(`${FIREBASE_PATH_USER_TRX}/${userKey}/${id}`, updatedTrx);
-      } catch (err) {}
-    }
-  }
-
-  // 4. Sinkronisasi ke Database SQL (PHP + MySQL Backend) jika aktif
-  updateTransactionInSql({
-    id,
-    status: 'completed',
-    deliveryMethod,
-    productDuration: updatedTrx.productDuration,
-    warrantyPeriod: updatedTrx.warrantyPeriod,
-    credentials: updatedTrx.credentials,
-    adminNote: updatedTrx.adminNote,
-    processedAt: updatedTrx.processedAt,
-    isRead: false
-  }).catch(() => {});
+  await Promise.allSettled([
+    syncOrderMutationToFirebase({ id, userKey, patchData, fullTrx: updatedTrx }),
+    updateTransactionInSql({
+      id,
+      status: 'completed',
+      deliveryMethod,
+      productDuration: updatedTrx.productDuration,
+      warrantyPeriod: updatedTrx.warrantyPeriod,
+      credentials: updatedTrx.credentials,
+      adminNote: updatedTrx.adminNote,
+      processedAt: updatedTrx.processedAt,
+      isRead: false
+    }).catch(() => {})
+  ]);
 
   broadcastSync('TRANSACTION_FULFILLED', { updatedTrx, userKey });
   return updatedTrx;
@@ -1045,12 +1136,23 @@ export async function rejectTransaction(id, rejectReason = 'Pesanan tidak dapat 
   const transactions = getTransactions();
   let existing = transactions.find((trx) => trx.id === id) || fallbackOrder;
 
-  if (!existing) {
-    try {
-      const fromCloud = await readFromFirebase(`${FIREBASE_PATH_TRX}/${id}`);
-      if (fromCloud) existing = fromCloud;
-    } catch (e) {}
-  }
+  try {
+    const cloudLatest = await Promise.race([
+      readFromFirebase(`${FIREBASE_PATH_TRX}/${id}`, { ttlMs: 0 }),
+      new Promise((resolve) => setTimeout(() => resolve(undefined), 1200))
+    ]);
+    if (cloudLatest && cloudLatest.id) {
+      if (cloudLatest.status === 'completed' || cloudLatest.status === 'rejected') {
+        mergeSingleTrxIntoLocalLists(cloudLatest);
+        broadcastSync('TRANSACTION_REJECTED', {
+          updatedTrx: cloudLatest,
+          userKey: cloudLatest.userKey || cloudLatest.userId || null
+        });
+        return { ...cloudLatest, alreadyProcessedOnOtherDevice: true };
+      }
+      existing = { ...(existing || {}), ...cloudLatest };
+    }
+  } catch (e) {}
 
   const userKey =
     existing?.userKey ||
@@ -1104,7 +1206,7 @@ export async function rejectTransaction(id, rejectReason = 'Pesanan tidak dapat 
     saveUserTransactions({ id: userKey }, updatedUserList, { broadcast: false });
   }
 
-  // 3. Sinkronisasi atomic ke Firebase Realtime Database
+  // 3. Sinkronisasi atomic paralel ke Firebase & SQL
   const patchData = {
     status: 'rejected',
     rejectReason: updatedTrx.rejectReason,
@@ -1113,38 +1215,16 @@ export async function rejectTransaction(id, rejectReason = 'Pesanan tidak dapat 
     isRead: false
   };
 
-  try {
-    const res = await updateInFirebase(`${FIREBASE_PATH_TRX}/${id}`, patchData);
-    if (!res || !res.success) {
-      await writeToFirebase(`${FIREBASE_PATH_TRX}/${id}`, updatedTrx);
-    }
-  } catch (patchErr) {
-    try {
-      await writeToFirebase(`${FIREBASE_PATH_TRX}/${id}`, updatedTrx);
-    } catch (err) {}
-  }
-
-  if (userKey) {
-    try {
-      const resUser = await updateInFirebase(`${FIREBASE_PATH_USER_TRX}/${userKey}/${id}`, patchData);
-      if (!resUser || !resUser.success) {
-        await writeToFirebase(`${FIREBASE_PATH_USER_TRX}/${userKey}/${id}`, updatedTrx);
-      }
-    } catch (userPatchErr) {
-      try {
-        await writeToFirebase(`${FIREBASE_PATH_USER_TRX}/${userKey}/${id}`, updatedTrx);
-      } catch (err) {}
-    }
-  }
-
-  // 4. Sinkronisasi ke SQL
-  updateTransactionInSql({
-    id,
-    status: 'rejected',
-    adminNote: updatedTrx.adminNote,
-    rejectedAt: updatedTrx.rejectedAt,
-    isRead: false
-  }).catch(() => {});
+  await Promise.allSettled([
+    syncOrderMutationToFirebase({ id, userKey, patchData, fullTrx: updatedTrx }),
+    updateTransactionInSql({
+      id,
+      status: 'rejected',
+      adminNote: updatedTrx.adminNote,
+      rejectedAt: updatedTrx.rejectedAt,
+      isRead: false
+    }).catch(() => {})
+  ]);
 
   broadcastSync('TRANSACTION_REJECTED', { updatedTrx, userKey });
   return updatedTrx;
@@ -1220,12 +1300,7 @@ export async function refundOrderTransaction(
     isRead: false
   };
 
-  try {
-    await updateInFirebase(`${FIREBASE_PATH_TRX}/${id}`, patchData);
-    if (userKey) {
-      await updateInFirebase(`${FIREBASE_PATH_USER_TRX}/${userKey}/${id}`, patchData);
-    }
-  } catch {}
+  await syncOrderMutationToFirebase({ id, userKey, patchData, fullTrx: updatedTrx });
 
   broadcastSync('TRANSACTION_REJECTED', { updatedTrx, userKey });
   return {

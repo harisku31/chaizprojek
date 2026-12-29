@@ -63,6 +63,7 @@ import {
   clearAllTransactions,
   clearAdminOnlyTransactions,
   syncTransactionsFromCloud,
+  checkOrdersPulseAndSync,
   listenToAllTransactions,
   isSellerOrder
 } from '../utils/transactions';
@@ -1047,13 +1048,13 @@ export default function AdminApp() {
       setTick((t) => t + 1);
     }, 1000);
 
-    // Gentle fallback sync every 90s ONLY when needed (SSE/listeners already handle realtime updates)
+    // Sinkronisasi pulse ringan tiap 30 detik (70 byte) agar Laptop & HP selalu sama tanpa delay 7 menit
     const cloudPollInterval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
-      if (!isSocketConnected()) {
-        syncTransactionsFromCloud().then((fresh) => {
-          if (fresh && fresh.length > 0) {
-            const hasNew = fresh.some(
+      checkOrdersPulseAndSync()
+        .then((res) => {
+          if (res?.changed && Array.isArray(res.list) && res.list.length > 0) {
+            const hasNew = res.list.some(
               (o) =>
                 o &&
                 !isSellerOrder(o) &&
@@ -1069,17 +1070,17 @@ export default function AdminApp() {
                 'orders'
               );
             }
-            fresh.forEach((o) => knownOrderIdsRef.current.add(o.id));
-            setOrdersList(fresh);
+            res.list.forEach((o) => knownOrderIdsRef.current.add(o.id));
+            setOrdersList(res.list);
           }
-        });
-      }
+        })
+        .catch(() => {});
       syncRegisteredUsersFromCloud({ includeVisits: false }).then((fresh) => {
         if (fresh && fresh.length > 0) {
           setRegisteredUsers(fresh);
         }
       });
-    }, 90000);
+    }, 30000);
 
     // Realtime streaming Gudang Voucher dari Firebase + BroadcastChannel + CustomEvent
     const unsubscribeVouchers = listenToVouchers((liveVouchers) => {
@@ -1509,6 +1510,15 @@ export default function AdminApp() {
           }
         });
       }
+    } else if (activeAdminTab === 'orders') {
+      syncTransactionsFromCloud()
+        .then((fresh) => {
+          if (Array.isArray(fresh)) {
+            fresh.forEach((o) => o && knownOrderIdsRef.current.add(o.id));
+            setOrdersList(fresh);
+          }
+        })
+        .catch(() => {});
     } else if (activeAdminTab === 'gudang') {
       syncProductsFromCloud({ force: true })
         .then((res) => {
@@ -1572,6 +1582,33 @@ export default function AdminApp() {
 
     return () => clearInterval(timer);
   }, [activeAdminTab, isAdminLoggedIn, adminSession?.token, waBotState.status]);
+
+  // Sinkronkan pulse pesanan tiap 4 detik (70 byte) saat melihat Pesanan Masuk / Dashboard + saat app dibuka ulang
+  useEffect(() => {
+    if (!isAdminLoggedIn) return undefined;
+    if (activeAdminTab !== 'orders' && activeAdminTab !== 'dashboard') return undefined;
+
+    const runOrderPulseCheck = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      checkOrdersPulseAndSync()
+        .then((res) => {
+          if (res?.changed && Array.isArray(res.list)) {
+            res.list.forEach((o) => o && knownOrderIdsRef.current.add(o.id));
+            setOrdersList(res.list);
+          }
+        })
+        .catch(() => {});
+    };
+
+    const timer = setInterval(runOrderPulseCheck, 4000);
+    window.addEventListener('focus', runOrderPulseCheck);
+    document.addEventListener('visibilitychange', runOrderPulseCheck);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', runOrderPulseCheck);
+      document.removeEventListener('visibilitychange', runOrderPulseCheck);
+    };
+  }, [activeAdminTab, isAdminLoggedIn]);
 
   // Sinkronkan stok Gudang setiap 6 detik selagi Admin melihat tab Gudang Akun (agar Laptop & HP selalu serempak)
   useEffect(() => {
@@ -2770,9 +2807,21 @@ export default function AdminApp() {
         order
       );
 
+      if (fulfilled?.alreadyProcessedOnOtherDevice) {
+        setOrdersList((prev) =>
+          prev.map((o) => (o.id === order.id ? { ...o, ...fulfilled, status: 'completed' } : o))
+        );
+        showToast(
+          `ℹ️ Pesanan #${order.id} sudah selesai diproses di perangkat lain — status langsung disinkronkan!`,
+          'fa-circle-info text-info',
+          'info'
+        );
+        return;
+      }
+
       try {
         const prodIdentifier = order.productId || order.productName;
-        deductProductStock(prodIdentifier, order.qty || 1, order.customerEmail || null);
+        deductProductStock(prodIdentifier, order.qty || 1, order.customerEmail || null, order.id);
       } catch (e) {}
 
       recordUserActivity(
@@ -2944,6 +2993,19 @@ export default function AdminApp() {
         }
       );
 
+      if (fulfilled?.alreadyProcessedOnOtherDevice) {
+        setOrdersList((prev) =>
+          prev.map((o) => (o.id === selectedOrderForFulfill.id ? { ...o, ...fulfilled, status: 'completed' } : o))
+        );
+        setSelectedOrderForFulfill(null);
+        showToast(
+          `ℹ️ Pesanan #${selectedOrderForFulfill.id} barusan selesai diproses di perangkat lain — status langsung disinkronkan!`,
+          'fa-circle-info text-info',
+          'info'
+        );
+        return;
+      }
+
       // Kurangi stok produk secara realtime
       let stockResult = null;
       try {
@@ -2952,7 +3014,7 @@ export default function AdminApp() {
           selectedOrderForFulfill.productName;
         const qtyToDeduct = selectedOrderForFulfill.qty || 1;
         const sentEmail = fulfillAccount.trim() || null;
-        stockResult = deductProductStock(prodIdentifier, qtyToDeduct, sentEmail);
+        stockResult = deductProductStock(prodIdentifier, qtyToDeduct, sentEmail, selectedOrderForFulfill.id);
       } catch (errStock) {
         console.warn('Gagal memotong stok saat fulfillment:', errStock);
       }
