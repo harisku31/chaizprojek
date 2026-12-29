@@ -9,6 +9,7 @@ import {
   listenToFirebase
 } from './firebase.js';
 import { fetchProductsFromSql, mutateProductInSql } from './sqlApi.js';
+import { subscribeProductsSocket } from './socketClient.js';
 import {
   normalizeDeliveryMode,
   normalizeDurationUnit,
@@ -31,6 +32,8 @@ export {
 
 const DB_STORAGE_KEY = 'chaiz_products_database';
 const PENDING_MUTATIONS_KEY = 'chaiz_products_pending_mutations';
+const RECONCILED_V2_KEY = 'chaiz_products_v2_reconciled';
+const DEMO_SEED_ACC_IDS = new Set(['acc_canva_1', 'acc_gemini_1', 'acc_gemini_2']);
 const SYNC_CHANNEL_NAME = 'chaiz_products_sync';
 const FIREBASE_PATH_PRODUCTS = 'products';
 
@@ -38,9 +41,12 @@ let isCloudProductSyncing = false;
 let lastResumeSyncAt = 0;
 
 function getSavedAdminSessionToken() {
-  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return '';
+  if (typeof window === 'undefined') return '';
   try {
-    const raw = localStorage.getItem('chaiz_admin_session');
+    const raw =
+      (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('chaiz_admin_session')) ||
+      (typeof localStorage !== 'undefined' && localStorage.getItem('chaiz_admin_session')) ||
+      '';
     if (!raw) return '';
     const parsed = JSON.parse(raw);
     return String(parsed?.token || '').trim();
@@ -325,6 +331,47 @@ export async function syncProductsFromCloud({ force = false } = {}) {
 
     if (!rawCloud || rawCloud.length === 0) {
       return { ok: false, products: getDatabaseProducts() };
+    }
+
+    // Selamatkan restock lama di Admin Laptop (pre-v2) yang sempat tersimpan lokal saja sebelum fix ini
+    if (
+      typeof localStorage !== 'undefined' &&
+      !localStorage.getItem(RECONCILED_V2_KEY) &&
+      getSavedAdminSessionToken()
+    ) {
+      localStorage.setItem(RECONCILED_V2_KEY, '1');
+      try {
+        const localRaw = JSON.parse(localStorage.getItem(DB_STORAGE_KEY) || '[]');
+        const cloudMerged = mergeProductsWithCatalog(rawCloud);
+        if (Array.isArray(localRaw) && localRaw.length > 0) {
+          let rescuedAny = false;
+          for (const lp of localRaw) {
+            if (!lp || !lp.id) continue;
+            const cp = cloudMerged.find((c) => c && c.id === lp.id);
+            const localAccs = Array.isArray(lp.accounts) ? lp.accounts : [];
+            const cloudAccs = Array.isArray(cp?.accounts) ? cp.accounts : [];
+            if (cloudAccs.length === 0 && localAccs.length > 0) {
+              for (const acc of localAccs) {
+                if (acc && acc.id && !DEMO_SEED_ACC_IDS.has(acc.id)) {
+                  enqueuePendingMutation({
+                    action: 'add_account',
+                    productId: lp.id,
+                    account: acc
+                  });
+                  rescuedAny = true;
+                }
+              }
+            }
+          }
+          if (rescuedAny) {
+            await flushPendingProductMutations();
+            const refreshedAfterRescue = await fetchProductsFromSql().catch(() => null);
+            if (Array.isArray(refreshedAfterRescue) && refreshedAfterRescue.length > 0) {
+              rawCloud = refreshedAfterRescue;
+            }
+          }
+        }
+      } catch (_) {}
     }
 
     const merged = applyPendingMutationsOnCatalog(rawCloud);
@@ -1160,7 +1207,21 @@ export function initProductDatabaseFirebaseSync() {
     { pollIntervalMs: 30000 }
   );
 
-  // 3. Saat aplikasi HP (ChaizAdmin) / tab browser dibuka kembali, segarkan stok dari Cloud/API
+  // 3. Listener Realtime Socket.io server backend (0ms lintas Laptop, HP & Pembeli)
+  subscribeProductsSocket({
+    onProductsUpdated: (socketProducts) => {
+      if (!Array.isArray(socketProducts) || socketProducts.length === 0) return;
+      try {
+        const merged = applyPendingMutationsOnCatalog(socketProducts);
+        isCloudProductSyncing = true;
+        localStorage.setItem(DB_STORAGE_KEY, JSON.stringify(merged));
+        isCloudProductSyncing = false;
+        broadcastProductsUpdate(merged, 'CLOUD_SYNC', { via: 'socket' });
+      } catch (_) {}
+    }
+  });
+
+  // 4. Saat aplikasi HP (ChaizAdmin) / tab browser dibuka kembali, segarkan stok dari Cloud/API
   const handleAppResume = () => {
     if (typeof document !== 'undefined' && document.hidden) return;
     const now = Date.now();

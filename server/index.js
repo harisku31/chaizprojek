@@ -3014,6 +3014,54 @@ server.listen(PORT, '0.0.0.0', async () => {
     console.warn('⚠️ [WA Bot Init Warning]:', err?.message || err);
   });
 
+  // Mirror realtime perubahan products dari Firebase ke SQLite & seluruh klien Socket.io
+  const startProductsCloudMirror = () => {
+    const syncOnce = async () => {
+      try {
+        const res = await fetch(`${PRODUCTS_FIREBASE_URL}?ts=${Date.now()}`, {
+          signal: AbortSignal.timeout(6000)
+        });
+        if (!res.ok) return;
+        const raw = await res.json().catch(() => null);
+        if (!raw) return;
+        const merged = mergeProductsWithCatalog(raw);
+        if (merged.length > 0) {
+          saveAllProductsInDb(merged);
+          io.emit('products:updated', merged);
+        }
+      } catch (_) {}
+    };
+
+    const connectSse = async () => {
+      try {
+        const res = await fetch(PRODUCTS_FIREBASE_URL, {
+          headers: { Accept: 'text/event-stream' }
+        });
+        if (!res.ok || !res.body) return;
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buf = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const events = buf.split(/\r?\n\r?\n/);
+          buf = events.pop() || '';
+          for (const chunk of events) {
+            if (chunk.includes('data:') && !chunk.includes('data: null')) {
+              await syncOnce();
+              break;
+            }
+          }
+        }
+      } catch (_) {}
+      setTimeout(connectSse, 8000);
+    };
+    syncOnce().catch(() => {});
+    connectSse().catch(() => {});
+  };
+  startProductsCloudMirror();
+
   // Sinkronkan Google Drive Bridge ke Firebase agar Vercel & localhost memakai konfigurasi sama
   try {
     await pullGdriveBridgeFromFirebaseIfMissing();

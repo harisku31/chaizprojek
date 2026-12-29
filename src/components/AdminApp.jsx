@@ -1573,6 +1573,20 @@ export default function AdminApp() {
     return () => clearInterval(timer);
   }, [activeAdminTab, isAdminLoggedIn, adminSession?.token, waBotState.status]);
 
+  // Sinkronkan stok Gudang setiap 6 detik selagi Admin melihat tab Gudang Akun (agar Laptop & HP selalu serempak)
+  useEffect(() => {
+    if (!isAdminLoggedIn || activeAdminTab !== 'gudang') return undefined;
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      syncProductsFromCloud({ force: true })
+        .then((res) => {
+          if (Array.isArray(res?.products)) setProductsList(res.products);
+        })
+        .catch(() => {});
+    }, 6000);
+    return () => clearInterval(timer);
+  }, [activeAdminTab, isAdminLoggedIn]);
+
   // Sinkronkan toko seller & status Bot WA segera setelah admin masuk/terautentikasi
   useEffect(() => {
     if (!adminSession) return;

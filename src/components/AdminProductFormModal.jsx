@@ -432,13 +432,22 @@ export default function AdminProductFormModal({
         ? updateProductDetailsInDatabase(productToEdit.id, payload)
         : addCustomProductToDatabase(payload);
 
-      onShowToast?.(
-        isEditMode
-          ? `✅ Produk "${cleanName}" berhasil diperbarui!`
-          : `✅ Produk baru "${cleanName}" berhasil ditambahkan ke Gudang & Storefront!`,
-        'fa-circle-check',
-        'success'
-      );
+      const syncRes = await result?.cloudSyncPromise?.catch(() => ({ ok: false }));
+      if (syncRes && syncRes.ok === false) {
+        onShowToast?.(
+          `⚠️ Produk "${cleanName}" tersimpan lokal, tapi gagal upload ke Cloud. Klik Sync Gudang saat online!`,
+          'fa-triangle-exclamation text-warning',
+          'warning'
+        );
+      } else {
+        onShowToast?.(
+          isEditMode
+            ? `✅ Produk "${cleanName}" berhasil diperbarui & tersinkron ke Cloud!`
+            : `✅ Produk baru "${cleanName}" berhasil ditambahkan ke Gudang & Cloud!`,
+          'fa-circle-check',
+          'success'
+        );
+      }
       onSaved?.(result.product);
       onClose?.();
     } catch (err) {

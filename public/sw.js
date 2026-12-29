@@ -3,7 +3,7 @@
 // Enables offline resilience, instant native caching & app installability
 // ===================================================================
 
-const CACHE_NAME = 'chaizstore-pwa-v4';
+const CACHE_NAME = 'chaizstore-pwa-v5';
 const ASSETS_TO_CACHE = [
   '/',
   '/index.html',
@@ -71,8 +71,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  const fetchReq =
+    event.request.mode === 'navigate' || event.request.headers.get('accept')?.includes('text/html')
+      ? new Request(event.request, { cache: 'no-store' })
+      : event.request;
+
   event.respondWith(
-    fetch(event.request)
+    fetch(fetchReq)
       .then((networkResponse) => {
         // Cache hasil terbaru secara dinamis jika valid
         if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
