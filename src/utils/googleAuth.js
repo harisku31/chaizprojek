@@ -7,7 +7,7 @@ import { getUserKey } from './transactions';
 
 export const STORAGE_KEY_CLIENT_ID = 'chaiz_google_client_id';
 
-export const NEW_CLIENT_ID = '1996629502-0ces371120klqn6rgfhnvo1bhki54lsr.apps.googleusercontent.com';
+export const NEW_CLIENT_ID = '1996629502-v5pk2pjc138qkaqbgq2o9e6a0862ae3e.apps.googleusercontent.com';
 export const VERCEL_PRODUCTION_CLIENT_ID = NEW_CLIENT_ID;
 export const LOCALHOST_DEV_CLIENT_ID = NEW_CLIENT_ID;
 export const DEFAULT_OFFICIAL_CLIENT_ID = NEW_CLIENT_ID;
