@@ -2911,6 +2911,8 @@ app.post('/api/wa-bot/send', async (req, res) => {
       customerName,
       phone,
       message: req.body?.message || '',
+      receiptMeta: req.body?.receiptMeta || null,
+      fallbackMessage: req.body?.fallbackMessage || '',
       triggerSource
     });
     if (!result.success) {

@@ -426,6 +426,11 @@ export default function AdminWhatsAppBotTab({
                       <span>
                         <i className="fa-solid fa-tag"></i> {sourceLabel}
                         {job.orderId ? ` • #${job.orderId}` : ''}
+                        {job.hasReceiptImage && (
+                          <span className="wa-bot-outbox-img-pill">
+                            <i className="fa-solid fa-file-image"></i> Foto Nota
+                          </span>
+                        )}
                       </span>
                       <span>{formatDateTime(job.sentAt || job.createdAt)}</span>
                     </div>

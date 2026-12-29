@@ -8,7 +8,80 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
+import { Resvg } from '@resvg/resvg-js';
 import { normalizeIndonesianWaPhone } from '../src/utils/format.js';
+import { buildInvoiceReceiptMeta, buildInvoiceReceiptSvg } from '../src/utils/invoiceReceipt.js';
+
+let cachedLogoDataUrl = null;
+
+function getStoreLogoDataUrl() {
+  if (cachedLogoDataUrl !== null) return cachedLogoDataUrl;
+  const candidates = [
+    path.join(__dirname, '..', 'public', 'chaizz.png'),
+    path.join(__dirname, '..', 'chaizz.png'),
+    path.join(__dirname, '..', 'dist', 'chaizz.png')
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const buf = fs.readFileSync(candidate);
+        cachedLogoDataUrl = `data:image/png;base64,${buf.toString('base64')}`;
+        return cachedLogoDataUrl;
+      }
+    } catch (_) {}
+  }
+  cachedLogoDataUrl = '';
+  return '';
+}
+
+function sanitizeReceiptMeta(rawMeta = null, fallback = {}) {
+  if (!rawMeta || typeof rawMeta !== 'object') return null;
+  const clip = (v, max = 240) => String(v === null || v === undefined ? '' : v).trim().slice(0, max);
+  const orderId = clip(rawMeta.orderId || fallback.orderId, 80);
+  if (!orderId && !rawMeta.productName) return null;
+  return {
+    storeName: clip(rawMeta.storeName || 'UMKM JB Chaizstore', 80) || 'UMKM JB Chaizstore',
+    orderId: orderId || '-',
+    customerName: clip(rawMeta.customerName || fallback.customerName || 'Pelanggan ChaizStore', 120),
+    productName: clip(rawMeta.productName || 'Produk Digital', 160),
+    usernameLabel: clip(rawMeta.usernameLabel || 'Username', 48),
+    customerUsername: clip(rawMeta.customerUsername, 120),
+    customerEmail: clip(rawMeta.customerEmail, 160),
+    customerPhone: clip(rawMeta.customerPhone || fallback.phone, 40),
+    duration: clip(rawMeta.duration, 80),
+    warranty: clip(rawMeta.warranty, 120),
+    totalFormatted: clip(rawMeta.totalFormatted, 60),
+    dateFormatted: clip(rawMeta.dateFormatted, 80)
+  };
+}
+
+/**
+ * Merender Surat Nota Resmi UMKM JB Chaizstore menjadi Buffer PNG resolusi tinggi.
+ */
+export function renderInvoiceReceiptPngBuffer(receiptMeta = {}) {
+  const normalizedMeta = buildInvoiceReceiptMeta(
+    {
+      id: receiptMeta.orderId,
+      customerName: receiptMeta.customerName,
+      productName: receiptMeta.productName,
+      customerUsername: receiptMeta.customerUsername,
+      customerEmail: receiptMeta.customerEmail,
+      customerPhone: receiptMeta.customerPhone,
+      productDuration: receiptMeta.duration,
+      warrantyPeriod: receiptMeta.warranty
+    },
+    receiptMeta
+  );
+  const svg = buildInvoiceReceiptSvg(normalizedMeta, getStoreLogoDataUrl());
+  const resvg = new Resvg(svg, {
+    fitTo: { mode: 'width', value: 1200 },
+    font: {
+      loadSystemFonts: true,
+      defaultFontFamily: 'Segoe UI'
+    }
+  });
+  return Buffer.from(resvg.render().asPng());
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -83,7 +156,21 @@ function sanitizeOutboxForState(list) {
   return (Array.isArray(list) ? list : [])
     .filter(Boolean)
     .sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''))
-    .slice(0, 25);
+    .slice(0, 25)
+    .map((item) => ({
+      id: item.id,
+      orderId: item.orderId || '',
+      customerName: item.customerName || 'Pelanggan',
+      phone: item.phone || '',
+      cleanPhone: item.cleanPhone || '',
+      message: item.message || '',
+      triggerSource: item.triggerSource || 'web_fulfill',
+      status: item.status || 'queued',
+      hasReceiptImage: Boolean(item.hasReceiptImage || item.receiptMeta),
+      createdAt: item.createdAt || '',
+      sentAt: item.sentAt || null,
+      error: item.error || ''
+    }));
 }
 
 async function syncStateToCloudAndSocket() {
@@ -398,13 +485,37 @@ async function deliverSingleOutboxJob(job) {
       }
     } catch (_) {}
 
-    await waSock.sendMessage(targetJid, { text: String(job.message || '').trim() });
+    const captionText = String(job.message || '').trim();
+    const safeMeta = sanitizeReceiptMeta(job.receiptMeta, job);
+    let sentAsImage = false;
+
+    if (safeMeta) {
+      try {
+        const pngBuffer = renderInvoiceReceiptPngBuffer(safeMeta);
+        const safeFileId = String(job.orderId || job.id || 'nota').replace(/[^a-zA-Z0-9_-]/g, '');
+        await waSock.sendMessage(targetJid, {
+          image: pngBuffer,
+          mimetype: 'image/png',
+          fileName: `Surat_Nota_${safeFileId || 'ChaizStore'}.png`,
+          caption: captionText
+        });
+        sentAsImage = true;
+      } catch (imgErr) {
+        console.warn('[WA BOT] Gagal kirim foto Surat Nota, mencoba fallback teks:', imgErr?.message || imgErr);
+      }
+    }
+
+    if (!sentAsImage) {
+      const textBody = String(job.fallbackMessage || captionText).trim();
+      await waSock.sendMessage(targetJid, { text: textBody });
+    }
 
     botState.sentCount = (Number(botState.sentCount) || 0) + 1;
     const sentJob = {
       ...job,
       phone: norm.display08,
       cleanPhone: norm.intl62,
+      hasReceiptImage: sentAsImage,
       status: 'sent',
       sentAt: new Date().toISOString(),
       error: ''
@@ -440,6 +551,8 @@ export async function enqueueOrSendWhatsappReceipt({
   customerName = 'Pelanggan',
   phone = '',
   message = '',
+  receiptMeta = null,
+  fallbackMessage = '',
   triggerSource = 'web_fulfill'
 } = {}) {
   const norm = normalizeIndonesianWaPhone(phone);
@@ -454,6 +567,13 @@ export async function enqueueOrSendWhatsappReceipt({
     return { success: false, error: 'Isi pesan struk tidak boleh kosong.' };
   }
 
+  const cleanMeta = sanitizeReceiptMeta(receiptMeta, {
+    orderId,
+    customerName,
+    phone: norm.display08
+  });
+  const cleanFallback = String(fallbackMessage || '').trim().slice(0, 4096);
+
   const jobId = `wa_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const job = {
     id: jobId,
@@ -462,6 +582,8 @@ export async function enqueueOrSendWhatsappReceipt({
     phone: norm.display08,
     cleanPhone: norm.intl62,
     message: cleanMsg,
+    ...(cleanMeta ? { receiptMeta: cleanMeta, hasReceiptImage: true } : {}),
+    ...(cleanFallback ? { fallbackMessage: cleanFallback } : {}),
     triggerSource,
     status: 'queued',
     createdAt: new Date().toISOString(),

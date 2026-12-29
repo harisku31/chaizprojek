@@ -1231,6 +1231,25 @@ export default async function handler(req, res) {
       if (!cleanMessage) {
         return sendJson(res, 400, { success: false, error: 'Isi struk pesan WhatsApp tidak boleh kosong.' });
       }
+      const rawMeta = body?.receiptMeta && typeof body.receiptMeta === 'object' ? body.receiptMeta : null;
+      const clipMeta = (v, max = 240) => String(v === null || v === undefined ? '' : v).trim().slice(0, max);
+      const cleanMeta = rawMeta
+        ? {
+            storeName: clipMeta(rawMeta.storeName || 'UMKM JB Chaizstore', 80) || 'UMKM JB Chaizstore',
+            orderId: clipMeta(rawMeta.orderId || orderId, 80) || '-',
+            customerName: clipMeta(rawMeta.customerName || customerName, 120),
+            productName: clipMeta(rawMeta.productName || 'Produk Digital', 160),
+            usernameLabel: clipMeta(rawMeta.usernameLabel || 'Username', 48),
+            customerUsername: clipMeta(rawMeta.customerUsername, 120),
+            customerEmail: clipMeta(rawMeta.customerEmail, 160),
+            customerPhone: clipMeta(rawMeta.customerPhone || norm.display08, 40),
+            duration: clipMeta(rawMeta.duration, 80),
+            warranty: clipMeta(rawMeta.warranty, 120),
+            totalFormatted: clipMeta(rawMeta.totalFormatted, 60),
+            dateFormatted: clipMeta(rawMeta.dateFormatted, 80)
+          }
+        : null;
+      const cleanFallback = String(body?.fallbackMessage || '').trim().slice(0, 4096);
 
       const jobId = `wa_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
       const job = {
@@ -1240,6 +1259,8 @@ export default async function handler(req, res) {
         phone: norm.display08,
         cleanPhone: norm.intl62,
         message: cleanMessage,
+        ...(cleanMeta ? { receiptMeta: cleanMeta, hasReceiptImage: true } : {}),
+        ...(cleanFallback ? { fallbackMessage: cleanFallback } : {}),
         triggerSource,
         status: 'queued',
         createdAt: new Date().toISOString(),

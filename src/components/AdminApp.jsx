@@ -100,7 +100,8 @@ import {
   rejectAdminPasswordReset,
   listenToPasswordResetUpdates
 } from '../utils/passwordReset';
-import { compressImageFile, formatRupiah, resolveProductImageSrc, formatWhatsAppFulfillMessage, normalizeIndonesianWaPhone } from '../utils/format';
+import { compressImageFile, formatRupiah, resolveProductImageSrc, formatWhatsAppFulfillMessage, formatWhatsAppReceiptCaption, normalizeIndonesianWaPhone } from '../utils/format';
+import { buildInvoiceReceiptMeta, buildInvoiceReceiptSvgDataUrl } from '../utils/invoiceReceipt';
 import { playAdminOrderSound, playUserSuccessSound, isSoundEnabled, setSoundEnabled, unlockAudio, isAudioContextUnlocked } from '../utils/audioNotification';
 import { subscribeAdminSocket, isSocketConnected } from '../utils/socketClient';
 import {
@@ -474,6 +475,27 @@ export default function AdminApp() {
   const [isWaBotActivating, setIsWaBotActivating] = useState(false);
   const [isWaBotDisconnecting, setIsWaBotDisconnecting] = useState(false);
   const prevWaBotStatusRef = React.useRef('offline');
+  const [invoiceLogoDataUrl, setInvoiceLogoDataUrl] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    fetch('/chaizz.png')
+      .then((res) => (res.ok ? res.blob() : null))
+      .then((blob) => {
+        if (!blob || !active) return;
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          if (active && typeof reader.result === 'string') {
+            setInvoiceLogoDataUrl(reader.result);
+          }
+        };
+        reader.readAsDataURL(blob);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const activeAdminTabRef = React.useRef(activeAdminTab);
   const selectedChatOrderIdRef = React.useRef(selectedChatOrderId);
@@ -2878,25 +2900,62 @@ export default function AdminApp() {
     }
   };
 
+  const buildCurrentFulfillPayloadData = (order) => ({
+    account: fulfillAccount,
+    password: fulfillPassword,
+    username: fulfillUsername,
+    profile: fulfillProfile,
+    pin: fulfillPin,
+    duration: fulfillDuration,
+    warranty: fulfillWarranty,
+    code: fulfillCode,
+    email: order?.customerEmail || order?.userEmail || order?.email || fulfillAccount,
+    phone: fulfillCustomerPhone || order?.customerPhone || order?.phone || order?.wa,
+    adminProofUrl: fulfillProofPhoto?.dataUrl || null
+  });
+
   const buildCurrentFulfillWaMessage = (order) =>
-    formatWhatsAppFulfillMessage(
-      order,
-      fulfillMode,
-      {
-        account: fulfillAccount,
-        password: fulfillPassword,
-        username: fulfillUsername,
-        profile: fulfillProfile,
-        pin: fulfillPin,
-        duration: fulfillDuration,
-        warranty: fulfillWarranty,
-        code: fulfillCode,
-        email: order.customerEmail || order.userEmail || order.email || fulfillAccount,
-        phone: fulfillCustomerPhone || order.customerPhone || order.phone || order.wa,
-        adminProofUrl: fulfillProofPhoto?.dataUrl || null
-      },
-      fulfillAdminNote
-    );
+    formatWhatsAppFulfillMessage(order, fulfillMode, buildCurrentFulfillPayloadData(order), fulfillAdminNote);
+
+  const buildCurrentFulfillWaCaption = (order) =>
+    formatWhatsAppReceiptCaption(order, fulfillMode, buildCurrentFulfillPayloadData(order), fulfillAdminNote);
+
+  const buildCurrentReceiptMeta = (order) =>
+    buildInvoiceReceiptMeta(order, buildCurrentFulfillPayloadData(order));
+
+  const handleDownloadInvoicePng = async (meta) => {
+    if (!meta) return;
+    try {
+      const svgUrl = buildInvoiceReceiptSvgDataUrl(meta, invoiceLogoDataUrl);
+      const img = new Image();
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = reject;
+        img.src = svgUrl;
+      });
+      const outWidth = 1200;
+      const ratio = img.naturalHeight && img.naturalWidth ? img.naturalHeight / img.naturalWidth : 1.05;
+      const outHeight = Math.round(outWidth * ratio);
+      const canvas = document.createElement('canvas');
+      canvas.width = outWidth;
+      canvas.height = outHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillRect(0, 0, outWidth, outHeight);
+      ctx.drawImage(img, 0, 0, outWidth, outHeight);
+      const pngUrl = canvas.toDataURL('image/png');
+      const safeOrderId = String(meta.orderId || 'ChaizStore').replace(/[^a-zA-Z0-9_-]/g, '');
+      const link = document.createElement('a');
+      link.href = pngUrl;
+      link.download = `Surat_Nota_${safeOrderId || 'ChaizStore'}.png`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      showToast('Foto Surat Nota UMKM JB Chaizstore (PNG) berhasil diunduh!', 'fa-file-image', 'success');
+    } catch (_) {
+      showToast('Gagal mengonversi foto Surat Nota PNG.', 'fa-triangle-exclamation', 'warning');
+    }
+  };
 
   const handleFulfillSubmit = async (e, sendViaWhatsApp = false) => {
     if (e && e.preventDefault) e.preventDefault();
@@ -3056,7 +3115,9 @@ export default function AdminApp() {
         const targetPhone = fulfillCustomerPhone || selectedOrderForFulfill.customerPhone || '';
         const normTarget = normalizeIndonesianWaPhone(targetPhone);
         if (normTarget.isValid) {
-          const autoReceiptMsg = buildCurrentFulfillWaMessage(selectedOrderForFulfill);
+          const autoReceiptMeta = buildCurrentReceiptMeta(selectedOrderForFulfill);
+          const autoReceiptCaption = buildCurrentFulfillWaCaption(selectedOrderForFulfill);
+          const autoFallbackMsg = buildCurrentFulfillWaMessage(selectedOrderForFulfill);
           const targetId = selectedOrderForFulfill.id;
           const targetName = selectedOrderForFulfill.customerName || 'Pelanggan';
           sendWaBotReceiptViaSql(
@@ -3064,7 +3125,9 @@ export default function AdminApp() {
               orderId: targetId,
               customerName: targetName,
               phone: normTarget.display08,
-              message: autoReceiptMsg,
+              message: autoReceiptCaption,
+              receiptMeta: autoReceiptMeta,
+              fallbackMessage: autoFallbackMsg,
               triggerSource: 'web_fulfill'
             },
             adminSession?.token || ''
@@ -3074,13 +3137,13 @@ export default function AdminApp() {
                 setWaBotOutbox((prev) => [botRes.data, ...prev.filter((x) => x && x.id !== botRes.data.id)].slice(0, 25));
                 if (botRes.data.status === 'sent') {
                   showToast(
-                    `Pesanan #${targetId} diproses di Web & Struk Otomatis terkirim ke WhatsApp ${normTarget.display08}!${stockNote}`,
+                    `Pesanan #${targetId} diproses di Web & Foto Surat Nota terkirim ke WhatsApp ${normTarget.display08}!${stockNote}`,
                     'fa-brands fa-whatsapp text-success',
                     'success'
                   );
                 } else {
                   showToast(
-                    `Pesanan #${targetId} diproses di Web! Struk Otomatis masuk antrean Bot WA.${stockNote}`,
+                    `Pesanan #${targetId} diproses di Web! Foto Surat Nota masuk antrean Bot WA.${stockNote}`,
                     'fa-circle-check text-success',
                     'success'
                   );
@@ -9661,22 +9724,32 @@ export default function AdminApp() {
             }}
             onSendTestReceipt={async (phone08) => {
               const testId = `TEST-${Date.now().toString().slice(-5)}`;
-              const testMsg = [
-                `Halo kak *${adminSession?.adminName || 'Admin'}*, salam dari *ChaizStore* ✨`,
-                ``,
-                `🧾 *TES STRUK OTOMATIS BOT WHATSAPP*`,
-                `• *ID Uji:* #${testId}`,
-                `• *Status Bot:* Aktif 24 Jam ✅`,
-                `• *Pengirim:* ${waBotState.botName || 'ChaizStore Official Bot'}`,
-                ``,
-                `Struk otomatis untuk pesanan *Proses di Web Saja* & *Instant Auto* siap terkirim ke pelanggan! 🚀`
-              ].join('\n');
+              const testOrderStub = {
+                id: testId,
+                customerName: adminSession?.adminName || 'Admin ChaizStore',
+                productName: 'Tes Surat Nota Resmi Bot WA',
+                customerUsername: adminSession?.username || 'admin_chaizstore',
+                customerEmail: 'admin@chaizstore.online',
+                customerPhone: phone08,
+                productDuration: 'Aktif 24 Jam',
+                warrantyPeriod: 'Garansi Resmi ChaizStore (100%)'
+              };
+              const testCredStub = {
+                account: 'admin@chaizstore.online',
+                phone: phone08
+              };
+              const testAdminNote = `Tes otomatis Surat Nota Resmi UMKM JB Chaizstore dari Bot ${waBotState.botName || 'ChaizStore Official Bot'} (Status: Aktif 24 Jam).`;
+              const testMeta = buildInvoiceReceiptMeta(testOrderStub, testCredStub);
+              const testMsg = formatWhatsAppReceiptCaption(testOrderStub, 'premium_account', testCredStub, testAdminNote);
+              const testFallbackMsg = formatWhatsAppFulfillMessage(testOrderStub, 'premium_account', testCredStub, testAdminNote);
               const res = await sendWaBotReceiptViaSql(
                 {
                   orderId: testId,
                   customerName: adminSession?.adminName || 'Admin Tes',
                   phone: phone08,
                   message: testMsg,
+                  receiptMeta: testMeta,
+                  fallbackMessage: testFallbackMsg,
                   triggerSource: 'bot_test'
                 },
                 adminSession?.token || ''
@@ -12683,24 +12756,54 @@ export default function AdminApp() {
                   </div>
 
                   {/* Live Preview Box */}
-                  <div className="fulfill-wa-preview-card">
-                    <div className="fulfill-wa-preview-header">
-                      <span className="fulfill-wa-preview-badge">
-                        <i className="fa-solid fa-eye"></i> Live Preview Pesan WhatsApp Pelanggan
-                      </span>
-                      <span style={{ fontSize: '11px', color: '#64748b' }}>
-                        Field kosong otomatis tidak dimasukkan
-                      </span>
-                    </div>
-                    <div className="fulfill-wa-preview-bubble">
-                      {renderFormattedWaPreview(buildCurrentFulfillWaMessage(selectedOrderForFulfill))}
-                    </div>
-                    <div className="fulfill-wa-rule-notice">
-                      <i className="fa-solid fa-circle-check" style={{ marginTop: '2px' }}></i>
-                      <span>
-                        <strong>Aturan Otomatis:</strong> Kolom yang kosong (Nama Gmail, Password, Profil, Code PIN, atau Voucer) secara otomatis <em>tidak akan disertakan</em> di pesan WhatsApp. Hanya bagian yang Anda isi yang akan dikirim ke chat WhatsApp pelanggan.
-                      </span>
-                    </div>
+                  {(() => {
+                    const previewMeta = buildCurrentReceiptMeta(selectedOrderForFulfill);
+                    const previewImgSrc = buildInvoiceReceiptSvgDataUrl(previewMeta, invoiceLogoDataUrl);
+                    const previewCaption = buildCurrentFulfillWaCaption(selectedOrderForFulfill);
+                    return (
+                      <div className="fulfill-wa-preview-card">
+                        <div className="fulfill-wa-preview-header">
+                          <span className="fulfill-wa-preview-badge">
+                            <i className="fa-solid fa-eye"></i> Live Preview Foto Nota &amp; Pesan WA
+                          </span>
+                          <span style={{ fontSize: '11px', color: '#64748b' }}>
+                            Field kosong otomatis tidak dimasukkan
+                          </span>
+                        </div>
+
+                        <div className="fulfill-invoice-preview-box">
+                          <div className="fulfill-invoice-preview-topbar">
+                            <span>
+                              <i className="fa-solid fa-file-invoice"></i> Surat Nota Resmi (UMKM JB Chaizstore)
+                            </span>
+                            <button
+                              type="button"
+                              className="btn-download-invoice-png"
+                              onClick={() => handleDownloadInvoicePng(previewMeta)}
+                              title="Unduh gambar Surat Nota (PNG) untuk kirim manual"
+                            >
+                              <i className="fa-solid fa-download"></i> Unduh Foto Nota
+                            </button>
+                          </div>
+                          <img
+                            src={previewImgSrc}
+                            alt="Preview Surat Nota Resmi UMKM JB Chaizstore"
+                            className="fulfill-invoice-preview-img"
+                          />
+                        </div>
+
+                        <div className="fulfill-wa-caption-label">
+                          <i className="fa-solid fa-comment-dots"></i> Caption Pesan WhatsApp (Terkirim Bersama Foto Nota)
+                        </div>
+                        <div className="fulfill-wa-preview-bubble">
+                          {renderFormattedWaPreview(previewCaption)}
+                        </div>
+                        <div className="fulfill-wa-rule-notice">
+                          <i className="fa-solid fa-circle-check" style={{ marginTop: '2px' }}></i>
+                          <span>
+                            <strong>Struk Foto Otomatis:</strong> Saat memilih <em>Proses di Web Saja</em> atau pesanan <em>Instant</em>, Bot WA otomatis mengirim <strong>Foto Surat Nota UMKM JB Chaizstore</strong> di atas beserta <strong>Caption bersih</strong> (Data Akun &amp; Catatan Admin).
+                          </span>
+                        </div>
 
                     {/* TOMBOL UTAMA: LANGSUNG KIRIM KE WA PELANGGAN */}
                     <div className="fulfill-wa-direct-action-card">
@@ -12726,6 +12829,8 @@ export default function AdminApp() {
                       </button>
                     </div>
                   </div>
+                    );
+                  })()}
                 </div>
               </div>
 
