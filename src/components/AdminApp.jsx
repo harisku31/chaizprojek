@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { listenToFirebase } from '../utils/firebase';
 import {
   getRegisteredUsers,
   saveRegisteredUsers,
@@ -96,7 +97,7 @@ import {
   rejectAdminPasswordReset,
   listenToPasswordResetUpdates
 } from '../utils/passwordReset';
-import { compressImageFile, formatRupiah, resolveProductImageSrc, formatWhatsAppFulfillMessage } from '../utils/format';
+import { compressImageFile, formatRupiah, resolveProductImageSrc, formatWhatsAppFulfillMessage, normalizeIndonesianWaPhone } from '../utils/format';
 import { playAdminOrderSound, playUserSuccessSound, isSoundEnabled, setSoundEnabled, unlockAudio, isAudioContextUnlocked } from '../utils/audioNotification';
 import { subscribeAdminSocket, isSocketConnected } from '../utils/socketClient';
 import {
@@ -107,7 +108,11 @@ import {
   changeAdminPasswordViaSql,
   changeAdminPinViaSql,
   adminLogoutViaSql,
-  fetchAdminChatThreads
+  fetchAdminChatThreads,
+  fetchWaBotStatusViaSql,
+  activateWaBotViaSql,
+  disconnectWaBotViaSql,
+  sendWaBotReceiptViaSql
 } from '../utils/sqlApi';
 import {
   getStoredVouchers,
@@ -140,6 +145,7 @@ import AdminDepositSellerPanel from './AdminDepositSellerPanel';
 import AdminSellerTokoTab from './AdminSellerTokoTab';
 import InstallAdminAppModal from './InstallAdminAppModal';
 import AdminProductFormModal from './AdminProductFormModal';
+import AdminWhatsAppBotTab from './AdminWhatsAppBotTab';
 import { getAccountVerificationBadgeInfo } from '../utils/userAuth';
 
 // Helper: Bersihkan nomor HP untuk format WhatsApp internasional (62xxxx)
@@ -200,6 +206,7 @@ const ADMIN_VALID_TABS = new Set([
   'deposits',
   'sellers',
   'vouchers',
+  'wa_bot',
   'analytics',
   'backup'
 ]);
@@ -446,6 +453,25 @@ export default function AdminApp() {
     lastCleanedCount: 0
   });
   const [selectedChatOrderId, setSelectedChatOrderId] = useState(null);
+
+  // WhatsApp Bot 24 Jam (Login WhatsApp & Struk Otomatis)
+  const [waBotState, setWaBotState] = useState({
+    status: 'offline',
+    botName: 'ChaizStore Official Bot',
+    botPhone: '',
+    connectedJid: '',
+    connectedNumber: '',
+    qrDataUrl: '',
+    active24h: false,
+    sentCount: 0,
+    isWorkerOnline: false,
+    errorMessage: ''
+  });
+  const [waBotOutbox, setWaBotOutbox] = useState([]);
+  const [isWaBotActivating, setIsWaBotActivating] = useState(false);
+  const [isWaBotDisconnecting, setIsWaBotDisconnecting] = useState(false);
+  const prevWaBotStatusRef = React.useRef('offline');
+
   const activeAdminTabRef = React.useRef(activeAdminTab);
   const selectedChatOrderIdRef = React.useRef(selectedChatOrderId);
 
@@ -1110,6 +1136,46 @@ export default function AdminApp() {
       setPasswordResetRequests(getLocalPasswordResetRequests());
     });
 
+    // Realtime streaming WhatsApp Bot state & outbox dari Firebase Cloud Relay
+    const unsubscribeWaBotFirebase = listenToFirebase(
+      'chaiz_wa_bot',
+      (cloudSnap) => {
+        if (!cloudSnap || typeof cloudSnap !== 'object') return;
+        const rawSt = cloudSnap.state;
+        if (rawSt && typeof rawSt === 'object') {
+          const hbMs = Date.parse(rawSt.lastHeartbeatAt || '');
+          const isOnline =
+            Boolean(rawSt.isWorkerOnline) && (!isNaN(hbMs) ? Date.now() - hbMs <= 120000 : true);
+          const nextStatus = isOnline ? (rawSt.status || 'offline') : 'offline';
+          const normalized = {
+            ...rawSt,
+            status: nextStatus,
+            active24h: isOnline && nextStatus === 'connected' && Boolean(rawSt.active24h),
+            qrDataUrl: isOnline && nextStatus === 'waiting_qr' ? (rawSt.qrDataUrl || '') : '',
+            isWorkerOnline: isOnline
+          };
+          if (prevWaBotStatusRef.current !== 'connected' && normalized.status === 'connected') {
+            playUserSuccessSound();
+            showToast(
+              '✅ Bot WhatsApp tersambung! Status: Aktif 24 Jam (Struk Otomatis menyala).',
+              'fa-circle-check text-success',
+              'success'
+            );
+          }
+          prevWaBotStatusRef.current = normalized.status;
+          setWaBotState(normalized);
+        }
+        if (cloudSnap.outbox && typeof cloudSnap.outbox === 'object') {
+          const outList = Object.values(cloudSnap.outbox)
+            .filter(Boolean)
+            .sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''))
+            .slice(0, 25);
+          setWaBotOutbox(outList);
+        }
+      },
+      { ttlMs: 1500, pollIntervalMs: 18000 }
+    );
+
     // Check initial dedicated server health
     checkSqlBackendHealth().then((healthy) => {
       setIsServerOnline(healthy);
@@ -1300,6 +1366,25 @@ export default function AdminApp() {
             if (Array.isArray(list)) setPasswordResetRequests(list);
           })
           .catch(() => setPasswordResetRequests(getLocalPasswordResetRequests()));
+      },
+      onWaBotStatus: (payload) => {
+        if (!payload) return;
+        const st = payload.state;
+        if (st && typeof st === 'object') {
+          if (prevWaBotStatusRef.current !== 'connected' && st.status === 'connected') {
+            playUserSuccessSound();
+            showToast(
+              '✅ Bot WhatsApp tersambung! Status: Aktif 24 Jam (Struk Otomatis menyala).',
+              'fa-circle-check text-success',
+              'success'
+            );
+          }
+          prevWaBotStatusRef.current = st.status || 'offline';
+          setWaBotState(st);
+        }
+        if (Array.isArray(payload.outbox)) {
+          setWaBotOutbox(payload.outbox);
+        }
       }
     });
 
@@ -1311,6 +1396,7 @@ export default function AdminApp() {
       if (unsubscribeSellers) unsubscribeSellers();
       if (unsubscribeSellerWithdrawals) unsubscribeSellerWithdrawals();
       if (unsubscribePasswordResets) unsubscribePasswordResets();
+      if (unsubscribeWaBotFirebase) unsubscribeWaBotFirebase();
       if (unsubscribeVouchers) unsubscribeVouchers();
       window.removeEventListener('storage', handleStorageChange);
       window.removeEventListener('chaiz_trx_updated', handleCustomTrx);
@@ -1395,6 +1481,16 @@ export default function AdminApp() {
           if (Array.isArray(fresh)) setBackupsList(fresh);
         })
         .catch(() => {});
+    } else if (activeAdminTab === 'wa_bot') {
+      if (adminSession?.token) {
+        fetchWaBotStatusViaSql(adminSession.token).then((res) => {
+          if (res?.success && res?.data?.state) {
+            prevWaBotStatusRef.current = res.data.state.status || 'offline';
+            setWaBotState(res.data.state);
+            if (Array.isArray(res.data.outbox)) setWaBotOutbox(res.data.outbox);
+          }
+        });
+      }
     } else if (activeAdminTab === 'chat') {
       refreshChatThreads();
     } else if (activeAdminTab === 'deposits' || activeAdminTab === 'sellers') {
@@ -1423,9 +1519,49 @@ export default function AdminApp() {
     }
   }, [activeAdminTab, isAdminLoggedIn]);
 
-  // Sinkronkan toko seller & pencairan segera setelah admin masuk/terautentikasi
+  // Polling cepat 2 detik KHUSUS saat menunggu QR / proses pairing di menu Login WhatsApp
+  useEffect(() => {
+    if (!isAdminLoggedIn || !adminSession?.token) return undefined;
+    if (activeAdminTab !== 'wa_bot') return undefined;
+    if (waBotState.status !== 'connecting' && waBotState.status !== 'waiting_qr') return undefined;
+
+    const timer = setInterval(() => {
+      fetchWaBotStatusViaSql(adminSession.token)
+        .then((res) => {
+          if (!res?.success || !res?.data?.state) return;
+          const nextSt = res.data.state;
+          if (prevWaBotStatusRef.current !== 'connected' && nextSt.status === 'connected') {
+            playUserSuccessSound();
+            showToast(
+              '✅ Bot WhatsApp tersambung! Status: Aktif 24 Jam (Struk Otomatis menyala).',
+              'fa-circle-check text-success',
+              'success'
+            );
+          }
+          prevWaBotStatusRef.current = nextSt.status || 'offline';
+          setWaBotState(nextSt);
+          if (Array.isArray(res.data.outbox)) setWaBotOutbox(res.data.outbox);
+        })
+        .catch(() => {});
+    }, 2000);
+
+    return () => clearInterval(timer);
+  }, [activeAdminTab, isAdminLoggedIn, adminSession?.token, waBotState.status]);
+
+  // Sinkronkan toko seller & status Bot WA segera setelah admin masuk/terautentikasi
   useEffect(() => {
     if (!adminSession) return;
+    if (adminSession.token) {
+      fetchWaBotStatusViaSql(adminSession.token)
+        .then((res) => {
+          if (res?.success && res?.data?.state) {
+            prevWaBotStatusRef.current = res.data.state.status || 'offline';
+            setWaBotState(res.data.state);
+            if (Array.isArray(res.data.outbox)) setWaBotOutbox(res.data.outbox);
+          }
+        })
+        .catch(() => {});
+    }
     syncSellerStoresFromCloud()
       .then(() => {
         setSellerStoresList(getAllRegisteredStoresList());
@@ -2800,11 +2936,60 @@ export default function AdminApp() {
           'success'
         );
       } else {
-        showToast(
-          `Pesanan #${selectedOrderForFulfill.id} berhasil diproses & disimpan di Web! Kredensial aktif.${stockNote}`,
-          'fa-circle-check text-success',
-          'success'
-        );
+        const targetPhone = fulfillCustomerPhone || selectedOrderForFulfill.customerPhone || '';
+        const normTarget = normalizeIndonesianWaPhone(targetPhone);
+        if (normTarget.isValid) {
+          const autoReceiptMsg = buildCurrentFulfillWaMessage(selectedOrderForFulfill);
+          const targetId = selectedOrderForFulfill.id;
+          const targetName = selectedOrderForFulfill.customerName || 'Pelanggan';
+          sendWaBotReceiptViaSql(
+            {
+              orderId: targetId,
+              customerName: targetName,
+              phone: normTarget.display08,
+              message: autoReceiptMsg,
+              triggerSource: 'web_fulfill'
+            },
+            adminSession?.token || ''
+          )
+            .then((botRes) => {
+              if (botRes?.success && botRes?.data) {
+                setWaBotOutbox((prev) => [botRes.data, ...prev.filter((x) => x && x.id !== botRes.data.id)].slice(0, 25));
+                if (botRes.data.status === 'sent') {
+                  showToast(
+                    `Pesanan #${targetId} diproses di Web & Struk Otomatis terkirim ke WhatsApp ${normTarget.display08}!${stockNote}`,
+                    'fa-brands fa-whatsapp text-success',
+                    'success'
+                  );
+                } else {
+                  showToast(
+                    `Pesanan #${targetId} diproses di Web! Struk Otomatis masuk antrean Bot WA.${stockNote}`,
+                    'fa-circle-check text-success',
+                    'success'
+                  );
+                }
+              } else {
+                showToast(
+                  `Pesanan #${targetId} berhasil diproses & disimpan di Web! Kredensial aktif.${stockNote}`,
+                  'fa-circle-check text-success',
+                  'success'
+                );
+              }
+            })
+            .catch(() => {
+              showToast(
+                `Pesanan #${targetId} berhasil diproses & disimpan di Web! Kredensial aktif.${stockNote}`,
+                'fa-circle-check text-success',
+                'success'
+              );
+            });
+        } else {
+          showToast(
+            `Pesanan #${selectedOrderForFulfill.id} berhasil diproses & disimpan di Web! Kredensial aktif.${stockNote}`,
+            'fa-circle-check text-success',
+            'success'
+          );
+        }
       }
       setSelectedOrderForFulfill(null);
     } catch (err) {
@@ -4365,6 +4550,13 @@ export default function AdminApp() {
           label: 'Voucher Promo',
           icon: 'fa-solid fa-ticket',
           count: activeVouchersCount > 0 ? `${activeVouchersCount}/${vouchersList.length}` : vouchersList.length
+        },
+        {
+          id: 'wa_bot',
+          label: 'Login WhatsApp',
+          icon: 'fa-brands fa-whatsapp',
+          count: waBotState.status === 'connected' ? 'Aktif 24 Jam' : null,
+          isSuccessBadge: waBotState.status === 'connected'
         }
       ]
     },
@@ -4473,7 +4665,11 @@ export default function AdminApp() {
                   </span>
                   <span className="sidebar-item-label">{item.label}</span>
                   {item.count !== null && item.count !== undefined && (
-                    <span className={`sidebar-item-badge ${item.alert ? 'badge-alert-pulse' : ''}`}>
+                    <span
+                      className={`sidebar-item-badge ${
+                        item.alert ? 'badge-alert-pulse' : item.isSuccessBadge ? 'badge-success-solid' : ''
+                      }`}
+                    >
                       {typeof item.count === 'number' ? formatBadgeCount(item.count) : item.count}
                     </span>
                   )}
@@ -9262,6 +9458,109 @@ export default function AdminApp() {
             }}
             onRefreshBackups={handleRefreshBackups}
             onOpenAnalytics={() => setActiveAdminTab('analytics')}
+          />
+        )}
+
+        {/* ===================================================================
+            MENU 9: LOGIN WHATSAPP BOT 24 JAM (STRUK OTOMATIS VIA QR)
+            =================================================================== */}
+        {activeAdminTab === 'wa_bot' && (
+          <AdminWhatsAppBotTab
+            waBotState={waBotState}
+            waBotOutbox={waBotOutbox}
+            isActivating={isWaBotActivating}
+            isDisconnecting={isWaBotDisconnecting}
+            onRefresh={async () => {
+              const res = await fetchWaBotStatusViaSql(adminSession?.token);
+              if (res?.success && res?.data?.state) {
+                prevWaBotStatusRef.current = res.data.state.status || 'offline';
+                setWaBotState(res.data.state);
+                if (Array.isArray(res.data.outbox)) setWaBotOutbox(res.data.outbox);
+                showToast('Status Bot WhatsApp diperbarui!', 'fa-rotate text-info', 'info');
+              } else {
+                showToast(res?.error || 'Gagal memuat status Bot WhatsApp.', 'fa-triangle-exclamation', 'warning');
+              }
+            }}
+            onActivate={async ({ botName, botPhone }) => {
+              setIsWaBotActivating(true);
+              try {
+                const res = await activateWaBotViaSql(adminSession?.token, { botName, botPhone });
+                if (!res?.success) {
+                  showToast(res?.error || 'Gagal mengaktifkan Bot WhatsApp.', 'fa-circle-xmark', 'error');
+                  return;
+                }
+                if (res.data?.state) {
+                  setWaBotState(res.data.state);
+                }
+                if (res.data?.workerOnline === false) {
+                  showToast(
+                    'Perintah tersimpan, tetapi Server Bot 24 Jam (Node.js) belum menyala.',
+                    'fa-server text-warning',
+                    'warning'
+                  );
+                } else {
+                  showToast(
+                    'Menginisialisasi WhatsApp Bot... Tunggu sebentar hingga QR Code muncul!',
+                    'fa-qrcode text-success',
+                    'info'
+                  );
+                }
+              } finally {
+                setIsWaBotActivating(false);
+              }
+            }}
+            onDisconnect={async () => {
+              setIsWaBotDisconnecting(true);
+              try {
+                const res = await disconnectWaBotViaSql(adminSession?.token);
+                if (res?.success && res.data?.state) {
+                  prevWaBotStatusRef.current = 'offline';
+                  setWaBotState(res.data.state);
+                  showToast('Bot WhatsApp berhasil diputuskan & logout.', 'fa-plug-circle-xmark text-warning', 'info');
+                } else {
+                  showToast(res?.error || 'Gagal memutus sesi Bot WhatsApp.', 'fa-triangle-exclamation', 'warning');
+                }
+              } finally {
+                setIsWaBotDisconnecting(false);
+              }
+            }}
+            onSendTestReceipt={async (phone08) => {
+              const testId = `TEST-${Date.now().toString().slice(-5)}`;
+              const testMsg = [
+                `Halo kak *${adminSession?.adminName || 'Admin'}*, salam dari *ChaizStore* ✨`,
+                ``,
+                `🧾 *TES STRUK OTOMATIS BOT WHATSAPP*`,
+                `• *ID Uji:* #${testId}`,
+                `• *Status Bot:* Aktif 24 Jam ✅`,
+                `• *Pengirim:* ${waBotState.botName || 'ChaizStore Official Bot'}`,
+                ``,
+                `Struk otomatis untuk pesanan *Proses di Web Saja* & *Instant Auto* siap terkirim ke pelanggan! 🚀`
+              ].join('\n');
+              const res = await sendWaBotReceiptViaSql(
+                {
+                  orderId: testId,
+                  customerName: adminSession?.adminName || 'Admin Tes',
+                  phone: phone08,
+                  message: testMsg,
+                  triggerSource: 'bot_test'
+                },
+                adminSession?.token || ''
+              );
+              if (res?.success) {
+                if (res.data) {
+                  setWaBotOutbox((prev) => [res.data, ...prev.filter((x) => x && x.id !== res.data.id)].slice(0, 25));
+                }
+                showToast(
+                  res.data?.status === 'sent'
+                    ? `Struk tes berhasil dikirim langsung ke ${phone08}!`
+                    : `Struk tes masuk antrean kirim ke ${phone08}!`,
+                  'fa-brands fa-whatsapp text-success',
+                  'success'
+                );
+              } else {
+                showToast(res?.error || 'Gagal mengirim struk tes.', 'fa-circle-xmark', 'error');
+              }
+            }}
           />
         )}
           </div>

@@ -113,6 +113,13 @@ import {
 } from './db.js';
 import { inspectChatMessageWithSecurityAi } from './chatSecurityAi.js';
 import chatAiApiHandler from '../api/chat.js';
+import {
+  initWhatsappBotWorker,
+  getWhatsappBotStatusSnapshot,
+  activateWhatsappBot,
+  disconnectWhatsappBot,
+  enqueueOrSendWhatsappReceipt
+} from './whatsappBot.js';
 import robloxUserApiHandler from '../api/roblox-user.js';
 
 const PORT = process.env.PORT || 3005;
@@ -2790,6 +2797,103 @@ app.patch('/api/admin/password-resets/:id/reject', (req, res) => {
   }
 });
 
+// -------------------------------------------------------------------
+// WHATSAPP BOT 24 JAM & STRUK OTOMATIS ENDPOINTS
+// -------------------------------------------------------------------
+app.get('/api/wa-bot/status', (req, res) => {
+  const adminSess = requireAdminSession(req, res);
+  if (!adminSess) return;
+  try {
+    res.json({ success: true, data: getWhatsappBotStatusSnapshot() });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/wa-bot/activate', async (req, res) => {
+  const adminSess = requireAdminSession(req, res);
+  if (!adminSess) return;
+  try {
+    const result = await activateWhatsappBot({
+      botName: req.body?.botName || '',
+      botPhone: req.body?.botPhone || ''
+    });
+    if (!result.success) {
+      return res.status(400).json({ success: false, error: result.error });
+    }
+    res.json({ success: true, data: { state: result.state, workerOnline: true } });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/wa-bot/disconnect', async (req, res) => {
+  const adminSess = requireAdminSession(req, res);
+  if (!adminSess) return;
+  try {
+    const result = await disconnectWhatsappBot();
+    res.json({ success: true, data: { state: result.state } });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/wa-bot/send', async (req, res) => {
+  try {
+    const token = extractAdminToken(req);
+    const adminSess = token ? verifyAdminSessionToken(token) : null;
+    const orderId = String(req.body?.orderId || '').trim();
+    const triggerSource = String(req.body?.triggerSource || (adminSess ? 'web_fulfill' : 'instant_auto')).trim();
+    let phone = req.body?.phone || '';
+    let customerName = req.body?.customerName || 'Pelanggan';
+
+    if (!adminSess) {
+      if (!orderId) {
+        return res.status(401).json({
+          success: false,
+          error: 'Akses ditolak. Diperlukan sesi admin atau ID pesanan instant sah.'
+        });
+      }
+      let trx = getTransactionById(orderId);
+      if (!trx) {
+        try {
+          const fbRes = await fetch(
+            `https://chaizstore-default-rtdb.asia-southeast1.firebasedatabase.app/transactions/${encodeURIComponent(orderId)}.json`,
+            { signal: AbortSignal.timeout(4000) }
+          );
+          if (fbRes.ok) trx = await fbRes.json().catch(() => null);
+        } catch (_) {}
+      }
+      const isVerifiedInstant =
+        trx &&
+        String(trx.status || '').toLowerCase() === 'completed' &&
+        (trx.autoDelivered === true || trx.deliveryMethod === 'instant_auto');
+      if (!isVerifiedInstant) {
+        return res.status(401).json({
+          success: false,
+          error: 'Pesanan Instant terverifikasi tidak ditemukan atau belum berstatus selesai.'
+        });
+      }
+      phone = trx.customerPhone || phone;
+      customerName = trx.customerName || customerName;
+    }
+
+    const result = await enqueueOrSendWhatsappReceipt({
+      orderId,
+      customerName,
+      phone,
+      message: req.body?.message || '',
+      triggerSource
+    });
+    if (!result.success) {
+      return res.status(400).json({ success: false, error: result.error || 'Gagal mengirim struk WhatsApp.' });
+    }
+    res.json({ success: true, data: result.data });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // Start Server
 server.listen(PORT, '0.0.0.0', async () => {
   console.log(`\n======================================================`);
@@ -2805,6 +2909,9 @@ server.listen(PORT, '0.0.0.0', async () => {
 
   // Sinkronkan Google Drive Bridge ke Firebase agar Vercel & localhost memakai konfigurasi sama
   await pullGdriveBridgeFromFirebaseIfMissing();
+
+  // Inisialisasi WhatsApp Multi-Device Bot 24 Jam (Struk Otomatis)
+  initWhatsappBotWorker(io);
 
   // Seeding check on start
   if (

@@ -330,6 +330,31 @@ export function resolveVideoMediaMeta(rawVideoUrl = '', videoDriveFileId = '') {
 }
 
 /**
+ * Menormalkan nomor WhatsApp Indonesia ('08...', '+628...', '628...')
+ * menjadi format lokal 08xx dan internasional 628xx untuk pengiriman Bot WA.
+ */
+export function normalizeIndonesianWaPhone(rawPhone) {
+  let digits = String(rawPhone || '').replace(/\D/g, '');
+  if (!digits) return { isValid: false, display08: '', intl62: '' };
+
+  if (digits.startsWith('62')) {
+    digits = digits.slice(2);
+  }
+  if (digits.startsWith('0')) {
+    digits = digits.slice(1);
+  }
+  if (!digits.startsWith('8') || digits.length < 8 || digits.length > 14) {
+    return { isValid: false, display08: '', intl62: '' };
+  }
+
+  return {
+    isValid: true,
+    display08: `0${digits}`,
+    intl62: `62${digits}`
+  };
+}
+
+/**
  * Membangun teks Nota & Pengiriman Pesanan WhatsApp yang bersih dan rapi.
  * Label Username disesuaikan otomatis (Roblox vs Game ID vs Username umum) dan
  * durasi/garansi mengikuti pengaturan Admin.

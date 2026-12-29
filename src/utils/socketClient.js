@@ -72,7 +72,8 @@ export function subscribeAdminSocket({
   onSellerWithdrawalUpdated,
   onSellerWalletUpdated,
   onPasswordResetIncoming,
-  onPasswordResetUpdated
+  onPasswordResetUpdated,
+  onWaBotStatus
 }) {
   const socket = getSocket();
   if (!socket) return () => {};
@@ -200,6 +201,12 @@ export function subscribeAdminSocket({
     }
   };
 
+  const waBotStatusHandler = (payload) => {
+    if (typeof onWaBotStatus === 'function' && payload) {
+      onWaBotStatus(payload);
+    }
+  };
+
   socket.on('order:incoming', incomingHandler);
   socket.on('order:updated', updateHandler);
   socket.on('orders:cleared', clearHandler);
@@ -219,6 +226,7 @@ export function subscribeAdminSocket({
   socket.on('seller:wallet_updated', sellerWalletHandler);
   socket.on('password_reset:incoming', passwordResetIncomingHandler);
   socket.on('password_reset:updated', passwordResetUpdatedHandler);
+  socket.on('wa_bot:status', waBotStatusHandler);
 
   return () => {
     socket.off('order:incoming', incomingHandler);
@@ -240,6 +248,7 @@ export function subscribeAdminSocket({
     socket.off('seller:wallet_updated', sellerWalletHandler);
     socket.off('password_reset:incoming', passwordResetIncomingHandler);
     socket.off('password_reset:updated', passwordResetUpdatedHandler);
+    socket.off('wa_bot:status', waBotStatusHandler);
   };
 }
 
@@ -373,6 +382,12 @@ export function subscribeUserSocket(
   const passwordResetUpdatedHandler = (reqObj) => {
     if (typeof onPasswordResetUpdated === 'function' && reqObj) {
       onPasswordResetUpdated(reqObj);
+    }
+  };
+
+  const waBotStatusHandler = (payload) => {
+    if (typeof onWaBotStatus === 'function' && payload) {
+      onWaBotStatus(payload);
     }
   };
 

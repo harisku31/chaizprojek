@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { normalizeIndonesianWaPhone } from '../src/utils/format.js';
 
 const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
 const PIN_CHALLENGE_TTL_MS = 5 * 60 * 1000;
@@ -418,6 +419,9 @@ function resolveAction(req) {
   if (pathname.startsWith('/api/seller-products/upload-image')) return 'seller-upload-image';
   if (pathname.startsWith('/api/media/gdrive/')) return 'media-gdrive';
   if (pathname.startsWith('/api/admin/gdrive-settings/test')) return 'gdrive-settings-test';
+  if (pathname.startsWith('/api/wa-bot/')) {
+    return 'wa-bot-' + pathname.slice('/api/wa-bot/'.length).split('/')[0].trim().toLowerCase();
+  }
 
   const parts = pathname.split('/').filter(Boolean);
   if (parts[0] === 'api' && parts[1] === 'admin' && parts[2]) {
@@ -541,6 +545,39 @@ async function callGdriveAppsScript({ webAppUrl, secret, payload, timeoutMs = 24
 
 function fbSafeKey(raw) {
   return String(raw || '').trim().replace(/[.#$\[\]\/]/g, '_') || '_';
+}
+
+function resolveWorkerOnlineFromState(stateObj) {
+  if (!stateObj || typeof stateObj !== 'object') return false;
+  const hbMs = Date.parse(stateObj.lastHeartbeatAt || '');
+  return !isNaN(hbMs) && Date.now() - hbMs <= 120000;
+}
+
+function normalizeWaBotSnapshot(rawState, rawOutboxMap) {
+  const base = rawState && typeof rawState === 'object' ? rawState : {};
+  const isWorkerOnline = resolveWorkerOnlineFromState(base);
+  const effectiveStatus = isWorkerOnline ? (base.status || 'offline') : 'offline';
+  const state = {
+    status: effectiveStatus,
+    botName: base.botName || 'ChaizStore Official Bot',
+    botPhone: base.botPhone || '',
+    connectedJid: isWorkerOnline ? (base.connectedJid || '') : '',
+    connectedNumber: isWorkerOnline ? (base.connectedNumber || '') : '',
+    qrDataUrl: isWorkerOnline && effectiveStatus === 'waiting_qr' ? (base.qrDataUrl || '') : '',
+    qrUpdatedAt: base.qrUpdatedAt || null,
+    connectedAt: base.connectedAt || null,
+    lastHeartbeatAt: base.lastHeartbeatAt || null,
+    active24h: isWorkerOnline && effectiveStatus === 'connected' && Boolean(base.active24h),
+    shouldStayActive: Boolean(base.shouldStayActive),
+    sentCount: Number(base.sentCount) || 0,
+    errorMessage: base.errorMessage || '',
+    isWorkerOnline
+  };
+  const outbox = Object.values(rawOutboxMap || {})
+    .filter(Boolean)
+    .sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''))
+    .slice(0, 25);
+  return { state, outbox };
 }
 
 async function fbGetJson(path) {
@@ -975,7 +1012,7 @@ export default async function handler(req, res) {
 
   if (
     req.method !== 'POST' &&
-    !(req.method === 'GET' && (action === 'gdrive-settings' || action === 'password-resets-root')) &&
+    !(req.method === 'GET' && (action === 'gdrive-settings' || action === 'password-resets-root' || action === 'wa-bot-status')) &&
     !(req.method === 'PATCH' && action === 'admin-password-resets-reject')
   ) {
     return sendJson(res, 405, { success: false, error: 'Method Not Allowed' });
@@ -996,6 +1033,172 @@ export default async function handler(req, res) {
     }
 
     const body = req.method === 'POST' ? await parseBody(req) : {};
+
+    if (action === 'wa-bot-status' && req.method === 'GET') {
+      const token = extractToken(req, body);
+      const session = verifyAdminSessionToken(token, config);
+      if (!session) {
+        return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
+      }
+      const [rawState, rawOutbox] = await Promise.all([
+        fbGetJson('chaiz_wa_bot/state'),
+        fbGetJson('chaiz_wa_bot/outbox')
+      ]);
+      return sendJson(res, 200, {
+        success: true,
+        data: normalizeWaBotSnapshot(rawState, rawOutbox)
+      });
+    }
+
+    if (action === 'wa-bot-activate' && req.method === 'POST') {
+      const token = extractToken(req, body);
+      const session = verifyAdminSessionToken(token, config);
+      if (!session) {
+        return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
+      }
+      const botName = String(body?.botName || '').trim() || 'ChaizStore Official Bot';
+      const norm = normalizeIndonesianWaPhone(body?.botPhone || '');
+      if (!norm.isValid) {
+        return sendJson(res, 400, {
+          success: false,
+          error: 'Nomor telepon WhatsApp harus diawali 08 dan terdiri dari 10–15 digit angka (contoh: 081234567890).'
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      const command = {
+        id: `cmd_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        action: 'activate',
+        botName,
+        botPhone: norm.display08,
+        requestedAt: nowIso,
+        requestedBy: session.username || 'Admin ChaizStore'
+      };
+      const existingRawState = (await fbGetJson('chaiz_wa_bot/state')) || {};
+      const workerOnline = resolveWorkerOnlineFromState(existingRawState);
+      const sameNumberAlreadyConnected =
+        workerOnline && existingRawState.status === 'connected' && existingRawState.botPhone === norm.display08;
+      const statePatch = {
+        ...existingRawState,
+        botName,
+        botPhone: norm.display08,
+        shouldStayActive: true,
+        status: workerOnline ? (sameNumberAlreadyConnected ? 'connected' : 'connecting') : 'offline',
+        active24h: sameNumberAlreadyConnected ? Boolean(existingRawState.active24h) : false,
+        qrDataUrl: sameNumberAlreadyConnected ? '' : (workerOnline ? '' : ''),
+        errorMessage: workerOnline
+          ? ''
+          : 'Bot Worker 24 Jam (Node.js) belum aktif. Jalankan server bot di komputer/VPS agar QR Code muncul otomatis.'
+      };
+      await Promise.all([
+        fbWriteJson('chaiz_wa_bot/command', 'PUT', command),
+        fbWriteJson('chaiz_wa_bot/state', 'PUT', statePatch)
+      ]);
+      const snap = normalizeWaBotSnapshot(statePatch, null);
+      return sendJson(res, 200, {
+        success: true,
+        data: {
+          command,
+          state: snap.state,
+          workerOnline
+        }
+      });
+    }
+
+    if (action === 'wa-bot-disconnect' && req.method === 'POST') {
+      const token = extractToken(req, body);
+      const session = verifyAdminSessionToken(token, config);
+      if (!session) {
+        return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
+      }
+      const command = {
+        id: `cmd_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        action: 'disconnect',
+        requestedAt: new Date().toISOString(),
+        requestedBy: session.username || 'Admin ChaizStore'
+      };
+      const existingRawState = (await fbGetJson('chaiz_wa_bot/state')) || {};
+      const statePatch = {
+        ...existingRawState,
+        status: 'offline',
+        connectedJid: '',
+        connectedNumber: '',
+        qrDataUrl: '',
+        qrUpdatedAt: null,
+        active24h: false,
+        shouldStayActive: false,
+        errorMessage: ''
+      };
+      await Promise.all([
+        fbWriteJson('chaiz_wa_bot/command', 'PUT', command),
+        fbWriteJson('chaiz_wa_bot/state', 'PUT', statePatch)
+      ]);
+      const snap = normalizeWaBotSnapshot(statePatch, null);
+      return sendJson(res, 200, {
+        success: true,
+        data: { state: snap.state }
+      });
+    }
+
+    if (action === 'wa-bot-send' && req.method === 'POST') {
+      const token = extractToken(req, body);
+      const session = token ? verifyAdminSessionToken(token, config) : null;
+      const orderId = String(body?.orderId || '').trim();
+      const triggerSource = String(body?.triggerSource || (session ? 'web_fulfill' : 'instant_auto')).trim();
+      let authorizedPhone = body?.phone || '';
+      let customerName = String(body?.customerName || 'Pelanggan').trim();
+
+      if (!session) {
+        if (!orderId) {
+          return sendJson(res, 401, { success: false, error: 'Akses ditolak. Token admin atau Order Instant sah diperlukan.' });
+        }
+        const trx = await fbGetJson(`transactions/${fbSafeKey(orderId)}`);
+        const isVerifiedInstant =
+          trx &&
+          String(trx.status || '').toLowerCase() === 'completed' &&
+          (trx.autoDelivered === true || trx.deliveryMethod === 'instant_auto');
+        if (!isVerifiedInstant) {
+          return sendJson(res, 401, {
+            success: false,
+            error: 'Pesanan Instant terverifikasi tidak ditemukan atau belum berstatus selesai.'
+          });
+        }
+        authorizedPhone = trx.customerPhone || authorizedPhone;
+        customerName = trx.customerName || customerName;
+      }
+
+      const norm = normalizeIndonesianWaPhone(authorizedPhone);
+      if (!norm.isValid) {
+        return sendJson(res, 400, {
+          success: false,
+          error: 'Nomor WhatsApp pelanggan tidak valid (harus 08xx / 628xx).'
+        });
+      }
+      const cleanMessage = String(body?.message || '').trim().slice(0, 4096);
+      if (!cleanMessage) {
+        return sendJson(res, 400, { success: false, error: 'Isi struk pesan WhatsApp tidak boleh kosong.' });
+      }
+
+      const jobId = `wa_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+      const job = {
+        id: jobId,
+        orderId,
+        customerName,
+        phone: norm.display08,
+        cleanPhone: norm.intl62,
+        message: cleanMessage,
+        triggerSource,
+        status: 'queued',
+        createdAt: new Date().toISOString(),
+        sentAt: null,
+        error: ''
+      };
+      await fbWriteJson(`chaiz_wa_bot/outbox/${fbSafeKey(jobId)}`, 'PUT', job);
+      return sendJson(res, 200, {
+        success: true,
+        data: job
+      });
+    }
 
     if (action === 'password-resets-root' && req.method === 'GET') {
       const token = extractToken(req, body);

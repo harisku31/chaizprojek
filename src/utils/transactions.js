@@ -23,6 +23,8 @@ import {
 } from './sqlApi.js';
 import { STORE_CLOSURE_CONFIG } from '../data/config.js';
 import { claimVaultAccountsForInstantOrder } from './productDatabase.js';
+import { formatWhatsAppFulfillMessage, normalizeIndonesianWaPhone } from './format.js';
+import { sendWaBotReceiptViaSql } from './sqlApi.js';
 
 const STORAGE_KEY_TRX = 'chaiz_transactions';
 const STORAGE_KEY_USER_PREFIX = 'chaiz_user_trx_';
@@ -676,14 +678,67 @@ export function createTransaction({
 
   // 3. Simpan ke Firebase Realtime Database
   // A. Node Admin Global: transactions/{id}
-  writeToFirebase(`${FIREBASE_PATH_TRX}/${newTrx.id}`, newTrx);
+  const fbMainWritePromise = writeToFirebase(`${FIREBASE_PATH_TRX}/${newTrx.id}`, newTrx);
   // B. Node Privat Database User: user_transactions/{userKey}/{id}
   if (computedUserKey) {
     writeToFirebase(`${FIREBASE_PATH_USER_TRX}/${computedUserKey}/${newTrx.id}`, newTrx);
   }
 
   // 4. Simpan ke Database SQL (PHP + MySQL Backend) secara aman & privat
-  createTransactionInSql(newTrx).catch(() => {});
+  const sqlCreatePromise = createTransactionInSql(newTrx).catch(() => {});
+
+  // 5. Kirim Struk Nota Otomatis ke WhatsApp Pembeli jika pesanan Instant Auto selesai otomatis
+  if (isInstantAuto) {
+    const normPhone = normalizeIndonesianWaPhone(newTrx.customerPhone);
+    if (normPhone.isValid) {
+      const extraAccounts =
+        Array.isArray(instantClaim?.claimedAccounts) && instantClaim.claimedAccounts.length > 1
+          ? '\n\n📦 *AKUN TAMBAHAN (QTY ' + instantClaim.claimedAccounts.length + '):*\n' +
+            instantClaim.claimedAccounts
+              .slice(1)
+              .map((acc, idx) => {
+                const lines = [`Akun #${idx + 2}: ${acc.account || '-'}`];
+                if (acc.password) lines.push(`Pass: ${acc.password}`);
+                if (acc.username) lines.push(`User: ${acc.username}`);
+                if (acc.pin) lines.push(`PIN: ${acc.pin}`);
+                if (acc.note) lines.push(`Info: ${acc.note}`);
+                return lines.join(' | ');
+              })
+              .join('\n')
+          : '';
+      const instantNote = `${newTrx.adminNote || ''}${extraAccounts}`.trim();
+      const instantReceiptMsg = formatWhatsAppFulfillMessage(
+        newTrx,
+        'premium_account',
+        {
+          account: newTrx.credentials?.account || '',
+          password: newTrx.credentials?.password || '',
+          profile: newTrx.credentials?.profile || '',
+          pin: newTrx.credentials?.pin || '',
+          duration: newTrx.productDuration || '',
+          warranty: newTrx.warrantyPeriod || 'Sesuai Paket',
+          email: newTrx.customerEmail || '',
+          phone: normPhone.display08
+        },
+        instantNote
+      );
+
+      Promise.race([
+        Promise.allSettled([fbMainWritePromise, sqlCreatePromise]),
+        new Promise((resolve) => setTimeout(resolve, 2500))
+      ])
+        .then(() =>
+          sendWaBotReceiptViaSql({
+            orderId: newTrx.id,
+            customerName: newTrx.customerName || 'Pelanggan',
+            phone: normPhone.display08,
+            message: instantReceiptMsg,
+            triggerSource: 'instant_auto'
+          })
+        )
+        .catch(() => {});
+    }
+  }
 
   broadcastSync('NEW_TRANSACTION', { newTrx, userKey: computedUserKey });
   return newTrx;

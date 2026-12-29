@@ -7,6 +7,7 @@ dist-ssr/
 !.env.example
 .DS_Store
 server/data/*.db*
+server/data/wa_bot_auth/
 .vscode/
 scratch/
 backup_data/

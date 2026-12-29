@@ -12,11 +12,12 @@ export function getSqlApiBaseUrl() {
   if (typeof window === 'undefined') return DEFAULT_LOCAL_API;
 
   // 1. Cek environment variable jika didefinisikan di .env
-  if (import.meta.env.VITE_BACKEND_URL && import.meta.env.VITE_BACKEND_URL.trim()) {
-    return import.meta.env.VITE_BACKEND_URL.trim().replace(/\/+$/, '');
+  const metaEnv = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : null;
+  if (metaEnv?.VITE_BACKEND_URL && metaEnv.VITE_BACKEND_URL.trim()) {
+    return metaEnv.VITE_BACKEND_URL.trim().replace(/\/+$/, '');
   }
-  if (import.meta.env.VITE_SQL_API_URL && import.meta.env.VITE_SQL_API_URL.trim()) {
-    return import.meta.env.VITE_SQL_API_URL.trim().replace(/\/+$/, '');
+  if (metaEnv?.VITE_SQL_API_URL && metaEnv.VITE_SQL_API_URL.trim()) {
+    return metaEnv.VITE_SQL_API_URL.trim().replace(/\/+$/, '');
   }
 
   // 2. Default: gunakan origin browser (terhubung via reverse proxy / Vite proxy ke port 3005)
@@ -1385,4 +1386,46 @@ export async function deleteDirectChatThreadInSql(threadId) {
   return fetchSqlJson(`/api/direct-chats/${encodeURIComponent(threadId)}`, {
     method: 'DELETE'
   }, 6000);
+}
+
+// ===================================================================
+// WHATSAPP BOT 24 JAM & STRUK OTOMATIS API
+// ===================================================================
+
+export async function fetchWaBotStatusViaSql(adminToken) {
+  if (!adminToken) return { success: false, error: 'Token sesi admin tidak ditemukan.' };
+  return fetchSqlJsonDetailed('/api/wa-bot/status', {
+    method: 'GET',
+    headers: { 'Authorization': `Bearer ${adminToken}` }
+  }, 7000);
+}
+
+export async function activateWaBotViaSql(adminToken, { botName = '', botPhone = '' } = {}) {
+  if (!adminToken) return { success: false, error: 'Token sesi admin tidak ditemukan.' };
+  return fetchSqlJsonDetailed('/api/wa-bot/activate', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${adminToken}` },
+    body: JSON.stringify({
+      botName: String(botName || '').trim(),
+      botPhone: String(botPhone || '').trim()
+    })
+  }, 10000);
+}
+
+export async function disconnectWaBotViaSql(adminToken) {
+  if (!adminToken) return { success: false, error: 'Token sesi admin tidak ditemukan.' };
+  return fetchSqlJsonDetailed('/api/wa-bot/disconnect', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${adminToken}` },
+    body: JSON.stringify({})
+  }, 10000);
+}
+
+export async function sendWaBotReceiptViaSql(payload = {}, adminToken = '') {
+  const headers = adminToken ? { 'Authorization': `Bearer ${adminToken}` } : {};
+  return fetchSqlJsonDetailed('/api/wa-bot/send', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload || {})
+  }, 10000);
 }
