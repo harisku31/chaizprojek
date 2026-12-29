@@ -328,3 +328,148 @@ export function resolveVideoMediaMeta(rawVideoUrl = '', videoDriveFileId = '') {
     src: raw
   };
 }
+
+/**
+ * Membangun teks Nota & Pengiriman Pesanan WhatsApp yang bersih dan rapi.
+ * Label Username disesuaikan otomatis (Roblox vs Game ID vs Username umum) dan
+ * durasi/garansi mengikuti pengaturan Admin.
+ */
+export function formatWhatsAppFulfillMessage(order, mode = 'premium_account', data = {}, adminNote = '') {
+  if (!order) return '';
+  const sTrim = (val) => (val === null || val === undefined ? '' : String(val).trim());
+
+  const customerName = sTrim(order.customerName) || 'Kak';
+  const orderId = order.id || '-';
+  const productName = sTrim(order.productName) || 'Produk';
+  const prodLower = productName.toLowerCase();
+  const duration = sTrim(data.duration !== undefined ? data.duration : order.productDuration);
+  const warranty = sTrim(data.warranty !== undefined ? data.warranty : order.warrantyPeriod);
+  const account = sTrim(data.account);
+  const password = sTrim(data.password);
+  const profile = sTrim(data.profile);
+  const pin = sTrim(data.pin);
+  const code = sTrim(data.code);
+
+  const customerEmail = sTrim(
+    order.customerEmail && order.customerEmail !== '-'
+      ? order.customerEmail
+      : order.userEmail && order.userEmail !== '-'
+      ? order.userEmail
+      : order.email && order.email !== '-'
+      ? order.email
+      : data.email
+  );
+  const customerPhone = sTrim(
+    data.phone || order.customerPhone || order.phone || order.wa
+  );
+  const customerUsername = sTrim(
+    data.username || order.customerUsername || order.username
+  );
+  const note = sTrim(adminNote);
+
+  const isRobloxOrder =
+    prodLower.includes('roblox') ||
+    prodLower.includes('robux') ||
+    Boolean(order.customerRobloxId || order.customerRobloxDisplayName);
+  const isGameIdOrder =
+    Boolean(order.customerMlUserId || order.customerWuwaUserId || order.customerBloodStrikeUserId) ||
+    prodLower.includes('mobile legends') ||
+    prodLower.includes('wuthering') ||
+    prodLower.includes('blood strike');
+  const usernameLabel = isRobloxOrder
+    ? 'Username Roblox'
+    : isGameIdOrder
+    ? 'ID / Server Game'
+    : 'Username';
+
+  const lines = [
+    `Halo kak *${customerName}*, salam dari *ChaizStore* ✨`,
+    `Pesanan Anda telah selesai diproses oleh Admin.`,
+    ``,
+    `━━━━━━━━━━━━━━━`,
+    `🧾 *NOTA PESANAN CHAIZSTORE*`,
+    `• *ID Pesanan:* #${orderId}`,
+    `• *Produk:* ${productName}`
+  ];
+
+  if (customerUsername && customerUsername !== '-') {
+    lines.push(`• *${usernameLabel}:* ${customerUsername}`);
+  }
+  if (customerEmail && customerEmail !== '-') {
+    lines.push(`• *Nama Gmail Pelanggan:* ${customerEmail}`);
+  }
+  if (customerPhone && customerPhone !== '-') {
+    lines.push(`• *No. WhatsApp:* ${customerPhone}`);
+  }
+  if (duration && duration !== '-') {
+    lines.push(`• *Durasi:* ${duration}`);
+  }
+  if (warranty && warranty !== '-') {
+    lines.push(`• *Garansi:* ${warranty}`);
+  }
+
+  lines.push(`━━━━━━━━━━━━━━━`);
+
+  if (mode === 'note_only') {
+    if (note) {
+      lines.push(``);
+      lines.push(`📝 *CATATAN ADMIN:*`);
+      lines.push(note);
+    }
+  } else if (mode === 'premium_account') {
+    const credLines = [];
+    if (account) credLines.push(`• *Nama Akun / Email:* ${account}`);
+    if (password) credLines.push(`• *Password:* ${password}`);
+    if (profile) credLines.push(`• *Profile / Layar:* ${profile}`);
+    if (pin) credLines.push(`• *PIN:* ${pin}`);
+
+    if (credLines.length > 0) {
+      lines.push(``);
+      lines.push(`🔐 *DATA AKUN & AKSES:*`);
+      credLines.forEach((cl) => lines.push(cl));
+    }
+
+    if (note) {
+      lines.push(``);
+      lines.push(`📝 *CATATAN ADMIN:*`);
+      lines.push(note);
+    }
+  } else if (mode === 'voucher') {
+    if (code) {
+      lines.push(``);
+      lines.push(`🎟️ *KODE VOUCER / KEY:*`);
+      lines.push(`• *Code:* ${code}`);
+    }
+    if (note) {
+      lines.push(``);
+      lines.push(`📝 *PANDUAN / CATATAN:*`);
+      lines.push(note);
+    }
+  } else if (mode === 'topup') {
+    const topupLines = [];
+    if (account) topupLines.push(`• *Akun / ID Tujuan:* ${account}`);
+    if (topupLines.length > 0) {
+      lines.push(``);
+      lines.push(`⚡ *DETAIL TOP UP:*`);
+      topupLines.forEach((tl) => lines.push(tl));
+    }
+    if (note) {
+      lines.push(``);
+      lines.push(`📝 *CATATAN ADMIN:*`);
+      lines.push(note);
+    }
+  }
+
+  if (data.adminProofUrl || data.hasAdminProof) {
+    lines.push(``);
+    lines.push(`📸 *BUKTI PENGIRIMAN:*`);
+    lines.push(`Screenshot bukti pengiriman dapat dilihat di menu riwayat pesanan website ChaizStore.`);
+  }
+
+  lines.push(``);
+  lines.push(`━━━━━━━━━━━━━━━`);
+  lines.push(`🛡️ *Garansi Resmi ChaizStore (100%)*`);
+  lines.push(`Ada kendala login atau aktivasi? Langsung balas chat ini ya kak 🙏✨`);
+
+  return lines.join('\n');
+}

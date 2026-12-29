@@ -8449,3 +8449,45 @@ body.admin-body[data-admin-theme="daylight"] {
 [data-admin-theme="daylight"] .admin-sec-tab-btn.active {
   color: #ffffff;
 }
+
+/* ===================================================================
+   WHATSAPP RECEIPT / NOTA PREVIEW STYLING
+   =================================================================== */
+.fulfill-wa-preview-bubble {
+  max-height: 380px !important;
+  padding: 14px 16px !important;
+  border-radius: 12px !important;
+  font-size: 12.2px !important;
+  line-height: 1.58 !important;
+  white-space: normal !important;
+}
+
+.wa-preview-line {
+  color: inherit;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
+.wa-preview-line.is-bullet {
+  padding-left: 4px;
+  margin: 2px 0;
+}
+
+.wa-preview-bold {
+  font-weight: 800;
+  color: #86efac;
+}
+
+[data-admin-theme="daylight"] .wa-preview-bold {
+  color: #065f46;
+}
+
+.wa-preview-divider {
+  border: none;
+  border-top: 1px dashed rgba(37, 211, 102, 0.35);
+  margin: 8px 0;
+}
+
+.wa-preview-spacer {
+  height: 6px;
+}

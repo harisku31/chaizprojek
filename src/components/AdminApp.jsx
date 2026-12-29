@@ -96,7 +96,7 @@ import {
   rejectAdminPasswordReset,
   listenToPasswordResetUpdates
 } from '../utils/passwordReset';
-import { compressImageFile, formatRupiah, resolveProductImageSrc } from '../utils/format';
+import { compressImageFile, formatRupiah, resolveProductImageSrc, formatWhatsAppFulfillMessage } from '../utils/format';
 import { playAdminOrderSound, playUserSuccessSound, isSoundEnabled, setSoundEnabled, unlockAudio, isAudioContextUnlocked } from '../utils/audioNotification';
 import { subscribeAdminSocket, isSocketConnected } from '../utils/socketClient';
 import {
@@ -160,151 +160,34 @@ const sTrim = (val) => {
   return String(val).trim();
 };
 
-// Helper: Format pesan WhatsApp kredensial pesanan berdasarkan 4 Mode:
-// 1. note_only: Kirim Catatan Saja
-// 2. premium_account: Kirim Akun Premium (Nama Akun, Password, Profile, PIN, Durasi, Garansi)
-// 3. voucher: Kirim Voucer (Code Voucer, Catatan)
-// 4. topup: Kirim Top Up (Nama Akun, Nama Gmail Otomatis, Catatan)
-// Aturan: Hanya field yang diisi yang akan disertakan!
-const formatWhatsAppFulfillMessage = (order, mode = 'premium_account', data = {}, adminNote = '') => {
-  if (!order) return '';
-  const customerName = sTrim(order.customerName) || 'Kak';
-  const orderId = order.id || '-';
-  const productName = sTrim(order.productName) || 'Produk';
-  const duration = sTrim(data.duration || order.productDuration);
-  const warranty = sTrim(data.warranty || order.warrantyPeriod);
-  const account = sTrim(data.account);
-  const password = sTrim(data.password);
-  const profile = sTrim(data.profile);
-  const pin = sTrim(data.pin);
-  const code = sTrim(data.code);
+/** Render preview teks WhatsApp agar *bold* & garis pemisah tampil rapi tanpa bintang mentah */
+const renderFormattedWaPreview = (rawText) => {
+  if (!rawText) return null;
+  const renderBoldSegments = (str) =>
+    str.split(/(\*[^*\n]+\*)/g).map((seg, i) => {
+      if (seg.startsWith('*') && seg.endsWith('*') && seg.length > 2) {
+        return <strong key={i} className="wa-preview-bold">{seg.slice(1, -1)}</strong>;
+      }
+      return <React.Fragment key={i}>{seg}</React.Fragment>;
+    });
 
-  // Ambil Gmail & Nomor WhatsApp pelanggan secara komprehensif
-  const customerEmail = sTrim(
-    data.email ||
-    order.customerEmail ||
-    order.userEmail ||
-    order.email ||
-    (mode === 'premium_account' ? data.account : '')
-  );
-  const customerPhone = sTrim(
-    data.phone ||
-    order.customerPhone ||
-    order.phone ||
-    order.wa
-  );
-  const customerUsername = sTrim(
-    data.username ||
-    order.customerUsername ||
-    order.username
-  );
-  const note = sTrim(adminNote);
-
-  const lines = [
-    `Halo kak *${customerName}*! Salam dari *ChaizStore* ✨`,
-    `Pesanan Anda telah selesai diproses oleh Admin. Berikut adalah rincian pesanan Anda:`,
-    ``,
-    `📦 *DETAIL PESANAN:*`,
-    `• ID Pesanan: #${orderId}`,
-    `• Produk: *${productName}*${duration ? ` (${duration})` : ''}`
-  ];
-
-  if (customerUsername && customerUsername !== '-') {
-    lines.push(`• Username Roblox / ID: *${customerUsername}*`);
-  }
-  if (customerEmail && customerEmail !== '-') {
-    lines.push(`• Nama Gmail Pelanggan: *${customerEmail}*`);
-  }
-  if (customerPhone && customerPhone !== '-') {
-    lines.push(`• No. WhatsApp: *${customerPhone}*`);
-  }
-  if (duration) {
-    lines.push(`• Durasi Paket: ${duration}`);
-  }
-  if (warranty) {
-    lines.push(`• Garansi: ${warranty}`);
-  }
-
-  if (mode === 'note_only') {
-    lines.push(``);
-    if (note) {
-      lines.push(`📝 *CATATAN / PANDUAN ADMIN:*`);
-      lines.push(note);
-      lines.push(``);
-    }
-  } else if (mode === 'premium_account') {
-    lines.push(``);
-
-    const credLines = [];
-    if (account) {
-      credLines.push(`• *Nama Akun / Gmail:* ${account}`);
-    }
-    if (password) {
-      credLines.push(`• *Password:* ${password}`);
-    }
-    if (profile) {
-      credLines.push(`• *Profile / Layar:* ${profile}`);
-    }
-    if (pin) {
-      credLines.push(`• *PIN:* ${pin}`);
-    }
-
-    if (credLines.length > 0) {
-      lines.push(`🔐 *DATA KREDENSIAL AKUN:*`);
-      credLines.forEach((cl) => lines.push(cl));
-      lines.push(``);
-    }
-
-    if (note) {
-      lines.push(`📝 *CATATAN / PANDUAN PENGGUNA:*`);
-      lines.push(note);
-      lines.push(``);
-    }
-  } else if (mode === 'voucher') {
-    lines.push(``);
-    if (code) {
-      lines.push(`🎟️ *KODE VOUCER:*`);
-      lines.push(`• *Code Voucer:* ${code}`);
-      lines.push(``);
-    }
-    if (note) {
-      lines.push(`📝 *PANDUAN / CATATAN:*`);
-      lines.push(note);
-      lines.push(``);
-    }
-  } else if (mode === 'topup') {
-    lines.push(``);
-    const topupLines = [];
-    if (account) {
-      topupLines.push(`• *Nama Akun / Game ID:* ${account}`);
-    }
-    if (customerEmail && customerEmail !== '-') {
-      topupLines.push(`• *Nama Gmail Pelanggan:* ${customerEmail}`);
-    }
-    if (topupLines.length > 0) {
-      lines.push(`⚡ *DETAIL AKUN TOP UP:*`);
-      topupLines.forEach((tl) => lines.push(tl));
-      lines.push(``);
-    }
-    if (note) {
-      lines.push(`📝 *CATATAN:*`);
-      lines.push(note);
-      lines.push(``);
-    }
-  }
-
-  if (data.adminProofUrl || data.hasAdminProof) {
-    lines.push(`📸 *FOTO BUKTI PENGIRIMAN:*`);
-    lines.push(`Foto screenshot bukti aktivasi/pengiriman telah dilampirkan oleh Admin dan dapat Anda lihat langsung di menu rincian transaksi akun website ChaizStore.`);
-    lines.push(``);
-  }
-
-  lines.push(`🛡️ *GARANSI RESMI CHAIZSTORE:*`);
-  lines.push(`Pesanan ini bergaransi penuh 100%. Jika ada pertanyaan atau kendala aktivasi/login, silakan langsung balas chat WhatsApp ini ya kak!`);
-  lines.push(``);
-  lines.push(`Terima kasih telah berbelanja di ChaizStore! Selamat menikmati layanannya 🙏✨`);
-
-  return lines.join('\n');
+  return String(rawText)
+    .split('\n')
+    .map((line, idx) => {
+      const trimmed = line.trim();
+      if (/^━+$/.test(trimmed)) {
+        return <hr key={idx} className="wa-preview-divider" />;
+      }
+      if (!trimmed) {
+        return <div key={idx} className="wa-preview-spacer" />;
+      }
+      const isBullet = trimmed.startsWith('• ');
+      return (
+        <div key={idx} className={`wa-preview-line ${isBullet ? 'is-bullet' : ''}`}>
+          {renderBoldSegments(line)}
+        </div>
+      );
+    });
 };
 
 const ADMIN_VALID_TABS = new Set([
@@ -2755,6 +2638,26 @@ export default function AdminApp() {
     }
   };
 
+  const buildCurrentFulfillWaMessage = (order) =>
+    formatWhatsAppFulfillMessage(
+      order,
+      fulfillMode,
+      {
+        account: fulfillAccount,
+        password: fulfillPassword,
+        username: fulfillUsername,
+        profile: fulfillProfile,
+        pin: fulfillPin,
+        duration: fulfillDuration,
+        warranty: fulfillWarranty,
+        code: fulfillCode,
+        email: order.customerEmail || order.userEmail || order.email || fulfillAccount,
+        phone: fulfillCustomerPhone || order.customerPhone || order.phone || order.wa,
+        adminProofUrl: fulfillProofPhoto?.dataUrl || null
+      },
+      fulfillAdminNote
+    );
+
   const handleFulfillSubmit = async (e, sendViaWhatsApp = false) => {
     if (e && e.preventDefault) e.preventDefault();
     if (!selectedOrderForFulfill || isFulfilling) return;
@@ -2807,23 +2710,7 @@ export default function AdminApp() {
         setFulfillCustomerPhone(manualPhone);
       }
 
-      const waMessage = formatWhatsAppFulfillMessage(
-        selectedOrderForFulfill,
-        fulfillMode,
-        {
-          account: fulfillAccount,
-          password: fulfillPassword,
-          profile: fulfillProfile,
-          pin: fulfillPin,
-          duration: fulfillDuration,
-          warranty: fulfillWarranty,
-          code: fulfillCode,
-          email: fulfillAccount || selectedOrderForFulfill.customerEmail || selectedOrderForFulfill.userEmail || selectedOrderForFulfill.email,
-          phone: fulfillCustomerPhone || selectedOrderForFulfill.customerPhone || selectedOrderForFulfill.phone || selectedOrderForFulfill.wa,
-          adminProofUrl: fulfillProofPhoto?.dataUrl || null
-        },
-        fulfillAdminNote
-      );
+      const waMessage = buildCurrentFulfillWaMessage(selectedOrderForFulfill);
 
       waUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(waMessage)}`;
 
@@ -3164,23 +3051,7 @@ export default function AdminApp() {
 
   const handleCopyWaText = () => {
     if (!selectedOrderForFulfill) return;
-    const msg = formatWhatsAppFulfillMessage(
-      selectedOrderForFulfill,
-      fulfillMode,
-      {
-        account: fulfillAccount,
-        password: fulfillPassword,
-        profile: fulfillProfile,
-        pin: fulfillPin,
-        duration: fulfillDuration,
-        warranty: fulfillWarranty,
-        code: fulfillCode,
-        email: fulfillAccount || selectedOrderForFulfill.customerEmail || selectedOrderForFulfill.userEmail || selectedOrderForFulfill.email,
-        phone: fulfillCustomerPhone || selectedOrderForFulfill.customerPhone || selectedOrderForFulfill.phone || selectedOrderForFulfill.wa,
-        adminProofUrl: fulfillProofPhoto?.dataUrl || null
-      },
-      fulfillAdminNote
-    );
+    const msg = buildCurrentFulfillWaMessage(selectedOrderForFulfill);
     navigator.clipboard.writeText(msg);
     setCopyWaSuccess(true);
     showToast('Teks pesan WhatsApp berhasil disalin ke clipboard!', 'fa-copy', 'success');
@@ -12388,23 +12259,7 @@ export default function AdminApp() {
                       </span>
                     </div>
                     <div className="fulfill-wa-preview-bubble">
-                      {formatWhatsAppFulfillMessage(
-                        selectedOrderForFulfill,
-                        fulfillMode,
-                        {
-                          account: fulfillAccount,
-                          password: fulfillPassword,
-                          profile: fulfillProfile,
-                          pin: fulfillPin,
-                          duration: fulfillDuration,
-                          warranty: fulfillWarranty,
-                          code: fulfillCode,
-                          email: fulfillAccount || selectedOrderForFulfill.customerEmail || selectedOrderForFulfill.userEmail || selectedOrderForFulfill.email,
-                          phone: fulfillCustomerPhone || selectedOrderForFulfill.customerPhone || selectedOrderForFulfill.phone || selectedOrderForFulfill.wa,
-                          adminProofUrl: fulfillProofPhoto?.dataUrl || null
-                        },
-                        fulfillAdminNote
-                      )}
+                      {renderFormattedWaPreview(buildCurrentFulfillWaMessage(selectedOrderForFulfill))}
                     </div>
                     <div className="fulfill-wa-rule-notice">
                       <i className="fa-solid fa-circle-check" style={{ marginTop: '2px' }}></i>
