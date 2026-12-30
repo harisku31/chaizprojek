@@ -65,8 +65,10 @@ export function sanitizeWaAiConfig(raw = {}, previous = {}, { includeSecret = fa
     : 'gemini-flash-lite-latest';
 
   const rawKey = base.apiKey !== undefined ? String(base.apiKey || '').trim() : String(prev.apiKey || '').trim();
-  const hasApiKey = Boolean(rawKey || prev.hasApiKey);
-  const apiKeyMasked = rawKey ? maskGeminiApiKey(rawKey) : String(prev.apiKeyMasked || '');
+  const hasApiKey = Boolean(rawKey || base.hasApiKey || prev.hasApiKey);
+  const apiKeyMasked = rawKey
+    ? maskGeminiApiKey(rawKey)
+    : String(base.apiKeyMasked || prev.apiKeyMasked || '');
 
   const cleaned = {
     enabled,

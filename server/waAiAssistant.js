@@ -4,6 +4,10 @@
 // Strict Rule: Zero transactions in WA Groups — automatically transitions to DM.
 // ===================================================================
 
+try {
+  if (typeof process.loadEnvFile === 'function') process.loadEnvFile();
+} catch (_) {}
+
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -158,7 +162,7 @@ export async function getFreshCatalogForBot() {
   let rawCloud = null;
   try {
     const res = await fetch(`${PRODUCTS_FB_URL}?ts=${Date.now()}`, {
-      signal: AbortSignal.timeout(4500)
+      signal: AbortSignal.timeout(2500)
     });
     if (res.ok) {
       rawCloud = await res.json().catch(() => null);
@@ -1076,6 +1080,24 @@ async function beginQrisPaymentFlow({
   };
 }
 
+function isBotOwnAiOutputText(text = '') {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  return (
+    s.includes('Cek Gudang ChaizStore:') ||
+    s.includes('Ini *ChaizStore Service*') ||
+    s.includes('QRIS PAYMENT GATEWAY CHAIZSTORE') ||
+    s.includes('PEMBAYARAN SUKSES DITERIMA') ||
+    s.includes('PESANAN DIPROSES ADMIN') ||
+    s.includes('Demi menjaga privasi data akun pribadi') ||
+    s.includes('Permisi Kak *') ||
+    s.includes('Pesanan Kakak sudah beres ya!') ||
+    s.includes('NOTA PESANAN CHAIZSTORE') ||
+    s.includes('DATA AKUN & AKSES') ||
+    s.includes('Garansi Resmi ChaizStore (100%)')
+  );
+}
+
 /**
  * Handler utama AI Bot untuk Grup WhatsApp maupun Chat Pribadi (DM).
  */
@@ -1085,26 +1107,23 @@ export async function handleAiIncomingMessage({
   remoteJid = '',
   isGroup = false,
   isPrivate = false,
+  isSelfChat = false,
   isReplyToBot = false,
   isMentioningBot = false,
   bridge
 }) {
   if (!aiConfig.enabled) return { handled: false, reason: 'ai_disabled' };
-  if (aiConfig.scope === 'group' && !isGroup) return { handled: false, reason: 'scope_mismatch' };
-  if (aiConfig.scope === 'private' && !isPrivate) return { handled: false, reason: 'scope_mismatch' };
+  if (!isSelfChat && aiConfig.scope === 'group' && !isGroup) {
+    return { handled: false, reason: 'scope_mismatch' };
+  }
+  if (!isSelfChat && aiConfig.scope === 'private' && !isPrivate) {
+    return { handled: false, reason: 'scope_mismatch' };
+  }
 
   const text = String(incomingText || '').trim();
-  if (!text) return { handled: false };
-
-  // Cegah AI membajak chat manual Admin sendiri kecuali Owner memakai prefix !ai / /ai
-  let cleanText = text;
-  if (msg?.key?.fromMe) {
-    if (/^[!/]ai\b/i.test(text)) {
-      cleanText = text.replace(/^[!/]ai\b/i, '').trim();
-      if (!cleanText) return { handled: false };
-    } else {
-      return { handled: false, reason: 'skip_fromMe_normal' };
-    }
+  if (!text) return { handled: false, reason: 'empty_text' };
+  if (isBotOwnAiOutputText(text)) {
+    return { handled: false, reason: 'skip_bot_own_output' };
   }
 
   const catalog = await getFreshCatalogForBot();
@@ -1122,6 +1141,27 @@ export async function handleAiIncomingMessage({
     senderJid: senderDmJid,
     customerName: String(msg?.pushName || '').trim() || 'Kak'
   });
+
+  // Izinkan pesan dari nomor sendiri pada Self-Chat, Grup (pesan toko), atau tes singkat DM
+  // sambil menjaga agar balasan manual Admin yang panjang di DM pembeli tidak dibajak AI.
+  let cleanText = text;
+  if (msg?.key?.fromMe) {
+    if (/^[!/]ai\b/i.test(text)) {
+      cleanText = text.replace(/^[!/]ai\b/i, '').trim();
+      if (!cleanText) return { handled: false, reason: 'empty_ai_cmd' };
+    } else if (!isSelfChat && !isGroup) {
+      const inActiveFlow = ['awaiting_buy_confirm', 'collecting_duration', 'collecting_identity', 'waiting_qris_payment'].includes(
+        session.stage
+      );
+      const isShortProductOrStockQuery =
+        cleanText.length <= 48 &&
+        (findMatchingProductsInText(cleanText, catalog).length > 0 ||
+          /\b(restock|stok|harga|katalog|mau beli|beli|order|makasih|terima kasih)\b/i.test(cleanText));
+      if (!inActiveFlow && !isShortProductOrStockQuery) {
+        return { handled: false, reason: 'skip_fromMe_manual_dm' };
+      }
+    }
+  }
 
   if (isGroup && !shouldGroupMessageEngageAi(cleanText, session, catalog, { isReplyToBot, isMentioningBot })) {
     return { handled: false, reason: 'group_non_store_chatter' };
@@ -1237,6 +1277,10 @@ ATURAN WAJIB:
 
 DATA KATALOG & GUDANG LIVE SAAT INI:
 ${gudangPrompt}`;
+
+  if (bridge.sendPresence) {
+    bridge.sendPresence(remoteJid, 'composing').catch(() => {});
+  }
 
   let decision = await callGeminiStructured({
     apiKey,

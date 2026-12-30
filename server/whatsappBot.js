@@ -200,11 +200,24 @@ function getPaymentImageMedia(cfg = paymentConfig) {
 
 function extractIncomingMessageText(msg) {
   let inner = msg?.message;
+  for (let depth = 0; depth < 6 && inner && typeof inner === 'object'; depth++) {
+    if (inner.ephemeralMessage?.message) {
+      inner = inner.ephemeralMessage.message;
+    } else if (inner.viewOnceMessage?.message) {
+      inner = inner.viewOnceMessage.message;
+    } else if (inner.viewOnceMessageV2?.message) {
+      inner = inner.viewOnceMessageV2.message;
+    } else if (inner.documentWithCaptionMessage?.message) {
+      inner = inner.documentWithCaptionMessage.message;
+    } else if (inner.deviceSentMessage?.message) {
+      inner = inner.deviceSentMessage.message;
+    } else if (inner.editedMessage?.message?.protocolMessage?.editedMessage) {
+      inner = inner.editedMessage.message.protocolMessage.editedMessage;
+    } else {
+      break;
+    }
+  }
   if (!inner || typeof inner !== 'object') return '';
-  if (inner.ephemeralMessage?.message) inner = inner.ephemeralMessage.message;
-  if (inner.viewOnceMessage?.message) inner = inner.viewOnceMessage.message;
-  if (inner.viewOnceMessageV2?.message) inner = inner.viewOnceMessageV2.message;
-  if (inner.documentWithCaptionMessage?.message) inner = inner.documentWithCaptionMessage.message;
 
   const candidate =
     inner.conversation ||
@@ -247,6 +260,12 @@ function buildAiRuntimeBridge(targetSock = waSock) {
     ioRef,
     isConnected: () => Boolean(targetSock || (waSock && botState.status === 'connected')),
     renderInvoiceReceiptPngBuffer,
+    sendPresence: async (jid, state = 'composing') => {
+      try {
+        const sock = targetSock || waSock;
+        await sock?.sendPresenceUpdate?.(state, jid);
+      } catch (_) {}
+    },
     sendWaMessage: async (jid, payload, options = undefined) => {
       const sock = targetSock || waSock;
       if (!sock) throw new Error('Bot WhatsApp belum tersambung.');
@@ -306,13 +325,31 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
         continue;
       }
 
-      const msgTs = Number(msg?.messageTimestamp || 0);
-      if (msgTs > 0 && nowSec - msgTs > 120) {
+      const rawTs = msg?.messageTimestamp;
+      const msgTs =
+        typeof rawTs === 'object' && rawTs !== null
+          ? Number(rawTs.low ?? rawTs.toNumber?.() ?? 0)
+          : Number(rawTs || 0);
+      if (msgTs > 0 && nowSec - msgTs > 180) {
         continue;
       }
 
       const incomingText = extractIncomingMessageText(msg);
       if (!incomingText) continue;
+
+      const botDigits = String(botState.connectedNumber || botState.botPhone || '')
+        .replace(/\D/g, '')
+        .replace(/^0/, '62');
+      const botLidUser = String(targetSock?.user?.lid || '').split(':')[0].split('@')[0];
+      const remotePrefix = remoteJid.split(':')[0].split('@')[0];
+      const isSelfChat = Boolean(
+        !isGroup &&
+          ((botDigits && remotePrefix === botDigits) || (botLidUser && remotePrefix === botLidUser))
+      );
+
+      console.log(
+        `💬 [WA BOT IN]: ${isGroup ? 'GRUP' : isSelfChat ? 'SELF' : 'DM'} | fromMe=${Boolean(msg?.key?.fromMe)} | ${remoteJid.slice(0, 26)} | "${incomingText.slice(0, 60)}"`
+      );
 
       const participantAlt = String(msg?.key?.participantAlt || '').trim();
       const participantRaw = String(msg?.key?.participant || '').trim();
@@ -394,6 +431,9 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
           });
           continue;
         }
+        // Jangan diteruskan ke Gemini AI bila masih dalam masa jeda cooldown 8 detik Auto-Payment
+        if (msgId) rememberBoundedId(processedIncomingMsgIds, msgId);
+        continue;
       }
 
       // 2. Gemini AI Service Bot (Cek Stok Gudang, 10s Followup, Pindah DM, QRIS Gateway & Nota PNG)
@@ -401,12 +441,10 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
         if (msgId) rememberBoundedId(processedIncomingMsgIds, msgId);
         const ctxInfo =
           msg?.message?.extendedTextMessage?.contextInfo ||
+          msg?.message?.deviceSentMessage?.message?.extendedTextMessage?.contextInfo ||
           msg?.message?.imageMessage?.contextInfo ||
           null;
         const isReplyToBot = Boolean(ctxInfo?.stanzaId && botSentMessageIds.has(ctxInfo.stanzaId));
-        const botDigits = String(botState.connectedNumber || botState.botPhone || '')
-          .replace(/\D/g, '')
-          .replace(/^0/, '62');
         const isMentioningBot = Boolean(
           botDigits &&
             Array.isArray(ctxInfo?.mentionedJid) &&
@@ -419,10 +457,14 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
           remoteJid,
           isGroup,
           isPrivate,
+          isSelfChat,
           isReplyToBot,
           isMentioningBot,
           bridge: buildAiRuntimeBridge(targetSock)
         });
+        console.log(
+          `🤖 [WA AI RESULT]: handled=${Boolean(aiResult?.handled)} action=${aiResult?.action || aiResult?.reason || '-'} model=${aiResult?.modelUsed || '-'}`
+        );
         if (aiResult?.handled) {
           replies.push({ remoteJid, isGroup, aiAction: aiResult.action, modelUsed: aiResult.modelUsed });
         }

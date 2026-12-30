@@ -614,7 +614,10 @@ function normalizeWaBotSnapshot(
     DEFAULT_PAYMENT_CONFIG
   );
   const effectiveKey = String(
-    resolvedAdminAiKey || process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || ''
+    resolvedAdminAiKey ||
+      process.env.GEMINI_API_KEY ||
+      process.env.VITE_GEMINI_API_KEY ||
+      ''
   ).trim();
   const aiConfig = sanitizeWaAiConfig(
     {
@@ -1144,8 +1147,10 @@ export default async function handler(req, res) {
         fbGetJson('sec_adm_ai_vault_v1')
       ]);
       const vaultAiKey = decryptAiKeyVault(config.vaultKey, rawAiKeyVault);
-      const envKey = String(process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || '').trim();
-      const resolvedKey = envKey || vaultAiKey;
+      const envKey = String(
+        process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || ''
+      ).trim();
+      const resolvedKey = vaultAiKey || envKey;
       return sendJson(res, 200, {
         success: true,
         data: normalizeWaBotSnapshot(rawState, rawOutbox, rawPaymentCfg, rawAiCfg, resolvedKey)
@@ -1165,7 +1170,9 @@ export default async function handler(req, res) {
       const incoming = body?.aiConfig && typeof body.aiConfig === 'object' ? body.aiConfig : body;
       const incomingKey = typeof incoming?.apiKey === 'string' ? incoming.apiKey.trim() : '';
       const existingVaultKey = decryptAiKeyVault(config.vaultKey, rawAiKeyVault);
-      const envKey = String(process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || '').trim();
+      const envKey = String(
+        process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || ''
+      ).trim();
       const effectiveKey = incomingKey || existingVaultKey || envKey;
 
       if (incomingKey && config.vaultKey) {
@@ -1216,7 +1223,9 @@ export default async function handler(req, res) {
 
       const resolvedKey =
         decryptAiKeyVault(config.vaultKey, rawAiKeyVault) ||
-        String(process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || '').trim();
+        String(
+          process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || ''
+        ).trim();
       if (resolvedKey) {
         const chosenModel = rawAiCfg?.primaryModel || 'gemini-flash-lite-latest';
         for (const m of [chosenModel, 'gemini-flash-lite-latest', 'gemini-3.5-flash-lite']) {

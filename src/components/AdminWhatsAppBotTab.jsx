@@ -228,13 +228,15 @@ export default function AdminWhatsAppBotTab({
   const handleSaveAiForm = async (e) => {
     if (e?.preventDefault) e.preventDefault();
     setAiFormError('');
+    const typedKey = aiApiKeyInput.trim();
+    const shouldUpdateKey = Boolean(typedKey && typedKey !== String(waAiConfig?.apiKey || '').trim());
     const payload = {
       enabled: Boolean(aiEnabled),
       scope: aiScope,
       followupDelaySec: Math.min(60, Math.max(5, Number(aiFollowupDelaySec) || 10)),
       qrisExpiryMinutes: Math.min(30, Math.max(3, Number(aiQrisExpiryMinutes) || 10)),
       primaryModel: aiPrimaryModel,
-      ...(aiApiKeyInput.trim() ? { apiKey: aiApiKeyInput.trim() } : {})
+      ...(shouldUpdateKey ? { apiKey: typedKey } : {})
     };
     const ok = await onSaveAiConfig?.(payload);
     if (ok !== false) {
