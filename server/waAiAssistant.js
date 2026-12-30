@@ -25,7 +25,8 @@ import {
 import {
   normalizeIndonesianWaPhone,
   formatRupiah,
-  formatWhatsAppReceiptCaption,
+  formatWhatsAppWebNotaCaption,
+  formatWhatsAppAccountOnlyMessage,
   formatWhatsAppFulfillMessage
 } from '../src/utils/format.js';
 import { buildInvoiceReceiptMeta } from '../src/utils/invoiceReceipt.js';
@@ -485,7 +486,13 @@ export async function fulfillPaidOrderFromGudang(
       };
       const fullNote = `${adminNote}${extraAccounts}`.trim();
       const receiptMeta = buildInvoiceReceiptMeta(updatedTrx, credData);
-      const caption = formatWhatsAppReceiptCaption(updatedTrx, 'premium_account', credData, fullNote);
+      const accountMessage = formatWhatsAppAccountOnlyMessage(
+        updatedTrx,
+        'premium_account',
+        credData,
+        fullNote
+      );
+      const notaCaption = formatWhatsAppWebNotaCaption(updatedTrx, credData);
       const fallbackMessage = formatWhatsAppFulfillMessage(
         updatedTrx,
         'premium_account',
@@ -501,7 +508,8 @@ export async function fulfillPaidOrderFromGudang(
         transaction: updatedTrx,
         receiptMeta,
         notaBuffer,
-        caption,
+        accountMessage,
+        notaCaption,
         fallbackMessage
       };
     }
@@ -969,15 +977,21 @@ async function beginQrisPaymentFlow({
       ioRef: bridge.ioRef
     });
 
-    if (fulfilled.mode === 'instant' && fulfilled.notaBuffer) {
+    if (fulfilled.mode === 'instant') {
+      // 1. Kirim data akun/password terlebih dahulu ke WA
       await bridge.sendWaMessage(dmJid, {
-        image: fulfilled.notaBuffer,
-        mimetype: 'image/png',
-        fileName: `Surat_Nota_${orderId}.png`,
-        caption: fulfilled.caption
+        text: fulfilled.accountMessage || fulfilled.fallbackMessage
       });
-    } else if (fulfilled.mode === 'instant') {
-      await bridge.sendWaMessage(dmJid, { text: fulfilled.fallbackMessage });
+      await new Promise((r) => setTimeout(r, 600));
+      // 2. Menyusul kirim Foto Surat Nota (hanya Gmail & No. HP pelanggan, tanpa akun)
+      if (fulfilled.notaBuffer) {
+        await bridge.sendWaMessage(dmJid, {
+          image: fulfilled.notaBuffer,
+          mimetype: 'image/png',
+          fileName: `Surat_Nota_${orderId}.png`,
+          caption: fulfilled.notaCaption
+        });
+      }
     } else {
       await bridge.sendWaMessage(dmJid, {
         text: `📦 *PESANAN DIPROSES ADMIN (MANUAL)*\nPembayaran #*${orderId}* (*${productInfo.name} - ${durationObj.name}*) sudah *LUNAS*.\nKarena produk ini menggunakan metode *Proses Manual*, pesanan Kakak sudah langsung masuk ke dashboard Admin ChaizStore! Admin akan segera memproses dan mengirim akun + Foto Surat Nota ke WhatsApp ini ya Kak 🙏⏳`

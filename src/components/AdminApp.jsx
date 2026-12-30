@@ -100,7 +100,7 @@ import {
   rejectAdminPasswordReset,
   listenToPasswordResetUpdates
 } from '../utils/passwordReset';
-import { compressImageFile, formatRupiah, resolveProductImageSrc, formatWhatsAppFulfillMessage, formatWhatsAppReceiptCaption, normalizeIndonesianWaPhone } from '../utils/format';
+import { compressImageFile, formatRupiah, resolveProductImageSrc, formatWhatsAppFulfillMessage, formatWhatsAppWebNotaCaption, formatWhatsAppAccountOnlyMessage, normalizeIndonesianWaPhone } from '../utils/format';
 import { buildInvoiceReceiptMeta, buildInvoiceReceiptSvgDataUrl } from '../utils/invoiceReceipt';
 import { playAdminOrderSound, playUserSuccessSound, isSoundEnabled, setSoundEnabled, unlockAudio, isAudioContextUnlocked } from '../utils/audioNotification';
 import { subscribeAdminSocket, isSocketConnected } from '../utils/socketClient';
@@ -2925,16 +2925,19 @@ export default function AdminApp() {
     duration: fulfillDuration,
     warranty: fulfillWarranty,
     code: fulfillCode,
-    email: order?.customerEmail || order?.userEmail || order?.email || fulfillAccount,
+    email:
+      (order?.customerEmail && order.customerEmail !== '-' ? order.customerEmail : '') ||
+      (order?.userEmail && order.userEmail !== '-' ? order.userEmail : '') ||
+      (order?.email && order.email !== '-' ? order.email : ''),
     phone: fulfillCustomerPhone || order?.customerPhone || order?.phone || order?.wa,
     adminProofUrl: fulfillProofPhoto?.dataUrl || null
   });
 
-  const buildCurrentFulfillWaMessage = (order) =>
-    formatWhatsAppFulfillMessage(order, fulfillMode, buildCurrentFulfillPayloadData(order), fulfillAdminNote);
+  const buildCurrentWebNotaCaption = (order) =>
+    formatWhatsAppWebNotaCaption(order, buildCurrentFulfillPayloadData(order));
 
-  const buildCurrentFulfillWaCaption = (order) =>
-    formatWhatsAppReceiptCaption(order, fulfillMode, buildCurrentFulfillPayloadData(order), fulfillAdminNote);
+  const buildCurrentAccountOnlyWaMessage = (order) =>
+    formatWhatsAppAccountOnlyMessage(order, fulfillMode, buildCurrentFulfillPayloadData(order), fulfillAdminNote);
 
   const buildCurrentReceiptMeta = (order) =>
     buildInvoiceReceiptMeta(order, buildCurrentFulfillPayloadData(order));
@@ -3003,6 +3006,7 @@ export default function AdminApp() {
 
     let cleanPhone = '';
     let waUrl = '';
+    const canAutoBotTwoStepWa = sendViaWhatsApp && waBotState?.status === 'connected';
 
     if (sendViaWhatsApp) {
       let targetPhone = fulfillCustomerPhone || selectedOrderForFulfill.customerPhone;
@@ -3025,21 +3029,22 @@ export default function AdminApp() {
         setFulfillCustomerPhone(manualPhone);
       }
 
-      const waMessage = buildCurrentFulfillWaMessage(selectedOrderForFulfill);
+      const waAccountFirstMsg = buildCurrentAccountOnlyWaMessage(selectedOrderForFulfill);
+      waUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(waAccountFirstMsg)}`;
 
-      waUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(waMessage)}`;
-
-      // Buka tab WhatsApp secara instan dengan link click helper agar tidak diblokir browser
-      try {
-        const waLink = document.createElement('a');
-        waLink.href = waUrl;
-        waLink.target = '_blank';
-        waLink.rel = 'noopener noreferrer';
-        document.body.appendChild(waLink);
-        waLink.click();
-        document.body.removeChild(waLink);
-      } catch (eWa) {
-        window.open(waUrl, '_blank');
+      // Jika Bot WA belum aktif/online, langsung buka tab wa.me berisi Akun saja terlebih dahulu
+      if (!canAutoBotTwoStepWa) {
+        try {
+          const waLink = document.createElement('a');
+          waLink.href = waUrl;
+          waLink.target = '_blank';
+          waLink.rel = 'noopener noreferrer';
+          document.body.appendChild(waLink);
+          waLink.click();
+          document.body.removeChild(waLink);
+        } catch (eWa) {
+          window.open(waUrl, '_blank');
+        }
       }
     }
 
@@ -3122,18 +3127,76 @@ export default function AdminApp() {
         : '';
 
       if (sendViaWhatsApp) {
-        showToast(
-          `Pesanan #${selectedOrderForFulfill.id} berhasil diproses & pesan WhatsApp dibuka!${stockNote}`,
-          'fa-brands fa-whatsapp text-success',
-          'success'
-        );
+        const targetPhoneRaw = fulfillCustomerPhone || selectedOrderForFulfill.customerPhone || cleanPhone;
+        const normTargetWa = normalizeIndonesianWaPhone(targetPhoneRaw);
+        const autoNotaMeta = buildCurrentReceiptMeta(selectedOrderForFulfill);
+        const autoNotaCaption = buildCurrentWebNotaCaption(selectedOrderForFulfill);
+        const accountFirstMsg = buildCurrentAccountOnlyWaMessage(selectedOrderForFulfill);
+        const targetId = selectedOrderForFulfill.id;
+        const targetName = selectedOrderForFulfill.customerName || 'Pelanggan';
+
+        if (canAutoBotTwoStepWa && normTargetWa.isValid) {
+          try {
+            // Langkah 1: Kirim Data Akun/Password ke WhatsApp terlebih dahulu
+            const accBotRes = await sendWaBotReceiptViaSql(
+              {
+                orderId: targetId,
+                customerName: targetName,
+                phone: normTargetWa.display08,
+                message: accountFirstMsg,
+                triggerSource: 'wa_fulfill_account'
+              },
+              adminSession?.token || ''
+            );
+            if (accBotRes?.data) {
+              setWaBotOutbox((prev) => [accBotRes.data, ...prev.filter((x) => x && x.id !== accBotRes.data.id)].slice(0, 25));
+            }
+            if (!accBotRes?.success && waUrl) {
+              window.open(waUrl, '_blank');
+            }
+            // Langkah 2 (belakangan): Kirim Foto Surat Nota (hanya Gmail & No. HP pelanggan, tanpa akun)
+            setTimeout(() => {
+              sendWaBotReceiptViaSql(
+                {
+                  orderId: targetId,
+                  customerName: targetName,
+                  phone: normTargetWa.display08,
+                  message: autoNotaCaption,
+                  receiptMeta: autoNotaMeta,
+                  fallbackMessage: autoNotaCaption,
+                  triggerSource: 'wa_fulfill_nota'
+                },
+                adminSession?.token || ''
+              )
+                .then((notaRes) => {
+                  if (notaRes?.data) {
+                    setWaBotOutbox((prev) => [notaRes.data, ...prev.filter((x) => x && x.id !== notaRes.data.id)].slice(0, 25));
+                  }
+                })
+                .catch(() => {});
+            }, 1200);
+          } catch (_) {
+            if (waUrl) window.open(waUrl, '_blank');
+          }
+          showToast(
+            `Pesanan #${targetId}: Akun dikirim ke WhatsApp dulu, lalu disusul Foto Nota (tanpa akun)!${stockNote}`,
+            'fa-brands fa-whatsapp text-success',
+            'success'
+          );
+        } else {
+          showToast(
+            `Pesanan #${targetId} diproses! Chat WhatsApp dibuka berisi Akun dulu (gunakan Unduh Foto Nota untuk Nota terpisah).${stockNote}`,
+            'fa-brands fa-whatsapp text-success',
+            'success'
+          );
+        }
       } else {
         const targetPhone = fulfillCustomerPhone || selectedOrderForFulfill.customerPhone || '';
         const normTarget = normalizeIndonesianWaPhone(targetPhone);
         if (normTarget.isValid) {
           const autoReceiptMeta = buildCurrentReceiptMeta(selectedOrderForFulfill);
-          const autoReceiptCaption = buildCurrentFulfillWaCaption(selectedOrderForFulfill);
-          const autoFallbackMsg = buildCurrentFulfillWaMessage(selectedOrderForFulfill);
+          // Proses di Web Saja: akun sudah dikirim di Web -> WA hanya kirim Foto Nota (Gmail & No. HP pelanggan saja, tanpa akun!)
+          const autoNotaCaption = buildCurrentWebNotaCaption(selectedOrderForFulfill);
           const targetId = selectedOrderForFulfill.id;
           const targetName = selectedOrderForFulfill.customerName || 'Pelanggan';
           sendWaBotReceiptViaSql(
@@ -3141,9 +3204,9 @@ export default function AdminApp() {
               orderId: targetId,
               customerName: targetName,
               phone: normTarget.display08,
-              message: autoReceiptCaption,
+              message: autoNotaCaption,
               receiptMeta: autoReceiptMeta,
-              fallbackMessage: autoFallbackMsg,
+              fallbackMessage: autoNotaCaption,
               triggerSource: 'web_fulfill'
             },
             adminSession?.token || ''
@@ -3153,13 +3216,13 @@ export default function AdminApp() {
                 setWaBotOutbox((prev) => [botRes.data, ...prev.filter((x) => x && x.id !== botRes.data.id)].slice(0, 25));
                 if (botRes.data.status === 'sent') {
                   showToast(
-                    `Pesanan #${targetId} diproses di Web & Foto Surat Nota terkirim ke WhatsApp ${normTarget.display08}!${stockNote}`,
+                    `Pesanan #${targetId} diproses di Web & Foto Nota saja terkirim ke WhatsApp ${normTarget.display08} (tanpa akun)!${stockNote}`,
                     'fa-brands fa-whatsapp text-success',
                     'success'
                   );
                 } else {
                   showToast(
-                    `Pesanan #${targetId} diproses di Web! Foto Surat Nota masuk antrean Bot WA.${stockNote}`,
+                    `Pesanan #${targetId} diproses di Web! Foto Nota saja masuk antrean Bot WA.${stockNote}`,
                     'fa-circle-check text-success',
                     'success'
                   );
@@ -3432,10 +3495,10 @@ export default function AdminApp() {
 
   const handleCopyWaText = () => {
     if (!selectedOrderForFulfill) return;
-    const msg = buildCurrentFulfillWaMessage(selectedOrderForFulfill);
+    const msg = buildCurrentAccountOnlyWaMessage(selectedOrderForFulfill);
     navigator.clipboard.writeText(msg);
     setCopyWaSuccess(true);
-    showToast('Teks pesan WhatsApp berhasil disalin ke clipboard!', 'fa-copy', 'success');
+    showToast('Teks pesan akun WhatsApp berhasil disalin ke clipboard!', 'fa-copy', 'success');
     setTimeout(() => setCopyWaSuccess(false), 2500);
   };
 
@@ -9760,10 +9823,8 @@ export default function AdminApp() {
                 account: 'admin@chaizstore.online',
                 phone: phone08
               };
-              const testAdminNote = `Tes otomatis Surat Nota Resmi UMKM JB Chaizstore dari Bot ${waBotState.botName || 'ChaizStore Official Bot'} (Status: Aktif 24 Jam).`;
               const testMeta = buildInvoiceReceiptMeta(testOrderStub, testCredStub);
-              const testMsg = formatWhatsAppReceiptCaption(testOrderStub, 'premium_account', testCredStub, testAdminNote);
-              const testFallbackMsg = formatWhatsAppFulfillMessage(testOrderStub, 'premium_account', testCredStub, testAdminNote);
+              const testMsg = formatWhatsAppWebNotaCaption(testOrderStub, testCredStub);
               const res = await sendWaBotReceiptViaSql(
                 {
                   orderId: testId,
@@ -9771,7 +9832,7 @@ export default function AdminApp() {
                   phone: phone08,
                   message: testMsg,
                   receiptMeta: testMeta,
-                  fallbackMessage: testFallbackMsg,
+                  fallbackMessage: testMsg,
                   triggerSource: 'bot_test'
                 },
                 adminSession?.token || ''
@@ -12839,7 +12900,8 @@ export default function AdminApp() {
                   {(() => {
                     const previewMeta = buildCurrentReceiptMeta(selectedOrderForFulfill);
                     const previewImgSrc = buildInvoiceReceiptSvgDataUrl(previewMeta, invoiceLogoDataUrl);
-                    const previewCaption = buildCurrentFulfillWaCaption(selectedOrderForFulfill);
+                    const previewNotaCaption = buildCurrentWebNotaCaption(selectedOrderForFulfill);
+                    const previewAccountMsg = buildCurrentAccountOnlyWaMessage(selectedOrderForFulfill);
                     return (
                       <div className="fulfill-wa-preview-card">
                         <div className="fulfill-wa-preview-header">
@@ -12847,14 +12909,14 @@ export default function AdminApp() {
                             <i className="fa-solid fa-eye"></i> Live Preview Foto Nota &amp; Pesan WA
                           </span>
                           <span style={{ fontSize: '11px', color: '#64748b' }}>
-                            Field kosong otomatis tidak dimasukkan
+                            Nota bebas akun • Hanya Gmail &amp; No. HP pelanggan
                           </span>
                         </div>
 
                         <div className="fulfill-invoice-preview-box">
                           <div className="fulfill-invoice-preview-topbar">
                             <span>
-                              <i className="fa-solid fa-file-invoice"></i> Surat Nota Resmi (UMKM JB Chaizstore)
+                              <i className="fa-solid fa-file-invoice"></i> Surat Nota Resmi (Tanpa Akun)
                             </span>
                             <button
                               type="button"
@@ -12873,15 +12935,23 @@ export default function AdminApp() {
                         </div>
 
                         <div className="fulfill-wa-caption-label">
-                          <i className="fa-solid fa-comment-dots"></i> Caption Pesan WhatsApp (Terkirim Bersama Foto Nota)
+                          <i className="fa-solid fa-receipt"></i> Caption Nota WA (Proses di Web Saja / Nota Terpisah)
                         </div>
                         <div className="fulfill-wa-preview-bubble">
-                          {renderFormattedWaPreview(previewCaption)}
+                          {renderFormattedWaPreview(previewNotaCaption)}
                         </div>
+
+                        <div className="fulfill-wa-caption-label" style={{ marginTop: '10px' }}>
+                          <i className="fa-solid fa-key"></i> Pesan Akun WA #1 (Hanya Terkirim Jika Klik Kirim Lewat WhatsApp)
+                        </div>
+                        <div className="fulfill-wa-preview-bubble">
+                          {renderFormattedWaPreview(previewAccountMsg)}
+                        </div>
+
                         <div className="fulfill-wa-rule-notice">
                           <i className="fa-solid fa-circle-check" style={{ marginTop: '2px' }}></i>
                           <span>
-                            <strong>Struk Foto Otomatis:</strong> Saat memilih <em>Proses di Web Saja</em> atau pesanan <em>Instant</em>, Bot WA otomatis mengirim <strong>Foto Surat Nota UMKM JB Chaizstore</strong> di atas beserta <strong>Caption bersih</strong> (Data Akun &amp; Catatan Admin).
+                            <strong>Aturan Pisah Akun &amp; Nota:</strong> Saat memilih <em>Proses di Web Saja</em> (atau Instant Web), akun dikirim lewat website sehingga WhatsApp <strong>hanya menerima Foto Nota + Gmail &amp; No. HP pelanggan</strong>. Saat memilih <em>Kirim Pesanan ke WhatsApp Pelanggan</em>, Bot mengirim <strong>Pesan Akun dulu</strong> lalu menyusul <strong>Foto Nota</strong>.
                           </span>
                         </div>
 

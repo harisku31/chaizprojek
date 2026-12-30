@@ -547,7 +547,7 @@ export default function AdminWhatsAppBotTab({
             <div className="wa-bot-rule-chip">
               <i className="fa-solid fa-globe"></i>
               <span>
-                <strong>Proses di Web Saja</strong> -&gt; Kirim Struk Otomatis
+                <strong>Proses di Web Saja</strong> -&gt; Kirim Nota Saja (Gmail &amp; No. HP)
               </span>
             </div>
             <div className="wa-bot-rule-chip">
@@ -573,7 +573,11 @@ export default function AdminWhatsAppBotTab({
                 const st = String(job.status || 'queued');
                 const sourceLabel =
                   job.triggerSource === 'instant_auto'
-                    ? 'Instant Auto'
+                    ? 'Instant Auto (Nota)'
+                    : job.triggerSource === 'wa_fulfill_account'
+                    ? 'Kirim Akun WA'
+                    : job.triggerSource === 'wa_fulfill_nota'
+                    ? 'Kirim Nota WA'
                     : job.triggerSource === 'bot_test'
                     ? 'Tes Bot'
                     : job.triggerSource === 'payment_test'
@@ -584,7 +588,7 @@ export default function AdminWhatsAppBotTab({
                     ? 'Auto Payment (Pribadi)'
                     : job.triggerSource === 'ai_bot_order'
                     ? 'AI Kasir Bot'
-                    : 'Proses di Web';
+                    : 'Proses di Web (Nota)';
                 return (
                   <div key={job.id} className={`wa-bot-outbox-item status-${st}`}>
                     <div className="wa-bot-outbox-top">

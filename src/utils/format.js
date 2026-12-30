@@ -425,6 +425,61 @@ function buildFulfillDetailSections(mode = 'premium_account', data = {}, adminNo
 }
 
 /**
+ * Membangun caption Surat Nota khusus untuk WA (Proses di Web / Instant Web / Nota Terpisah).
+ * HANYA mencantumkan Gmail & No. WhatsApp pelanggan — TIDAK mengirim akun/password/PIN produk ke WA.
+ */
+export function formatWhatsAppWebNotaCaption(order, data = {}) {
+  if (!order) return '';
+  const sTrim = (val) => (val === null || val === undefined ? '' : String(val).trim());
+  const customerEmail = sTrim(
+    order.customerEmail && order.customerEmail !== '-'
+      ? order.customerEmail
+      : order.userEmail && order.userEmail !== '-'
+      ? order.userEmail
+      : order.email && order.email !== '-'
+      ? order.email
+      : data.email
+  );
+  const customerPhone = sTrim(data.phone || order.customerPhone || order.phone || order.wa);
+  const productName = sTrim(order.productName) || 'ChaizStore';
+
+  const lines = [`🧾 *NOTA PESANAN CHAIZSTORE*`];
+  if (customerEmail && customerEmail !== '-') {
+    lines.push(`• *Nama Gmail Pelanggan:* ${customerEmail}`);
+  }
+  if (customerPhone && customerPhone !== '-') {
+    lines.push(`• *No. WhatsApp:* ${customerPhone}`);
+  }
+
+  lines.push(``);
+  lines.push(`✅ Pesanan *${productName}* telah selesai. Foto Surat Nota resmi terlampir (cek akun di *Riwayat Pesanan* website).`);
+  lines.push(``);
+  lines.push(`━━━━━━━━━━━━━━━`);
+  lines.push(`🛡️ *Garansi Resmi ChaizStore (100%)*`);
+  lines.push(`Ada kendala login atau aktivasi? Langsung balas chat ini ya kak 🙏✨`);
+
+  return lines.join('\n').trim();
+}
+
+/**
+ * Membangun pesan khusus Pengiriman Akun lewat WhatsApp (dikirim PERTAMA sebelum Foto Nota terpisah).
+ */
+export function formatWhatsAppAccountOnlyMessage(order, mode = 'premium_account', data = {}, adminNote = '') {
+  if (!order) return '';
+  const sTrim = (val) => (val === null || val === undefined ? '' : String(val).trim());
+  const customerName = sTrim(order.customerName) || 'Kak';
+  const productName = sTrim(order.productName) || 'Produk';
+
+  const lines = [
+    `Halo kak *${customerName}*, salam dari *ChaizStore* ✨`,
+    `Berikut data akun/akses pesanan *${productName}* Anda:`,
+    ``,
+    ...buildFulfillDetailSections(mode, data, adminNote)
+  ];
+  return lines.join('\n').trim();
+}
+
+/**
  * Membangun caption WhatsApp ringkas & bersih untuk dikirim bersama Foto Surat Nota resmi.
  * Hanya berisi DATA AKUN & AKSES, CATATAN ADMIN, dan footer garansi resmi.
  */

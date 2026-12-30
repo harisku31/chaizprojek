@@ -23,7 +23,7 @@ import {
 } from './sqlApi.js';
 import { STORE_CLOSURE_CONFIG } from '../data/config.js';
 import { claimVaultAccountsForInstantOrder } from './productDatabase.js';
-import { formatWhatsAppFulfillMessage, formatWhatsAppReceiptCaption, normalizeIndonesianWaPhone } from './format.js';
+import { formatWhatsAppWebNotaCaption, formatWhatsAppFulfillMessage, normalizeIndonesianWaPhone } from './format.js';
 import { buildInvoiceReceiptMeta } from './invoiceReceipt.js';
 import { sendWaBotReceiptViaSql } from './sqlApi.js';
 
@@ -812,30 +812,16 @@ export function createTransaction({
               })
               .join('\n')
           : '';
-      const instantNote = `${newTrx.adminNote || ''}${extraAccounts}`.trim();
       const instantCredData = {
-        account: newTrx.credentials?.account || '',
-        password: newTrx.credentials?.password || '',
-        profile: newTrx.credentials?.profile || '',
-        pin: newTrx.credentials?.pin || '',
         duration: newTrx.productDuration || '',
         warranty: newTrx.warrantyPeriod || 'Sesuai Paket',
         email: newTrx.customerEmail || '',
         phone: normPhone.display08
       };
       const instantReceiptMeta = buildInvoiceReceiptMeta(newTrx, instantCredData);
-      const instantCaptionMsg = formatWhatsAppReceiptCaption(
-        newTrx,
-        'premium_account',
-        instantCredData,
-        instantNote
-      );
-      const instantFullFallbackMsg = formatWhatsAppFulfillMessage(
-        newTrx,
-        'premium_account',
-        instantCredData,
-        instantNote
-      );
+      // Instant di Website: akun sudah diterima di halaman Riwayat Pesanan web,
+      // jadi WA hanya kirim Foto Surat Nota + Gmail & No. HP pelanggan (tanpa akun/password).
+      const instantNotaCaption = formatWhatsAppWebNotaCaption(newTrx, instantCredData);
 
       Promise.race([
         Promise.allSettled([fbMainWritePromise, sqlCreatePromise]),
@@ -846,9 +832,9 @@ export function createTransaction({
             orderId: newTrx.id,
             customerName: newTrx.customerName || 'Pelanggan',
             phone: normPhone.display08,
-            message: instantCaptionMsg,
+            message: instantNotaCaption,
             receiptMeta: instantReceiptMeta,
-            fallbackMessage: instantFullFallbackMsg,
+            fallbackMessage: instantNotaCaption,
             triggerSource: 'instant_auto'
           })
         )
