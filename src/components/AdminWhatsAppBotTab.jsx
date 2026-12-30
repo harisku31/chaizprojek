@@ -1,15 +1,26 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { normalizeIndonesianWaPhone } from '../utils/format';
+import { normalizeIndonesianWaPhone, compressImageFile } from '../utils/format';
+import {
+  DEFAULT_PAYMENT_CONFIG,
+  DEFAULT_PAYMENT_IMAGE_URL,
+  DEFAULT_PAYMENT_KEYWORDS,
+  DEFAULT_PAYMENT_MESSAGE,
+  parsePaymentKeywords
+} from '../utils/waPaymentConfig';
 
 export default function AdminWhatsAppBotTab({
   waBotState = {},
   waBotOutbox = [],
+  waPaymentConfig = DEFAULT_PAYMENT_CONFIG,
   isActivating = false,
   isDisconnecting = false,
+  isSavingPayment = false,
   onRefresh,
   onActivate,
   onDisconnect,
-  onSendTestReceipt
+  onSendTestReceipt,
+  onSavePaymentConfig,
+  onSendPaymentTest
 }) {
   const [botNameInput, setBotNameInput] = useState(
     () => waBotState.botName || 'ChaizStore Official Bot'
@@ -19,8 +30,38 @@ export default function AdminWhatsAppBotTab({
   const [formError, setFormError] = useState('');
   const [testPhoneInput, setTestPhoneInput] = useState('');
   const [isSendingTest, setIsSendingTest] = useState(false);
+
+  // Auto-Reply Payment ("pay" / "payment") state
+  const [payEnabled, setPayEnabled] = useState(() => waPaymentConfig?.enabled !== false);
+  const [payScope, setPayScope] = useState(() => waPaymentConfig?.scope || 'all');
+  const [payReplyToSelf, setPayReplyToSelf] = useState(() => waPaymentConfig?.replyToSelf !== false);
+  const [payIncludeImage, setPayIncludeImage] = useState(() => waPaymentConfig?.includeImage !== false);
+  const [payKeywordsText, setPayKeywordsText] = useState(() =>
+    (waPaymentConfig?.keywords || DEFAULT_PAYMENT_KEYWORDS).join(', ')
+  );
+  const [payMessage, setPayMessage] = useState(
+    () => waPaymentConfig?.message || DEFAULT_PAYMENT_MESSAGE
+  );
+  const [payImageDataUrl, setPayImageDataUrl] = useState(() => waPaymentConfig?.imageDataUrl || '');
+  const [hasEditedPayment, setHasEditedPayment] = useState(false);
+  const [payFormError, setPayFormError] = useState('');
+  const [payTestPhone, setPayTestPhone] = useState('');
+  const [isSendingPayTest, setIsSendingPayTest] = useState(false);
+
   const stageRef = useRef(null);
   const shouldScrollStageRef = useRef(false);
+  const payFileInputRef = useRef(null);
+
+  useEffect(() => {
+    if (hasEditedPayment || !waPaymentConfig) return;
+    setPayEnabled(waPaymentConfig.enabled !== false);
+    setPayScope(waPaymentConfig.scope || 'all');
+    setPayReplyToSelf(waPaymentConfig.replyToSelf !== false);
+    setPayIncludeImage(waPaymentConfig.includeImage !== false);
+    setPayKeywordsText((waPaymentConfig.keywords || DEFAULT_PAYMENT_KEYWORDS).join(', '));
+    setPayMessage(waPaymentConfig.message || DEFAULT_PAYMENT_MESSAGE);
+    setPayImageDataUrl(waPaymentConfig.imageDataUrl || '');
+  }, [waPaymentConfig, hasEditedPayment]);
 
   useEffect(() => {
     if (hasEditedInputs) return;
@@ -77,6 +118,73 @@ export default function AdminWhatsAppBotTab({
       await onSendTestReceipt?.(norm.display08);
     } finally {
       setIsSendingTest(false);
+    }
+  };
+
+  const handleUploadPaymentImage = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type?.startsWith('image/')) {
+      setPayFormError('Pilih file gambar (JPG, PNG, atau WebP) untuk foto QRIS / Payment.');
+      return;
+    }
+    setPayFormError('');
+    const compressed = await compressImageFile(file, 1080, 1440, 0.85);
+    if (compressed) {
+      setHasEditedPayment(true);
+      setPayImageDataUrl(compressed);
+      setPayIncludeImage(true);
+    } else {
+      setPayFormError('Gagal membaca gambar yang dipilih. Coba file lain.');
+    }
+  };
+
+  const buildPaymentPayload = () => ({
+    enabled: Boolean(payEnabled),
+    scope: payScope,
+    replyToSelf: Boolean(payReplyToSelf),
+    includeImage: Boolean(payIncludeImage),
+    keywords: parsePaymentKeywords(payKeywordsText),
+    message: String(payMessage || '').trim() || DEFAULT_PAYMENT_MESSAGE,
+    imageDataUrl: payImageDataUrl || ''
+  });
+
+  const handleSavePaymentForm = async (e) => {
+    if (e?.preventDefault) e.preventDefault();
+    setPayFormError('');
+    const kws = parsePaymentKeywords(payKeywordsText);
+    if (kws.length === 0) {
+      setPayFormError('Minimal masukkan 1 kata kunci pemicu (misal: pay, payment).');
+      return;
+    }
+    if (!String(payMessage || '').trim()) {
+      setPayFormError('Pesan Payment tidak boleh kosong.');
+      return;
+    }
+    const ok = await onSavePaymentConfig?.(buildPaymentPayload());
+    if (ok !== false) {
+      setHasEditedPayment(false);
+    }
+  };
+
+  const handleTestPaymentSend = async (e) => {
+    if (e?.preventDefault) e.preventDefault();
+    setPayFormError('');
+    const norm = normalizeIndonesianWaPhone(payTestPhone || testPhoneInput || botPhoneInput);
+    if (!norm.isValid) {
+      setPayFormError('Masukkan nomor WhatsApp tujuan tes yang valid (awalan 08xx).');
+      return;
+    }
+    setIsSendingPayTest(true);
+    try {
+      if (hasEditedPayment && onSavePaymentConfig) {
+        const savedOk = await onSavePaymentConfig(buildPaymentPayload());
+        if (savedOk !== false) setHasEditedPayment(false);
+      }
+      await onSendPaymentTest?.(norm.display08);
+    } finally {
+      setIsSendingPayTest(false);
     }
   };
 
@@ -398,6 +506,12 @@ export default function AdminWhatsAppBotTab({
                     ? 'Instant Auto'
                     : job.triggerSource === 'bot_test'
                     ? 'Tes Bot'
+                    : job.triggerSource === 'payment_test'
+                    ? 'Tes Payment'
+                    : job.triggerSource === 'auto_payment_group'
+                    ? 'Auto Payment (Grup)'
+                    : job.triggerSource === 'auto_payment_private'
+                    ? 'Auto Payment (Pribadi)'
                     : 'Proses di Web';
                 return (
                   <div key={job.id} className={`wa-bot-outbox-item status-${st}`}>
@@ -443,6 +557,256 @@ export default function AdminWhatsAppBotTab({
             </div>
           )}
         </div>
+      </div>
+
+      {/* AUTO-REPLY PAYMENT ("pay" / "payment") SECTION */}
+      <div className="wa-bot-card wa-pay-card" data-testid="wa-pay-auto-card">
+        <div className="wa-pay-header">
+          <div className="wa-pay-header-left">
+            <div className="wa-pay-icon">
+              <i className="fa-solid fa-qrcode"></i>
+            </div>
+            <div>
+              <div className="wa-pay-title-row">
+                <h3>Auto-Reply Payment (Grup &amp; Pribadi)</h3>
+                <span className={`wa-pay-status-badge ${payEnabled ? 'is-active' : 'is-paused'}`}>
+                  <i className={`fa-solid ${payEnabled ? 'fa-bolt' : 'fa-pause'}`}></i>
+                  {payEnabled
+                    ? `Aktif (${payScope === 'group' ? 'Hanya Grup' : payScope === 'private' ? 'Hanya Pribadi' : 'Grup & Pribadi'})`
+                    : 'Nonaktif'}
+                </span>
+              </div>
+              <p className="wa-pay-sub">
+                Setiap ada yang mengetik <strong>pay</strong> atau <strong>payment</strong> di Grup WA maupun Chat
+                Pribadi, Bot otomatis membalas <strong>Foto QRIS + Teks Payment ChaizStore</strong> di bawah ini.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={payEnabled}
+            data-testid="wa-pay-enable-toggle"
+            className={`wa-pay-toggle-btn ${payEnabled ? 'is-on' : 'is-off'}`}
+            onClick={() => {
+              setHasEditedPayment(true);
+              setPayEnabled((v) => !v);
+            }}
+          >
+            <span className="wa-pay-toggle-knob"></span>
+            <span>{payEnabled ? 'AKTIF' : 'MATI'}</span>
+          </button>
+        </div>
+
+        <form onSubmit={handleSavePaymentForm} className="wa-pay-form">
+          <div className="wa-pay-controls-row">
+            <div className="wa-bot-field">
+              <label>
+                <i className="fa-solid fa-comments"></i> Target Balas Otomatis
+              </label>
+              <div className="wa-pay-scope-group">
+                {[
+                  { id: 'all', label: 'Grup & Pribadi', icon: 'fa-users' },
+                  { id: 'group', label: 'Hanya Grup', icon: 'fa-user-group' },
+                  { id: 'private', label: 'Hanya Pribadi', icon: 'fa-user' }
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`wa-pay-scope-btn ${payScope === opt.id ? 'active' : ''}`}
+                    onClick={() => {
+                      setHasEditedPayment(true);
+                      setPayScope(opt.id);
+                    }}
+                  >
+                    <i className={`fa-solid ${opt.icon}`}></i> {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="wa-bot-field">
+              <label htmlFor="wa-pay-keywords-input">
+                <i className="fa-solid fa-key"></i> Kata Kunci Pemicu (pisahkan dengan koma)
+              </label>
+              <input
+                id="wa-pay-keywords-input"
+                type="text"
+                value={payKeywordsText}
+                onChange={(e) => {
+                  setHasEditedPayment(true);
+                  setPayKeywordsText(e.target.value);
+                  setPayFormError('');
+                }}
+                placeholder="pay, payment"
+              />
+              <small className="wa-pay-hint">
+                Aman anti salah kirim: kata seperti &ldquo;gopay&rdquo; atau &ldquo;paypal&rdquo; tidak memicu kata &ldquo;pay&rdquo;.
+              </small>
+            </div>
+          </div>
+
+          <label className="wa-pay-checkbox-line">
+            <input
+              type="checkbox"
+              checked={payReplyToSelf}
+              onChange={(e) => {
+                setHasEditedPayment(true);
+                setPayReplyToSelf(e.target.checked);
+              }}
+            />
+            <span>
+              <strong>Balas juga saat nomor Admin sendiri mengetik kata kunci</strong> (berguna saat Anda sendiri mengetik{' '}
+              <code>pay</code> / <code>payment</code> di grup atau chat pelanggan)
+            </span>
+          </label>
+
+          <div className="wa-pay-content-grid">
+            {/* Left: Foto QRIS / Payment */}
+            <div className="wa-pay-media-box">
+              <div className="wa-pay-box-head">
+                <span>
+                  <i className="fa-solid fa-image"></i> Foto QRIS / Payment
+                </span>
+                <label className="wa-pay-mini-check">
+                  <input
+                    type="checkbox"
+                    checked={payIncludeImage}
+                    onChange={(e) => {
+                      setHasEditedPayment(true);
+                      setPayIncludeImage(e.target.checked);
+                    }}
+                  />
+                  <span>Kirim Foto</span>
+                </label>
+              </div>
+
+              <div className={`wa-pay-img-frame ${!payIncludeImage ? 'is-disabled' : ''}`}>
+                <img
+                  src={payImageDataUrl || DEFAULT_PAYMENT_IMAGE_URL}
+                  alt="Foto QRIS Payment ChaizStore"
+                  data-testid="wa-pay-qris-preview"
+                />
+                {!payIncludeImage && (
+                  <div className="wa-pay-img-off-overlay">Foto dinonaktifkan (kirim teks saja)</div>
+                )}
+              </div>
+
+              <div className="wa-pay-media-btns">
+                <input
+                  ref={payFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={handleUploadPaymentImage}
+                />
+                <button
+                  type="button"
+                  className="wa-pay-secondary-btn"
+                  onClick={() => payFileInputRef.current?.click()}
+                >
+                  <i className="fa-solid fa-upload"></i> Ganti Foto
+                </button>
+                <button
+                  type="button"
+                  className="wa-pay-secondary-btn"
+                  onClick={() => {
+                    setHasEditedPayment(true);
+                    setPayImageDataUrl('');
+                    setPayIncludeImage(true);
+                  }}
+                >
+                  <i className="fa-solid fa-rotate-left"></i> Foto QRIS Bawaan
+                </button>
+              </div>
+            </div>
+
+            {/* Right: Pesan Teks Payment */}
+            <div className="wa-pay-text-box">
+              <div className="wa-pay-box-head">
+                <label htmlFor="wa-pay-message-input">
+                  <i className="fa-solid fa-align-left"></i> Pesan Teks Payment (Caption Foto)
+                </label>
+                <button
+                  type="button"
+                  className="wa-pay-reset-link"
+                  onClick={() => {
+                    setHasEditedPayment(true);
+                    setPayMessage(DEFAULT_PAYMENT_MESSAGE);
+                    setPayKeywordsText(DEFAULT_PAYMENT_KEYWORDS.join(', '));
+                  }}
+                >
+                  Reset Teks Default
+                </button>
+              </div>
+
+              <textarea
+                id="wa-pay-message-input"
+                className="wa-pay-textarea"
+                rows={13}
+                value={payMessage}
+                onChange={(e) => {
+                  setHasEditedPayment(true);
+                  setPayMessage(e.target.value);
+                  setPayFormError('');
+                }}
+                placeholder={DEFAULT_PAYMENT_MESSAGE}
+              />
+            </div>
+          </div>
+
+          {payFormError && (
+            <div className="wa-bot-alert is-error">
+              <i className="fa-solid fa-triangle-exclamation"></i>
+              <span>{payFormError}</span>
+            </div>
+          )}
+
+          <div className="wa-pay-footer-actions">
+            <button
+              type="submit"
+              className="wa-pay-save-btn"
+              disabled={isSavingPayment}
+              data-testid="wa-pay-save-btn"
+            >
+              {isSavingPayment ? (
+                <>
+                  <i className="fa-solid fa-spinner fa-spin"></i> Menyimpan...
+                </>
+              ) : (
+                <>
+                  <i className="fa-solid fa-floppy-disk"></i> Simpan Pengaturan Auto-Payment
+                </>
+              )}
+            </button>
+
+            <div className="wa-pay-test-group">
+              <input
+                type="tel"
+                inputMode="numeric"
+                placeholder="No. WA tes payment (08xxx)"
+                value={payTestPhone}
+                onChange={(e) => setPayTestPhone(e.target.value.replace(/[^0-9+]/g, ''))}
+                data-testid="wa-pay-test-phone"
+              />
+              <button
+                type="button"
+                className="wa-bot-test-btn"
+                disabled={isSendingPayTest || isSavingPayment}
+                onClick={handleTestPaymentSend}
+                data-testid="wa-pay-test-btn"
+              >
+                {isSendingPayTest ? (
+                  <i className="fa-solid fa-spinner fa-spin"></i>
+                ) : (
+                  <i className="fa-solid fa-paper-plane"></i>
+                )}{' '}
+                Tes Kirim Payment
+              </button>
+            </div>
+          </div>
+        </form>
       </div>
     </div>
   );

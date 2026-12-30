@@ -11,6 +11,12 @@ import QRCode from 'qrcode';
 import { Resvg } from '@resvg/resvg-js';
 import { normalizeIndonesianWaPhone } from '../src/utils/format.js';
 import { buildInvoiceReceiptMeta, buildInvoiceReceiptSvg } from '../src/utils/invoiceReceipt.js';
+import {
+  DEFAULT_PAYMENT_CONFIG,
+  DEFAULT_PAYMENT_MESSAGE,
+  sanitizeWaPaymentConfig,
+  matchesPaymentTrigger
+} from '../src/utils/waPaymentConfig.js';
 
 let cachedLogoDataUrl = null;
 
@@ -90,6 +96,8 @@ const FIREBASE_DB_URL = 'https://chaizstore-default-rtdb.asia-southeast1.firebas
 const WA_STATE_PATH = 'chaiz_wa_bot/state';
 const WA_COMMAND_PATH = 'chaiz_wa_bot/command';
 const WA_OUTBOX_PATH = 'chaiz_wa_bot/outbox';
+const WA_PAYMENT_CONFIG_PATH = 'chaiz_wa_bot/payment_config';
+const PAYMENT_CONFIG_FILE = path.join(__dirname, 'data', 'wa_payment_config.json');
 
 const SILENT_LOGGER = {
   level: 'silent',
@@ -113,6 +121,221 @@ let isSseConnected = false;
 let consecutiveQrTimeouts = 0;
 let lastHandledCommandId = '';
 const processedOutboxIds = new Set();
+const processedIncomingMsgIds = new Set();
+const botSentMessageIds = new Set();
+const lastPaymentReplyByChat = new Map();
+let cachedDefaultPaymentImgBuf = null;
+
+function rememberBoundedId(setRef, id, limit = 600) {
+  if (!id) return;
+  if (setRef.size >= limit) {
+    const first = setRef.values().next().value;
+    if (first !== undefined) setRef.delete(first);
+  }
+  setRef.add(id);
+}
+
+function loadLocalPaymentConfig() {
+  try {
+    if (fs.existsSync(PAYMENT_CONFIG_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(PAYMENT_CONFIG_FILE, 'utf8'));
+      return sanitizeWaPaymentConfig(raw);
+    }
+  } catch (_) {}
+  return sanitizeWaPaymentConfig(DEFAULT_PAYMENT_CONFIG);
+}
+
+function persistLocalPaymentConfig(cfg) {
+  try {
+    fs.mkdirSync(path.dirname(PAYMENT_CONFIG_FILE), { recursive: true });
+    fs.writeFileSync(PAYMENT_CONFIG_FILE, JSON.stringify(cfg, null, 2), 'utf8');
+  } catch (_) {}
+}
+
+let paymentConfig = loadLocalPaymentConfig();
+
+function getPaymentImageMedia(cfg = paymentConfig) {
+  if (!cfg || !cfg.includeImage) return null;
+  const customUrl = String(cfg.imageDataUrl || '').trim();
+  if (customUrl) {
+    const m = customUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (m) {
+      try {
+        return { buffer: Buffer.from(m[2], 'base64'), mimetype: m[1].toLowerCase() };
+      } catch (_) {}
+    }
+  }
+
+  if (!cachedDefaultPaymentImgBuf) {
+    const candidates = [
+      path.join(__dirname, '..', 'public', 'payment-qris-chaizstore.jpg'),
+      path.join(__dirname, '..', 'dist', 'payment-qris-chaizstore.jpg'),
+      path.join(__dirname, '..', 'public', 'Qris.png')
+    ];
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync(candidate)) {
+          cachedDefaultPaymentImgBuf = {
+            buffer: fs.readFileSync(candidate),
+            mimetype: candidate.endsWith('.png') ? 'image/png' : 'image/jpeg'
+          };
+          break;
+        }
+      } catch (_) {}
+    }
+  }
+  return cachedDefaultPaymentImgBuf || null;
+}
+
+function extractIncomingMessageText(msg) {
+  let inner = msg?.message;
+  if (!inner || typeof inner !== 'object') return '';
+  if (inner.ephemeralMessage?.message) inner = inner.ephemeralMessage.message;
+  if (inner.viewOnceMessage?.message) inner = inner.viewOnceMessage.message;
+  if (inner.viewOnceMessageV2?.message) inner = inner.viewOnceMessageV2.message;
+  if (inner.documentWithCaptionMessage?.message) inner = inner.documentWithCaptionMessage.message;
+
+  const candidate =
+    inner.conversation ||
+    inner.extendedTextMessage?.text ||
+    inner.imageMessage?.caption ||
+    inner.videoMessage?.caption ||
+    inner.buttonsResponseMessage?.selectedDisplayText ||
+    inner.templateButtonReplyMessage?.selectedDisplayText ||
+    '';
+  return String(candidate || '').trim();
+}
+
+export function getWhatsappPaymentConfig() {
+  return { ...paymentConfig, keywords: [...(paymentConfig.keywords || [])] };
+}
+
+export async function saveWhatsappPaymentConfig(nextRaw = {}, { skipCloud = false } = {}) {
+  const prevImg = paymentConfig.imageDataUrl;
+  const next = sanitizeWaPaymentConfig(nextRaw, paymentConfig);
+  if (nextRaw.imageDataUrl === '') {
+    next.imageDataUrl = '';
+  } else if (nextRaw.imageDataUrl === undefined && prevImg) {
+    next.imageDataUrl = prevImg;
+  }
+  next.updatedAt = new Date().toISOString();
+  paymentConfig = next;
+  persistLocalPaymentConfig(next);
+
+  if (ioRef) {
+    ioRef.to('admin-room').emit('wa_bot:payment_config', next);
+  }
+  if (!skipCloud) {
+    await fbRequest(WA_PAYMENT_CONFIG_PATH, 'PUT', next).catch(() => {});
+  }
+  return getWhatsappPaymentConfig();
+}
+
+export async function handleIncomingWaMessages(upsert = {}, sockOverride = null) {
+  const targetSock = sockOverride || waSock;
+  if (!targetSock || !paymentConfig?.enabled) return [];
+  if (upsert?.type && upsert.type !== 'notify') return [];
+
+  const list = Array.isArray(upsert?.messages) ? upsert.messages : [];
+  const replies = [];
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  for (const msg of list) {
+    try {
+      const remoteJid = String(msg?.key?.remoteJid || '').trim();
+      if (
+        !remoteJid ||
+        remoteJid === 'status@broadcast' ||
+        remoteJid.endsWith('@broadcast') ||
+        remoteJid.endsWith('@newsletter')
+      ) {
+        continue;
+      }
+
+      const isGroup = remoteJid.endsWith('@g.us');
+      const isPrivate = !isGroup && (remoteJid.endsWith('@s.whatsapp.net') || remoteJid.endsWith('@lid'));
+      if (!isGroup && !isPrivate) continue;
+
+      if (paymentConfig.scope === 'group' && !isGroup) continue;
+      if (paymentConfig.scope === 'private' && !isPrivate) continue;
+
+      const msgId = String(msg?.key?.id || '').trim();
+      if (msgId && (botSentMessageIds.has(msgId) || processedIncomingMsgIds.has(msgId))) {
+        continue;
+      }
+
+      if (msg?.key?.fromMe && !paymentConfig.replyToSelf) {
+        continue;
+      }
+
+      const msgTs = Number(msg?.messageTimestamp || 0);
+      if (msgTs > 0 && nowSec - msgTs > 120) {
+        continue;
+      }
+
+      const incomingText = extractIncomingMessageText(msg);
+      const trigger = matchesPaymentTrigger(incomingText, paymentConfig);
+      if (!trigger.matched) continue;
+
+      const nowMs = Date.now();
+      const lastChatAt = lastPaymentReplyByChat.get(remoteJid) || 0;
+      if (nowMs - lastChatAt < 8000) {
+        continue;
+      }
+
+      if (msgId) rememberBoundedId(processedIncomingMsgIds, msgId);
+      lastPaymentReplyByChat.set(remoteJid, nowMs);
+
+      const captionText = String(paymentConfig.message || DEFAULT_PAYMENT_MESSAGE).trim();
+      const media = getPaymentImageMedia(paymentConfig);
+      const payload = media
+        ? { image: media.buffer, mimetype: media.mimetype, caption: captionText }
+        : { text: captionText };
+
+      const sentRes = await targetSock.sendMessage(remoteJid, payload, { quoted: msg });
+      if (sentRes?.key?.id) {
+        rememberBoundedId(botSentMessageIds, sentRes.key.id);
+      }
+
+      const rawSenderDigits = (!isGroup ? remoteJid : msg?.key?.participant || '')
+        .split(':')[0]
+        .split('@')[0]
+        .replace(/\D/g, '');
+      const senderNorm = normalizeIndonesianWaPhone(rawSenderDigits);
+      const displayTarget = isGroup
+        ? `Grup (${remoteJid.split('@')[0].slice(-6)})`
+        : senderNorm.isValid
+        ? senderNorm.display08
+        : rawSenderDigits || remoteJid.split('@')[0];
+
+      const logEntry = {
+        id: `pay_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        orderId: `KW-${trigger.keyword.toUpperCase()}`,
+        customerName:
+          String(msg?.pushName || '').trim() || (isGroup ? 'Grup WhatsApp' : 'Chat Pribadi WA'),
+        phone: displayTarget,
+        cleanPhone: senderNorm.isValid ? senderNorm.intl62 : rawSenderDigits,
+        message: `Auto-Reply Payment ("${trigger.keyword}")`,
+        triggerSource: isGroup ? 'auto_payment_group' : 'auto_payment_private',
+        hasReceiptImage: Boolean(media),
+        status: 'sent',
+        createdAt: new Date().toISOString(),
+        sentAt: new Date().toISOString(),
+        error: ''
+      };
+
+      botState.sentCount = (Number(botState.sentCount) || 0) + 1;
+      recentOutboxLogs = sanitizeOutboxForState([logEntry, ...recentOutboxLogs]);
+      fbRequest(`${WA_OUTBOX_PATH}/${logEntry.id}`, 'PUT', logEntry).catch(() => {});
+      syncStateToCloudAndSocket().catch(() => {});
+
+      replies.push({ remoteJid, keyword: trigger.keyword, isGroup, hasImage: Boolean(media), logId: logEntry.id });
+    } catch (err) {
+      console.warn('[WA BOT] Gagal memproses auto-reply payment:', err?.message || err);
+    }
+  }
+  return replies;
+}
 
 let botState = {
   status: 'offline', // 'offline' | 'connecting' | 'waiting_qr' | 'connected' | 'logged_out' | 'error'
@@ -219,6 +442,7 @@ async function startBaileysConnection({ resetAuth = false } = {}) {
       try {
         waSock.ev.removeAllListeners?.('connection.update');
         waSock.ev.removeAllListeners?.('creds.update');
+        waSock.ev.removeAllListeners?.('messages.upsert');
         waSock.end?.(undefined);
       } catch (_) {}
       waSock = null;
@@ -268,6 +492,10 @@ async function startBaileysConnection({ resetAuth = false } = {}) {
       try {
         await saveCreds();
       } catch (_) {}
+    });
+
+    sock.ev.on('messages.upsert', (upsert) => {
+      handleIncomingWaMessages(upsert).catch(() => {});
     });
 
     sock.ev.on('connection.update', async (update) => {
@@ -488,12 +716,29 @@ async function deliverSingleOutboxJob(job) {
     const captionText = String(job.message || '').trim();
     const safeMeta = sanitizeReceiptMeta(job.receiptMeta, job);
     let sentAsImage = false;
+    let sentRes = null;
 
-    if (safeMeta) {
+    if (job.sendPaymentImage || job.triggerSource === 'payment_test') {
+      try {
+        const payMedia = getPaymentImageMedia(paymentConfig);
+        if (payMedia) {
+          sentRes = await waSock.sendMessage(targetJid, {
+            image: payMedia.buffer,
+            mimetype: payMedia.mimetype,
+            caption: captionText || paymentConfig.message || DEFAULT_PAYMENT_MESSAGE
+          });
+          sentAsImage = true;
+        }
+      } catch (payImgErr) {
+        console.warn('[WA BOT] Gagal kirim foto Payment Tes, fallback teks:', payImgErr?.message || payImgErr);
+      }
+    }
+
+    if (!sentAsImage && safeMeta) {
       try {
         const pngBuffer = renderInvoiceReceiptPngBuffer(safeMeta);
         const safeFileId = String(job.orderId || job.id || 'nota').replace(/[^a-zA-Z0-9_-]/g, '');
-        await waSock.sendMessage(targetJid, {
+        sentRes = await waSock.sendMessage(targetJid, {
           image: pngBuffer,
           mimetype: 'image/png',
           fileName: `Surat_Nota_${safeFileId || 'ChaizStore'}.png`,
@@ -507,7 +752,10 @@ async function deliverSingleOutboxJob(job) {
 
     if (!sentAsImage) {
       const textBody = String(job.fallbackMessage || captionText).trim();
-      await waSock.sendMessage(targetJid, { text: textBody });
+      sentRes = await waSock.sendMessage(targetJid, { text: textBody });
+    }
+    if (sentRes?.key?.id) {
+      rememberBoundedId(botSentMessageIds, sentRes.key.id);
     }
 
     botState.sentCount = (Number(botState.sentCount) || 0) + 1;
@@ -553,6 +801,7 @@ export async function enqueueOrSendWhatsappReceipt({
   message = '',
   receiptMeta = null,
   fallbackMessage = '',
+  sendPaymentImage = false,
   triggerSource = 'web_fulfill'
 } = {}) {
   const norm = normalizeIndonesianWaPhone(phone);
@@ -583,6 +832,7 @@ export async function enqueueOrSendWhatsappReceipt({
     cleanPhone: norm.intl62,
     message: cleanMsg,
     ...(cleanMeta ? { receiptMeta: cleanMeta, hasReceiptImage: true } : {}),
+    ...(sendPaymentImage ? { sendPaymentImage: true, hasReceiptImage: true } : {}),
     ...(cleanFallback ? { fallbackMessage: cleanFallback } : {}),
     triggerSource,
     status: 'queued',
@@ -616,6 +866,18 @@ async function flushPendingOutboxJobs() {
   } catch (_) {}
 }
 
+async function syncPaymentConfigFromCloud() {
+  try {
+    const cloudCfg = await fbRequest(WA_PAYMENT_CONFIG_PATH, 'GET');
+    if (!cloudCfg || typeof cloudCfg !== 'object') return;
+    const cloudMs = Date.parse(cloudCfg.updatedAt || '');
+    const localMs = Date.parse(paymentConfig.updatedAt || '');
+    if (!paymentConfig.updatedAt || (!isNaN(cloudMs) && (isNaN(localMs) || cloudMs > localMs))) {
+      await saveWhatsappPaymentConfig(cloudCfg, { skipCloud: true });
+    }
+  } catch (_) {}
+}
+
 async function pollCloudCommandAndOutbox() {
   try {
     const cmd = await fbRequest(WA_COMMAND_PATH, 'GET');
@@ -631,6 +893,7 @@ async function pollCloudCommandAndOutbox() {
         }
       }
     }
+    await syncPaymentConfigFromCloud();
     await flushPendingOutboxJobs();
   } catch (_) {}
 }
@@ -667,7 +930,13 @@ function startFirebaseSseBridge() {
           if (!dataLines || dataLines === 'null') continue;
           try {
             const parsed = JSON.parse(dataLines);
-            if (parsed && (parsed.path?.includes('command') || parsed.path?.includes('outbox') || parsed.path === '/')) {
+            if (
+              parsed &&
+              (parsed.path?.includes('command') ||
+                parsed.path?.includes('outbox') ||
+                parsed.path?.includes('payment_config') ||
+                parsed.path === '/')
+            ) {
               await pollCloudCommandAndOutbox();
             }
           } catch (_) {}
@@ -688,13 +957,19 @@ export function getWhatsappBotStatusSnapshot() {
       ...botState,
       isWorkerOnline: true
     },
-    outbox: recentOutboxLogs
+    outbox: recentOutboxLogs,
+    paymentConfig: getWhatsappPaymentConfig()
   };
 }
 
 export async function initWhatsappBotWorker(io = null) {
   ioRef = io;
   try {
+    await syncPaymentConfigFromCloud();
+    const existingCloudCfg = await fbRequest(WA_PAYMENT_CONFIG_PATH, 'GET');
+    if (!existingCloudCfg) {
+      await fbRequest(WA_PAYMENT_CONFIG_PATH, 'PUT', paymentConfig).catch(() => {});
+    }
     const cloudState = await fbRequest(WA_STATE_PATH, 'GET');
     if (cloudState && typeof cloudState === 'object') {
       botState = {

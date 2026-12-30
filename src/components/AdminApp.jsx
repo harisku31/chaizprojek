@@ -116,8 +116,11 @@ import {
   fetchWaBotStatusViaSql,
   activateWaBotViaSql,
   disconnectWaBotViaSql,
-  sendWaBotReceiptViaSql
+  sendWaBotReceiptViaSql,
+  saveWaBotPaymentConfigViaSql,
+  sendWaBotPaymentTestViaSql
 } from '../utils/sqlApi';
+import { DEFAULT_PAYMENT_CONFIG } from '../utils/waPaymentConfig';
 import {
   getStoredVouchers,
   saveStoredVouchers,
@@ -472,8 +475,10 @@ export default function AdminApp() {
     errorMessage: ''
   });
   const [waBotOutbox, setWaBotOutbox] = useState([]);
+  const [waPaymentConfig, setWaPaymentConfig] = useState(DEFAULT_PAYMENT_CONFIG);
   const [isWaBotActivating, setIsWaBotActivating] = useState(false);
   const [isWaBotDisconnecting, setIsWaBotDisconnecting] = useState(false);
+  const [isSavingWaPayment, setIsSavingWaPayment] = useState(false);
   const prevWaBotStatusRef = React.useRef('offline');
   const [invoiceLogoDataUrl, setInvoiceLogoDataUrl] = useState('');
 
@@ -1529,6 +1534,7 @@ export default function AdminApp() {
             prevWaBotStatusRef.current = res.data.state.status || 'offline';
             setWaBotState(res.data.state);
             if (Array.isArray(res.data.outbox)) setWaBotOutbox(res.data.outbox);
+            if (res.data.paymentConfig) setWaPaymentConfig(res.data.paymentConfig);
           }
         });
       }
@@ -1598,6 +1604,7 @@ export default function AdminApp() {
           prevWaBotStatusRef.current = nextSt.status || 'offline';
           setWaBotState(nextSt);
           if (Array.isArray(res.data.outbox)) setWaBotOutbox(res.data.outbox);
+          if (res.data.paymentConfig) setWaPaymentConfig(res.data.paymentConfig);
         })
         .catch(() => {});
     }, pollMs);
@@ -1656,6 +1663,7 @@ export default function AdminApp() {
             prevWaBotStatusRef.current = res.data.state.status || 'offline';
             setWaBotState(res.data.state);
             if (Array.isArray(res.data.outbox)) setWaBotOutbox(res.data.outbox);
+            if (res.data.paymentConfig) setWaPaymentConfig(res.data.paymentConfig);
           }
         })
         .catch(() => {});
@@ -9666,14 +9674,17 @@ export default function AdminApp() {
           <AdminWhatsAppBotTab
             waBotState={waBotState}
             waBotOutbox={waBotOutbox}
+            waPaymentConfig={waPaymentConfig}
             isActivating={isWaBotActivating}
             isDisconnecting={isWaBotDisconnecting}
+            isSavingPayment={isSavingWaPayment}
             onRefresh={async () => {
               const res = await fetchWaBotStatusViaSql(adminSession?.token);
               if (res?.success && res?.data?.state) {
                 prevWaBotStatusRef.current = res.data.state.status || 'offline';
                 setWaBotState(res.data.state);
                 if (Array.isArray(res.data.outbox)) setWaBotOutbox(res.data.outbox);
+                if (res.data.paymentConfig) setWaPaymentConfig(res.data.paymentConfig);
                 showToast('Status Bot WhatsApp diperbarui!', 'fa-rotate text-info', 'info');
               } else {
                 showToast(res?.error || 'Gagal memuat status Bot WhatsApp.', 'fa-triangle-exclamation', 'warning');
@@ -9767,6 +9778,42 @@ export default function AdminApp() {
                 );
               } else {
                 showToast(res?.error || 'Gagal mengirim struk tes.', 'fa-circle-xmark', 'error');
+              }
+            }}
+            onSavePaymentConfig={async (nextPaymentCfg) => {
+              setIsSavingWaPayment(true);
+              try {
+                const res = await saveWaBotPaymentConfigViaSql(adminSession?.token, nextPaymentCfg);
+                if (res?.success && res.data?.paymentConfig) {
+                  setWaPaymentConfig(res.data.paymentConfig);
+                  showToast(
+                    'Pengaturan Auto-Reply Payment (pay / payment) berhasil disimpan ke Bot & Cloud!',
+                    'fa-circle-check text-success',
+                    'success'
+                  );
+                  return true;
+                }
+                showToast(res?.error || 'Gagal menyimpan pengaturan Auto-Reply Payment.', 'fa-circle-xmark', 'error');
+                return false;
+              } finally {
+                setIsSavingWaPayment(false);
+              }
+            }}
+            onSendPaymentTest={async (phone08) => {
+              const res = await sendWaBotPaymentTestViaSql(adminSession?.token, phone08);
+              if (res?.success) {
+                if (res.data) {
+                  setWaBotOutbox((prev) => [res.data, ...prev.filter((x) => x && x.id !== res.data.id)].slice(0, 25));
+                }
+                showToast(
+                  res.data?.status === 'sent'
+                    ? `Foto QRIS & pesan Payment berhasil dikirim ke ${phone08}!`
+                    : `Tes Foto QRIS & pesan Payment masuk antrean ke ${phone08}!`,
+                  'fa-brands fa-whatsapp text-success',
+                  'success'
+                );
+              } else {
+                showToast(res?.error || 'Gagal mengirim tes Auto-Reply Payment.', 'fa-circle-xmark', 'error');
               }
             }}
           />

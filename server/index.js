@@ -121,7 +121,9 @@ import {
   getWhatsappBotStatusSnapshot,
   activateWhatsappBot,
   disconnectWhatsappBot,
-  enqueueOrSendWhatsappReceipt
+  enqueueOrSendWhatsappReceipt,
+  getWhatsappPaymentConfig,
+  saveWhatsappPaymentConfig
 } from './whatsappBot.js';
 import robloxUserApiHandler from '../api/roblox-user.js';
 
@@ -2861,6 +2863,42 @@ app.post('/api/wa-bot/disconnect', async (req, res) => {
   try {
     const result = await disconnectWhatsappBot();
     res.json({ success: true, data: { state: result.state } });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/wa-bot/payment-config', async (req, res) => {
+  const adminSess = requireAdminSession(req, res);
+  if (!adminSess) return;
+  try {
+    const incoming = req.body?.paymentConfig && typeof req.body.paymentConfig === 'object'
+      ? req.body.paymentConfig
+      : (req.body || {});
+    const saved = await saveWhatsappPaymentConfig(incoming);
+    res.json({ success: true, data: { paymentConfig: saved } });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/wa-bot/payment-test', async (req, res) => {
+  const adminSess = requireAdminSession(req, res);
+  if (!adminSess) return;
+  try {
+    const cfg = getWhatsappPaymentConfig();
+    const result = await enqueueOrSendWhatsappReceipt({
+      orderId: `PAYTEST-${Date.now().toString().slice(-4)}`,
+      customerName: adminSess.adminName || 'Tes Payment Admin',
+      phone: req.body?.phone || '',
+      message: cfg.message,
+      sendPaymentImage: Boolean(cfg.includeImage),
+      triggerSource: 'payment_test'
+    });
+    if (!result.success) {
+      return res.status(400).json({ success: false, error: result.error || 'Gagal mengirim tes payment WhatsApp.' });
+    }
+    res.json({ success: true, data: result.data });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

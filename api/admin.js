@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { normalizeIndonesianWaPhone } from '../src/utils/format.js';
 import { mergeProductsWithCatalog, applyProductMutationOnList } from '../src/utils/productCatalogCore.js';
+import { DEFAULT_PAYMENT_CONFIG, sanitizeWaPaymentConfig } from '../src/utils/waPaymentConfig.js';
 
 const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
 const PIN_CHALLENGE_TTL_MS = 5 * 60 * 1000;
@@ -555,7 +556,7 @@ function resolveWorkerOnlineFromState(stateObj) {
   return !isNaN(hbMs) && Date.now() - hbMs <= 120000;
 }
 
-function normalizeWaBotSnapshot(rawState, rawOutboxMap) {
+function normalizeWaBotSnapshot(rawState, rawOutboxMap, rawPaymentConfig = null) {
   const base = rawState && typeof rawState === 'object' ? rawState : {};
   const isWorkerOnline = resolveWorkerOnlineFromState(base);
   const effectiveStatus = isWorkerOnline ? (base.status || 'offline') : 'offline';
@@ -579,7 +580,11 @@ function normalizeWaBotSnapshot(rawState, rawOutboxMap) {
     .filter(Boolean)
     .sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''))
     .slice(0, 25);
-  return { state, outbox };
+  const paymentConfig = sanitizeWaPaymentConfig(
+    rawPaymentConfig && typeof rawPaymentConfig === 'object' ? rawPaymentConfig : DEFAULT_PAYMENT_CONFIG,
+    DEFAULT_PAYMENT_CONFIG
+  );
+  return { state, outbox, paymentConfig };
 }
 
 async function fbGetJson(path, query = '') {
@@ -1087,13 +1092,72 @@ export default async function handler(req, res) {
       if (!session) {
         return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
       }
-      const [rawState, rawOutbox] = await Promise.all([
+      const [rawState, rawOutbox, rawPaymentCfg] = await Promise.all([
         fbGetJson('chaiz_wa_bot/state'),
-        fbGetJson('chaiz_wa_bot/outbox', 'orderBy="$key"&limitToLast=25')
+        fbGetJson('chaiz_wa_bot/outbox', 'orderBy="$key"&limitToLast=25'),
+        fbGetJson('chaiz_wa_bot/payment_config')
       ]);
       return sendJson(res, 200, {
         success: true,
-        data: normalizeWaBotSnapshot(rawState, rawOutbox)
+        data: normalizeWaBotSnapshot(rawState, rawOutbox, rawPaymentCfg)
+      });
+    }
+
+    if (action === 'wa-bot-payment-config' && req.method === 'POST') {
+      const token = extractToken(req, body);
+      const session = verifyAdminSessionToken(token, config);
+      if (!session) {
+        return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
+      }
+      const existingCfg = (await fbGetJson('chaiz_wa_bot/payment_config')) || DEFAULT_PAYMENT_CONFIG;
+      const incoming = body?.paymentConfig && typeof body.paymentConfig === 'object' ? body.paymentConfig : body;
+      const nextCfg = sanitizeWaPaymentConfig(incoming, existingCfg);
+      if (incoming?.imageDataUrl === '') {
+        nextCfg.imageDataUrl = '';
+      }
+      nextCfg.updatedAt = new Date().toISOString();
+      await fbWriteJson('chaiz_wa_bot/payment_config', 'PUT', nextCfg);
+      return sendJson(res, 200, {
+        success: true,
+        data: { paymentConfig: nextCfg }
+      });
+    }
+
+    if (action === 'wa-bot-payment-test' && req.method === 'POST') {
+      const token = extractToken(req, body);
+      const session = verifyAdminSessionToken(token, config);
+      if (!session) {
+        return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
+      }
+      const norm = normalizeIndonesianWaPhone(body?.phone || '');
+      if (!norm.isValid) {
+        return sendJson(res, 400, {
+          success: false,
+          error: 'Nomor WhatsApp tujuan tes harus valid (awalan 08xx).'
+        });
+      }
+      const rawCfg = (await fbGetJson('chaiz_wa_bot/payment_config')) || DEFAULT_PAYMENT_CONFIG;
+      const cfg = sanitizeWaPaymentConfig(rawCfg, DEFAULT_PAYMENT_CONFIG);
+      const jobId = `wa_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+      const job = {
+        id: jobId,
+        orderId: `PAYTEST-${Date.now().toString().slice(-4)}`,
+        customerName: session.adminName || 'Tes Payment Admin',
+        phone: norm.display08,
+        cleanPhone: norm.intl62,
+        message: cfg.message,
+        sendPaymentImage: Boolean(cfg.includeImage),
+        hasReceiptImage: Boolean(cfg.includeImage),
+        triggerSource: 'payment_test',
+        status: 'queued',
+        createdAt: new Date().toISOString(),
+        sentAt: null,
+        error: ''
+      };
+      await fbWriteJson(`chaiz_wa_bot/outbox/${fbSafeKey(jobId)}`, 'PUT', job);
+      return sendJson(res, 200, {
+        success: true,
+        data: job
       });
     }
 
