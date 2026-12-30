@@ -123,7 +123,10 @@ import {
   disconnectWhatsappBot,
   enqueueOrSendWhatsappReceipt,
   getWhatsappPaymentConfig,
-  saveWhatsappPaymentConfig
+  saveWhatsappPaymentConfig,
+  getWhatsappAiConfig,
+  saveWhatsappAiConfig,
+  runAiPreviewReply
 } from './whatsappBot.js';
 import robloxUserApiHandler from '../api/roblox-user.js';
 
@@ -2899,6 +2902,32 @@ app.post('/api/wa-bot/payment-test', async (req, res) => {
       return res.status(400).json({ success: false, error: result.error || 'Gagal mengirim tes payment WhatsApp.' });
     }
     res.json({ success: true, data: result.data });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/wa-bot/ai-config', async (req, res) => {
+  const adminSess = requireAdminSession(req, res);
+  if (!adminSess) return;
+  try {
+    const incoming = req.body?.aiConfig && typeof req.body.aiConfig === 'object'
+      ? req.body.aiConfig
+      : (req.body || {});
+    const saved = await saveWhatsappAiConfig(incoming, { ioRef: io });
+    res.json({ success: true, data: { aiConfig: saved } });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/wa-bot/ai-test', async (req, res) => {
+  const adminSess = requireAdminSession(req, res);
+  if (!adminSess) return;
+  try {
+    const msg = String(req.body?.message || 'cek stok gemini pro').trim();
+    const result = await runAiPreviewReply(msg);
+    res.json({ success: true, data: result, aiConfig: getWhatsappAiConfig({ includeSecret: false }) });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

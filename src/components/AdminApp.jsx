@@ -118,9 +118,12 @@ import {
   disconnectWaBotViaSql,
   sendWaBotReceiptViaSql,
   saveWaBotPaymentConfigViaSql,
-  sendWaBotPaymentTestViaSql
+  sendWaBotPaymentTestViaSql,
+  saveWaBotAiConfigViaSql,
+  testWaBotAiReplyViaSql
 } from '../utils/sqlApi';
 import { DEFAULT_PAYMENT_CONFIG } from '../utils/waPaymentConfig';
+import { DEFAULT_WA_AI_CONFIG } from '../utils/waAiConfig';
 import {
   getStoredVouchers,
   saveStoredVouchers,
@@ -476,9 +479,11 @@ export default function AdminApp() {
   });
   const [waBotOutbox, setWaBotOutbox] = useState([]);
   const [waPaymentConfig, setWaPaymentConfig] = useState(DEFAULT_PAYMENT_CONFIG);
+  const [waAiConfig, setWaAiConfig] = useState(DEFAULT_WA_AI_CONFIG);
   const [isWaBotActivating, setIsWaBotActivating] = useState(false);
   const [isWaBotDisconnecting, setIsWaBotDisconnecting] = useState(false);
   const [isSavingWaPayment, setIsSavingWaPayment] = useState(false);
+  const [isSavingWaAi, setIsSavingWaAi] = useState(false);
   const prevWaBotStatusRef = React.useRef('offline');
   const [invoiceLogoDataUrl, setInvoiceLogoDataUrl] = useState('');
 
@@ -1535,6 +1540,7 @@ export default function AdminApp() {
             setWaBotState(res.data.state);
             if (Array.isArray(res.data.outbox)) setWaBotOutbox(res.data.outbox);
             if (res.data.paymentConfig) setWaPaymentConfig(res.data.paymentConfig);
+            if (res.data.aiConfig) setWaAiConfig(res.data.aiConfig);
           }
         });
       }
@@ -1605,6 +1611,7 @@ export default function AdminApp() {
           setWaBotState(nextSt);
           if (Array.isArray(res.data.outbox)) setWaBotOutbox(res.data.outbox);
           if (res.data.paymentConfig) setWaPaymentConfig(res.data.paymentConfig);
+          if (res.data.aiConfig) setWaAiConfig(res.data.aiConfig);
         })
         .catch(() => {});
     }, pollMs);
@@ -1664,6 +1671,7 @@ export default function AdminApp() {
             setWaBotState(res.data.state);
             if (Array.isArray(res.data.outbox)) setWaBotOutbox(res.data.outbox);
             if (res.data.paymentConfig) setWaPaymentConfig(res.data.paymentConfig);
+            if (res.data.aiConfig) setWaAiConfig(res.data.aiConfig);
           }
         })
         .catch(() => {});
@@ -9675,9 +9683,11 @@ export default function AdminApp() {
             waBotState={waBotState}
             waBotOutbox={waBotOutbox}
             waPaymentConfig={waPaymentConfig}
+            waAiConfig={waAiConfig}
             isActivating={isWaBotActivating}
             isDisconnecting={isWaBotDisconnecting}
             isSavingPayment={isSavingWaPayment}
+            isSavingAi={isSavingWaAi}
             onRefresh={async () => {
               const res = await fetchWaBotStatusViaSql(adminSession?.token);
               if (res?.success && res?.data?.state) {
@@ -9685,6 +9695,7 @@ export default function AdminApp() {
                 setWaBotState(res.data.state);
                 if (Array.isArray(res.data.outbox)) setWaBotOutbox(res.data.outbox);
                 if (res.data.paymentConfig) setWaPaymentConfig(res.data.paymentConfig);
+                if (res.data.aiConfig) setWaAiConfig(res.data.aiConfig);
                 showToast('Status Bot WhatsApp diperbarui!', 'fa-rotate text-info', 'info');
               } else {
                 showToast(res?.error || 'Gagal memuat status Bot WhatsApp.', 'fa-triangle-exclamation', 'warning');
@@ -9815,6 +9826,28 @@ export default function AdminApp() {
               } else {
                 showToast(res?.error || 'Gagal mengirim tes Auto-Reply Payment.', 'fa-circle-xmark', 'error');
               }
+            }}
+            onSaveAiConfig={async (nextAiCfg) => {
+              setIsSavingWaAi(true);
+              try {
+                const res = await saveWaBotAiConfigViaSql(adminSession?.token, nextAiCfg);
+                if (res?.success && res.data?.aiConfig) {
+                  setWaAiConfig(res.data.aiConfig);
+                  showToast(
+                    'Pengaturan AI Bot CS & Kasir Otomatis berhasil disimpan ke Bot & Cloud!',
+                    'fa-robot text-success',
+                    'success'
+                  );
+                  return true;
+                }
+                showToast(res?.error || 'Gagal menyimpan pengaturan AI Bot.', 'fa-circle-xmark', 'error');
+                return false;
+              } finally {
+                setIsSavingWaAi(false);
+              }
+            }}
+            onTestAiReply={async (queryMsg) => {
+              return await testWaBotAiReplyViaSql(adminSession?.token, queryMsg);
             }}
           />
         )}

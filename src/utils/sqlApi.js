@@ -1448,6 +1448,24 @@ export async function sendWaBotPaymentTestViaSql(adminToken, phone = '') {
   }, 10000);
 }
 
+export async function saveWaBotAiConfigViaSql(adminToken, aiConfig = {}) {
+  if (!adminToken) return { success: false, error: 'Token sesi admin tidak ditemukan.' };
+  return fetchSqlJsonDetailed('/api/wa-bot/ai-config', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${adminToken}` },
+    body: JSON.stringify({ aiConfig })
+  }, 10000);
+}
+
+export async function testWaBotAiReplyViaSql(adminToken, message = '') {
+  if (!adminToken) return { success: false, error: 'Token sesi admin tidak ditemukan.' };
+  return fetchSqlJsonDetailed('/api/wa-bot/ai-test', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${adminToken}` },
+    body: JSON.stringify({ message: String(message || '').trim() })
+  }, 15000);
+}
+
 // ===================================================================
 // GRANULAR PRODUCTS & GUDANG RESTOCK SYNC API
 // ===================================================================

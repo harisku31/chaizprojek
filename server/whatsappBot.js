@@ -17,6 +17,17 @@ import {
   sanitizeWaPaymentConfig,
   matchesPaymentTrigger
 } from '../src/utils/waPaymentConfig.js';
+import {
+  getWhatsappAiConfig,
+  saveWhatsappAiConfig,
+  syncAiConfigFromCloud,
+  handleAiIncomingMessage,
+  hasActiveAiSession,
+  runAiPreviewReply
+} from './waAiAssistant.js';
+import { findMatchingProductsInText } from '../src/utils/waAiConfig.js';
+import { getAllProductsFromDb } from './db.js';
+import { mergeProductsWithCatalog } from '../src/utils/productCatalogCore.js';
 
 let cachedLogoDataUrl = null;
 
@@ -231,14 +242,48 @@ export async function saveWhatsappPaymentConfig(nextRaw = {}, { skipCloud = fals
   return getWhatsappPaymentConfig();
 }
 
+function buildAiRuntimeBridge(targetSock = waSock) {
+  return {
+    ioRef,
+    isConnected: () => Boolean(targetSock || (waSock && botState.status === 'connected')),
+    renderInvoiceReceiptPngBuffer,
+    sendWaMessage: async (jid, payload, options = undefined) => {
+      const sock = targetSock || waSock;
+      if (!sock) throw new Error('Bot WhatsApp belum tersambung.');
+      const res = await sock.sendMessage(jid, payload, options);
+      if (res?.key?.id) rememberBoundedId(botSentMessageIds, res.key.id);
+      return res;
+    },
+    deleteWaMessage: async (jid, msgKey) => {
+      const sock = targetSock || waSock;
+      if (!sock || !msgKey) return;
+      await sock.sendMessage(jid, { delete: msgKey });
+    },
+    recordBotActivityLog: (entry) => {
+      if (!entry) return;
+      const logItem = {
+        ...entry,
+        createdAt: entry.createdAt || new Date().toISOString(),
+        sentAt: entry.sentAt || new Date().toISOString(),
+        error: ''
+      };
+      botState.sentCount = (Number(botState.sentCount) || 0) + 1;
+      recentOutboxLogs = sanitizeOutboxForState([logItem, ...recentOutboxLogs]);
+      fbRequest(`${WA_OUTBOX_PATH}/${logItem.id}`, 'PUT', logItem).catch(() => {});
+      syncStateToCloudAndSocket().catch(() => {});
+    }
+  };
+}
+
 export async function handleIncomingWaMessages(upsert = {}, sockOverride = null) {
   const targetSock = sockOverride || waSock;
-  if (!targetSock || !paymentConfig?.enabled) return [];
+  if (!targetSock) return [];
   if (upsert?.type && upsert.type !== 'notify') return [];
 
   const list = Array.isArray(upsert?.messages) ? upsert.messages : [];
   const replies = [];
   const nowSec = Math.floor(Date.now() / 1000);
+  const aiCfg = getWhatsappAiConfig();
 
   for (const msg of list) {
     try {
@@ -256,15 +301,8 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
       const isPrivate = !isGroup && (remoteJid.endsWith('@s.whatsapp.net') || remoteJid.endsWith('@lid'));
       if (!isGroup && !isPrivate) continue;
 
-      if (paymentConfig.scope === 'group' && !isGroup) continue;
-      if (paymentConfig.scope === 'private' && !isPrivate) continue;
-
       const msgId = String(msg?.key?.id || '').trim();
       if (msgId && (botSentMessageIds.has(msgId) || processedIncomingMsgIds.has(msgId))) {
-        continue;
-      }
-
-      if (msg?.key?.fromMe && !paymentConfig.replyToSelf) {
         continue;
       }
 
@@ -274,64 +312,123 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
       }
 
       const incomingText = extractIncomingMessageText(msg);
-      const trigger = matchesPaymentTrigger(incomingText, paymentConfig);
-      if (!trigger.matched) continue;
+      if (!incomingText) continue;
 
-      const nowMs = Date.now();
-      const lastChatAt = lastPaymentReplyByChat.get(remoteJid) || 0;
-      if (nowMs - lastChatAt < 8000) {
-        continue;
+      const participantAlt = String(msg?.key?.participantAlt || '').trim();
+      const participantRaw = String(msg?.key?.participant || '').trim();
+      const senderDmJid = isGroup
+        ? participantAlt.endsWith('@s.whatsapp.net')
+          ? participantAlt
+          : participantRaw
+        : remoteJid;
+
+      const inActiveAiFlow = hasActiveAiSession(remoteJid, senderDmJid, isGroup);
+      const isPaymentTrigger = paymentConfig?.enabled
+        ? matchesPaymentTrigger(incomingText, paymentConfig)
+        : { matched: false };
+      const catalogSnapshot = mergeProductsWithCatalog(getAllProductsFromDb());
+      const namesProduct = findMatchingProductsInText(incomingText, catalogSnapshot).length > 0;
+      const scopeOkForPayment =
+        paymentConfig?.enabled &&
+        !(paymentConfig.scope === 'group' && !isGroup) &&
+        !(paymentConfig.scope === 'private' && !isPrivate) &&
+        !(msg?.key?.fromMe && !paymentConfig.replyToSelf);
+
+      // 1. Static Auto-Payment ("pay" / "payment") bila bukan sesi konfirmasi beli AI aktif
+      if (isPaymentTrigger.matched && scopeOkForPayment && !inActiveAiFlow && !namesProduct) {
+        const nowMs = Date.now();
+        const lastChatAt = lastPaymentReplyByChat.get(remoteJid) || 0;
+        if (nowMs - lastChatAt >= 8000) {
+          if (msgId) rememberBoundedId(processedIncomingMsgIds, msgId);
+          lastPaymentReplyByChat.set(remoteJid, nowMs);
+
+          const captionText = String(paymentConfig.message || DEFAULT_PAYMENT_MESSAGE).trim();
+          const media = getPaymentImageMedia(paymentConfig);
+          const payload = media
+            ? { image: media.buffer, mimetype: media.mimetype, caption: captionText }
+            : { text: captionText };
+
+          const sentRes = await targetSock.sendMessage(remoteJid, payload, { quoted: msg });
+          if (sentRes?.key?.id) {
+            rememberBoundedId(botSentMessageIds, sentRes.key.id);
+          }
+
+          const rawSenderDigits = (!isGroup ? remoteJid : msg?.key?.participant || '')
+            .split(':')[0]
+            .split('@')[0]
+            .replace(/\D/g, '');
+          const senderNorm = normalizeIndonesianWaPhone(rawSenderDigits);
+          const displayTarget = isGroup
+            ? `Grup (${remoteJid.split('@')[0].slice(-6)})`
+            : senderNorm.isValid
+            ? senderNorm.display08
+            : rawSenderDigits || remoteJid.split('@')[0];
+
+          const logEntry = {
+            id: `pay_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            orderId: `KW-${isPaymentTrigger.keyword.toUpperCase()}`,
+            customerName:
+              String(msg?.pushName || '').trim() || (isGroup ? 'Grup WhatsApp' : 'Chat Pribadi WA'),
+            phone: displayTarget,
+            cleanPhone: senderNorm.isValid ? senderNorm.intl62 : rawSenderDigits,
+            message: `Auto-Reply Payment ("${isPaymentTrigger.keyword}")`,
+            triggerSource: isGroup ? 'auto_payment_group' : 'auto_payment_private',
+            hasReceiptImage: Boolean(media),
+            status: 'sent',
+            createdAt: new Date().toISOString(),
+            sentAt: new Date().toISOString(),
+            error: ''
+          };
+
+          botState.sentCount = (Number(botState.sentCount) || 0) + 1;
+          recentOutboxLogs = sanitizeOutboxForState([logEntry, ...recentOutboxLogs]);
+          fbRequest(`${WA_OUTBOX_PATH}/${logEntry.id}`, 'PUT', logEntry).catch(() => {});
+          syncStateToCloudAndSocket().catch(() => {});
+
+          replies.push({
+            remoteJid,
+            keyword: isPaymentTrigger.keyword,
+            isGroup,
+            hasImage: Boolean(media),
+            logId: logEntry.id
+          });
+          continue;
+        }
       }
 
-      if (msgId) rememberBoundedId(processedIncomingMsgIds, msgId);
-      lastPaymentReplyByChat.set(remoteJid, nowMs);
+      // 2. Gemini AI Service Bot (Cek Stok Gudang, 10s Followup, Pindah DM, QRIS Gateway & Nota PNG)
+      if (aiCfg.enabled && aiCfg.hasApiKey) {
+        if (msgId) rememberBoundedId(processedIncomingMsgIds, msgId);
+        const ctxInfo =
+          msg?.message?.extendedTextMessage?.contextInfo ||
+          msg?.message?.imageMessage?.contextInfo ||
+          null;
+        const isReplyToBot = Boolean(ctxInfo?.stanzaId && botSentMessageIds.has(ctxInfo.stanzaId));
+        const botDigits = String(botState.connectedNumber || botState.botPhone || '')
+          .replace(/\D/g, '')
+          .replace(/^0/, '62');
+        const isMentioningBot = Boolean(
+          botDigits &&
+            Array.isArray(ctxInfo?.mentionedJid) &&
+            ctxInfo.mentionedJid.some((j) => String(j || '').includes(botDigits))
+        );
 
-      const captionText = String(paymentConfig.message || DEFAULT_PAYMENT_MESSAGE).trim();
-      const media = getPaymentImageMedia(paymentConfig);
-      const payload = media
-        ? { image: media.buffer, mimetype: media.mimetype, caption: captionText }
-        : { text: captionText };
-
-      const sentRes = await targetSock.sendMessage(remoteJid, payload, { quoted: msg });
-      if (sentRes?.key?.id) {
-        rememberBoundedId(botSentMessageIds, sentRes.key.id);
+        const aiResult = await handleAiIncomingMessage({
+          msg,
+          incomingText,
+          remoteJid,
+          isGroup,
+          isPrivate,
+          isReplyToBot,
+          isMentioningBot,
+          bridge: buildAiRuntimeBridge(targetSock)
+        });
+        if (aiResult?.handled) {
+          replies.push({ remoteJid, isGroup, aiAction: aiResult.action, modelUsed: aiResult.modelUsed });
+        }
       }
-
-      const rawSenderDigits = (!isGroup ? remoteJid : msg?.key?.participant || '')
-        .split(':')[0]
-        .split('@')[0]
-        .replace(/\D/g, '');
-      const senderNorm = normalizeIndonesianWaPhone(rawSenderDigits);
-      const displayTarget = isGroup
-        ? `Grup (${remoteJid.split('@')[0].slice(-6)})`
-        : senderNorm.isValid
-        ? senderNorm.display08
-        : rawSenderDigits || remoteJid.split('@')[0];
-
-      const logEntry = {
-        id: `pay_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        orderId: `KW-${trigger.keyword.toUpperCase()}`,
-        customerName:
-          String(msg?.pushName || '').trim() || (isGroup ? 'Grup WhatsApp' : 'Chat Pribadi WA'),
-        phone: displayTarget,
-        cleanPhone: senderNorm.isValid ? senderNorm.intl62 : rawSenderDigits,
-        message: `Auto-Reply Payment ("${trigger.keyword}")`,
-        triggerSource: isGroup ? 'auto_payment_group' : 'auto_payment_private',
-        hasReceiptImage: Boolean(media),
-        status: 'sent',
-        createdAt: new Date().toISOString(),
-        sentAt: new Date().toISOString(),
-        error: ''
-      };
-
-      botState.sentCount = (Number(botState.sentCount) || 0) + 1;
-      recentOutboxLogs = sanitizeOutboxForState([logEntry, ...recentOutboxLogs]);
-      fbRequest(`${WA_OUTBOX_PATH}/${logEntry.id}`, 'PUT', logEntry).catch(() => {});
-      syncStateToCloudAndSocket().catch(() => {});
-
-      replies.push({ remoteJid, keyword: trigger.keyword, isGroup, hasImage: Boolean(media), logId: logEntry.id });
     } catch (err) {
-      console.warn('[WA BOT] Gagal memproses auto-reply payment:', err?.message || err);
+      console.warn('[WA BOT] Gagal memproses pesan masuk:', err?.message || err);
     }
   }
   return replies;
@@ -894,6 +991,7 @@ async function pollCloudCommandAndOutbox() {
       }
     }
     await syncPaymentConfigFromCloud();
+    await syncAiConfigFromCloud(ioRef);
     await flushPendingOutboxJobs();
   } catch (_) {}
 }
@@ -935,6 +1033,7 @@ function startFirebaseSseBridge() {
               (parsed.path?.includes('command') ||
                 parsed.path?.includes('outbox') ||
                 parsed.path?.includes('payment_config') ||
+                parsed.path?.includes('ai_config') ||
                 parsed.path === '/')
             ) {
               await pollCloudCommandAndOutbox();
@@ -958,14 +1057,18 @@ export function getWhatsappBotStatusSnapshot() {
       isWorkerOnline: true
     },
     outbox: recentOutboxLogs,
-    paymentConfig: getWhatsappPaymentConfig()
+    paymentConfig: getWhatsappPaymentConfig(),
+    aiConfig: getWhatsappAiConfig({ includeSecret: false })
   };
 }
+
+export { getWhatsappAiConfig, saveWhatsappAiConfig, runAiPreviewReply };
 
 export async function initWhatsappBotWorker(io = null) {
   ioRef = io;
   try {
     await syncPaymentConfigFromCloud();
+    await syncAiConfigFromCloud(ioRef);
     const existingCloudCfg = await fbRequest(WA_PAYMENT_CONFIG_PATH, 'GET');
     if (!existingCloudCfg) {
       await fbRequest(WA_PAYMENT_CONFIG_PATH, 'PUT', paymentConfig).catch(() => {});

@@ -2,6 +2,13 @@ import crypto from 'node:crypto';
 import { normalizeIndonesianWaPhone } from '../src/utils/format.js';
 import { mergeProductsWithCatalog, applyProductMutationOnList } from '../src/utils/productCatalogCore.js';
 import { DEFAULT_PAYMENT_CONFIG, sanitizeWaPaymentConfig } from '../src/utils/waPaymentConfig.js';
+import {
+  DEFAULT_WA_AI_CONFIG,
+  sanitizeWaAiConfig,
+  maskGeminiApiKey,
+  buildCatalogSummaryForAi,
+  findMatchingProductsInText
+} from '../src/utils/waAiConfig.js';
 
 const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
 const PIN_CHALLENGE_TTL_MS = 5 * 60 * 1000;
@@ -556,7 +563,7 @@ function resolveWorkerOnlineFromState(stateObj) {
   return !isNaN(hbMs) && Date.now() - hbMs <= 120000;
 }
 
-function normalizeWaBotSnapshot(rawState, rawOutboxMap, rawPaymentConfig = null) {
+function normalizeWaBotSnapshot(rawState, rawOutboxMap, rawPaymentConfig = null, rawAiConfig = null) {
   const base = rawState && typeof rawState === 'object' ? rawState : {};
   const isWorkerOnline = resolveWorkerOnlineFromState(base);
   const effectiveStatus = isWorkerOnline ? (base.status || 'offline') : 'offline';
@@ -584,7 +591,17 @@ function normalizeWaBotSnapshot(rawState, rawOutboxMap, rawPaymentConfig = null)
     rawPaymentConfig && typeof rawPaymentConfig === 'object' ? rawPaymentConfig : DEFAULT_PAYMENT_CONFIG,
     DEFAULT_PAYMENT_CONFIG
   );
-  return { state, outbox, paymentConfig };
+  const envKey = String(process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || '').trim();
+  const aiConfig = sanitizeWaAiConfig(
+    {
+      ...(rawAiConfig && typeof rawAiConfig === 'object' ? rawAiConfig : DEFAULT_WA_AI_CONFIG),
+      hasApiKey: Boolean(rawAiConfig?.hasApiKey || envKey),
+      apiKeyMasked: rawAiConfig?.apiKeyMasked || maskGeminiApiKey(envKey)
+    },
+    DEFAULT_WA_AI_CONFIG,
+    { includeSecret: false }
+  );
+  return { state, outbox, paymentConfig, aiConfig };
 }
 
 async function fbGetJson(path, query = '') {
@@ -1092,14 +1109,70 @@ export default async function handler(req, res) {
       if (!session) {
         return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
       }
-      const [rawState, rawOutbox, rawPaymentCfg] = await Promise.all([
+      const [rawState, rawOutbox, rawPaymentCfg, rawAiCfg] = await Promise.all([
         fbGetJson('chaiz_wa_bot/state'),
         fbGetJson('chaiz_wa_bot/outbox', 'orderBy="$key"&limitToLast=25'),
-        fbGetJson('chaiz_wa_bot/payment_config')
+        fbGetJson('chaiz_wa_bot/payment_config'),
+        fbGetJson('chaiz_wa_bot/ai_config')
       ]);
       return sendJson(res, 200, {
         success: true,
-        data: normalizeWaBotSnapshot(rawState, rawOutbox, rawPaymentCfg)
+        data: normalizeWaBotSnapshot(rawState, rawOutbox, rawPaymentCfg, rawAiCfg)
+      });
+    }
+
+    if (action === 'wa-bot-ai-config' && req.method === 'POST') {
+      const token = extractToken(req, body);
+      const session = verifyAdminSessionToken(token, config);
+      if (!session) {
+        return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
+      }
+      const existingAi = (await fbGetJson('chaiz_wa_bot/ai_config')) || DEFAULT_WA_AI_CONFIG;
+      const incoming = body?.aiConfig && typeof body.aiConfig === 'object' ? body.aiConfig : body;
+      const envKey = String(process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || '').trim();
+      const nextPublicAi = sanitizeWaAiConfig(
+        {
+          ...incoming,
+          hasApiKey: Boolean(incoming?.apiKey || existingAi?.hasApiKey || envKey),
+          apiKeyMasked: incoming?.apiKey
+            ? maskGeminiApiKey(incoming.apiKey)
+            : existingAi?.apiKeyMasked || maskGeminiApiKey(envKey)
+        },
+        existingAi,
+        { includeSecret: false }
+      );
+      nextPublicAi.updatedAt = new Date().toISOString();
+      await fbWriteJson('chaiz_wa_bot/ai_config', 'PUT', nextPublicAi);
+      return sendJson(res, 200, {
+        success: true,
+        data: { aiConfig: nextPublicAi }
+      });
+    }
+
+    if (action === 'wa-bot-ai-test' && req.method === 'POST') {
+      const token = extractToken(req, body);
+      const session = verifyAdminSessionToken(token, config);
+      if (!session) {
+        return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
+      }
+      const testQ = String(body?.message || 'cek stok gemini pro').trim();
+      const rawProducts = await fbGetJson('products');
+      const catalog = mergeProductsWithCatalog(rawProducts || []);
+      const matches = findMatchingProductsInText(testQ, catalog);
+      const summary = buildCatalogSummaryForAi(matches.length > 0 ? matches : catalog.slice(0, 5));
+      const replyLines = summary
+        .map((p) => {
+          const durs = p.durations.map((d) => `${d.name}: Rp ${d.price.toLocaleString('id-ID')} (Sisa ${d.availableStock})`).join(', ');
+          return `• ${p.name} [${p.isInstantReady ? 'Instant' : 'Manual'}]: ${durs}`;
+        })
+        .join('\n');
+      return sendJson(res, 200, {
+        success: true,
+        data: {
+          reply: `Cek Gudang Live:\n${replyLines || 'Belum ada stok tersedia.'}`,
+          modelUsed: 'cloud-gudang-preview',
+          usedGemini: false
+        }
       });
     }
 
