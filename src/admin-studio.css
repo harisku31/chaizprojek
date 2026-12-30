@@ -9784,6 +9784,36 @@ body.admin-body[data-admin-theme="daylight"] {
   font-weight: 700;
 }
 
+.wa-ai-key-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wa-ai-key-input-wrap input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.wa-ai-eye-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid var(--dash-border);
+  background: var(--dash-surface-subtle);
+  color: var(--dash-text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.wa-ai-eye-btn:hover {
+  color: var(--dash-text);
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
 .wa-ai-test-result {
   padding: 12px;
   border-radius: 12px;

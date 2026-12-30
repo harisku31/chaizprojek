@@ -2837,7 +2837,7 @@ app.get('/api/wa-bot/status', (req, res) => {
   const adminSess = requireAdminSession(req, res);
   if (!adminSess) return;
   try {
-    res.json({ success: true, data: getWhatsappBotStatusSnapshot() });
+    res.json({ success: true, data: getWhatsappBotStatusSnapshot({ includeAiSecret: true }) });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -2914,8 +2914,8 @@ app.post('/api/wa-bot/ai-config', async (req, res) => {
     const incoming = req.body?.aiConfig && typeof req.body.aiConfig === 'object'
       ? req.body.aiConfig
       : (req.body || {});
-    const saved = await saveWhatsappAiConfig(incoming, { ioRef: io });
-    res.json({ success: true, data: { aiConfig: saved } });
+    await saveWhatsappAiConfig(incoming, { ioRef: io });
+    res.json({ success: true, data: { aiConfig: getWhatsappAiConfig({ includeSecret: true }) } });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

@@ -7,7 +7,7 @@ import {
   DEFAULT_PAYMENT_MESSAGE,
   parsePaymentKeywords
 } from '../utils/waPaymentConfig';
-import { DEFAULT_WA_AI_CONFIG, WA_AI_MODEL_CHAIN } from '../utils/waAiConfig';
+import { DEFAULT_WA_AI_CONFIG, WA_AI_MODEL_OPTIONS } from '../utils/waAiConfig';
 
 export default function AdminWhatsAppBotTab({
   waBotState = {},
@@ -65,7 +65,8 @@ export default function AdminWhatsAppBotTab({
   const [aiPrimaryModel, setAiPrimaryModel] = useState(
     () => waAiConfig?.primaryModel || 'gemini-flash-lite-latest'
   );
-  const [aiApiKeyInput, setAiApiKeyInput] = useState('');
+  const [aiApiKeyInput, setAiApiKeyInput] = useState(() => waAiConfig?.apiKey || '');
+  const [showAiApiKey, setShowAiApiKey] = useState(true);
   const [hasEditedAi, setHasEditedAi] = useState(false);
   const [aiFormError, setAiFormError] = useState('');
   const [aiTestQuery, setAiTestQuery] = useState('gemini pro 1 bulan sisa berapa?');
@@ -83,6 +84,9 @@ export default function AdminWhatsAppBotTab({
     setAiFollowupDelaySec(Number(waAiConfig.followupDelaySec || 10));
     setAiQrisExpiryMinutes(Number(waAiConfig.qrisExpiryMinutes || 10));
     setAiPrimaryModel(waAiConfig.primaryModel || 'gemini-flash-lite-latest');
+    if (waAiConfig.apiKey !== undefined) {
+      setAiApiKeyInput(waAiConfig.apiKey || '');
+    }
   }, [waAiConfig, hasEditedAi]);
 
   useEffect(() => {
@@ -235,7 +239,6 @@ export default function AdminWhatsAppBotTab({
     const ok = await onSaveAiConfig?.(payload);
     if (ok !== false) {
       setHasEditedAi(false);
-      setAiApiKeyInput('');
     }
   };
 
@@ -980,9 +983,9 @@ export default function AdminWhatsAppBotTab({
                   setAiPrimaryModel(e.target.value);
                 }}
               >
-                {WA_AI_MODEL_CHAIN.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
+                {WA_AI_MODEL_OPTIONS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
                   </option>
                 ))}
               </select>
@@ -1031,21 +1034,31 @@ export default function AdminWhatsAppBotTab({
                   <span className="wa-ai-key-badge">Terpasang ({waAiConfig.apiKeyMasked})</span>
                 )}
               </label>
-              <input
-                id="wa-ai-apikey-input"
-                type="password"
-                autoComplete="off"
-                value={aiApiKeyInput}
-                onChange={(e) => {
-                  setHasEditedAi(true);
-                  setAiApiKeyInput(e.target.value);
-                }}
-                placeholder={
-                  waAiConfig?.hasApiKey
-                    ? 'Biarkan kosong untuk tetap pakai API Key terpasang'
-                    : 'Tempel Gemini API Key baru di sini...'
-                }
-              />
+              <div className="wa-ai-key-input-wrap">
+                <input
+                  id="wa-ai-apikey-input"
+                  type={showAiApiKey ? 'text' : 'password'}
+                  autoComplete="off"
+                  value={aiApiKeyInput}
+                  onChange={(e) => {
+                    setHasEditedAi(true);
+                    setAiApiKeyInput(e.target.value);
+                  }}
+                  placeholder={
+                    waAiConfig?.hasApiKey
+                      ? 'Biarkan kosong atau tempel API Key untuk sinkron Cloud'
+                      : 'Tempel Gemini API Key di sini...'
+                  }
+                />
+                <button
+                  type="button"
+                  className="wa-ai-eye-btn"
+                  onClick={() => setShowAiApiKey((v) => !v)}
+                  title={showAiApiKey ? 'Sembunyikan API Key' : 'Tampilkan API Key'}
+                >
+                  <i className={`fa-solid ${showAiApiKey ? 'fa-eye-slash' : 'fa-eye'}`}></i>
+                </button>
+              </div>
             </div>
           </div>
 

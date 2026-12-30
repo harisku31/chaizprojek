@@ -1050,7 +1050,7 @@ function startFirebaseSseBridge() {
   connectStream().catch(() => {});
 }
 
-export function getWhatsappBotStatusSnapshot() {
+export function getWhatsappBotStatusSnapshot({ includeAiSecret = false } = {}) {
   return {
     state: {
       ...botState,
@@ -1058,7 +1058,7 @@ export function getWhatsappBotStatusSnapshot() {
     },
     outbox: recentOutboxLogs,
     paymentConfig: getWhatsappPaymentConfig(),
-    aiConfig: getWhatsappAiConfig({ includeSecret: false })
+    aiConfig: getWhatsappAiConfig({ includeSecret: Boolean(includeAiSecret) })
   };
 }
 

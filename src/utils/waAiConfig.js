@@ -4,11 +4,17 @@
 
 import { normalizeDeliveryMode, parseDurationSpec } from './productCatalogCore.js';
 
+export const WA_AI_MODEL_OPTIONS = [
+  { id: 'gemini-flash-lite-latest', label: 'Gemini Flash Lite Latest (Lite — Cepat & Stabil)' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite (Lite — Hemat Kuota)' },
+  { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Cadangan)' }
+];
+
 export const WA_AI_MODEL_CHAIN = [
   'gemini-flash-lite-latest',
+  'gemini-3.5-flash-lite',
   'gemini-3.6-flash',
   'gemini-3.5-flash',
-  'gemini-3.5-flash-lite',
   'gemini-3.7-flash'
 ];
 

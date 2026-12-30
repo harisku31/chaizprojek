@@ -563,7 +563,29 @@ function resolveWorkerOnlineFromState(stateObj) {
   return !isNaN(hbMs) && Date.now() - hbMs <= 120000;
 }
 
-function normalizeWaBotSnapshot(rawState, rawOutboxMap, rawPaymentConfig = null, rawAiConfig = null) {
+function decryptAiKeyVault(vaultKey, record) {
+  if (!vaultKey || !record || !record.iv || !record.tag || !record.data) return '';
+  try {
+    const iv = Buffer.from(String(record.iv), 'base64url');
+    const tag = Buffer.from(String(record.tag), 'base64url');
+    const encrypted = Buffer.from(String(record.data), 'base64url');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', vaultKey, iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(decrypted);
+    return String(parsed?.apiKey || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function normalizeWaBotSnapshot(
+  rawState,
+  rawOutboxMap,
+  rawPaymentConfig = null,
+  rawAiConfig = null,
+  resolvedAdminAiKey = ''
+) {
   const base = rawState && typeof rawState === 'object' ? rawState : {};
   const isWorkerOnline = resolveWorkerOnlineFromState(base);
   const effectiveStatus = isWorkerOnline ? (base.status || 'offline') : 'offline';
@@ -591,15 +613,20 @@ function normalizeWaBotSnapshot(rawState, rawOutboxMap, rawPaymentConfig = null,
     rawPaymentConfig && typeof rawPaymentConfig === 'object' ? rawPaymentConfig : DEFAULT_PAYMENT_CONFIG,
     DEFAULT_PAYMENT_CONFIG
   );
-  const envKey = String(process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || '').trim();
+  const effectiveKey = String(
+    resolvedAdminAiKey || process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || ''
+  ).trim();
   const aiConfig = sanitizeWaAiConfig(
     {
       ...(rawAiConfig && typeof rawAiConfig === 'object' ? rawAiConfig : DEFAULT_WA_AI_CONFIG),
-      hasApiKey: Boolean(rawAiConfig?.hasApiKey || envKey),
-      apiKeyMasked: rawAiConfig?.apiKeyMasked || maskGeminiApiKey(envKey)
+      ...(effectiveKey ? { apiKey: effectiveKey } : {}),
+      hasApiKey: Boolean(effectiveKey || rawAiConfig?.hasApiKey),
+      apiKeyMasked: effectiveKey
+        ? maskGeminiApiKey(effectiveKey)
+        : rawAiConfig?.apiKeyMasked || ''
     },
     DEFAULT_WA_AI_CONFIG,
-    { includeSecret: false }
+    { includeSecret: Boolean(effectiveKey) }
   );
   return { state, outbox, paymentConfig, aiConfig };
 }
@@ -1109,15 +1136,19 @@ export default async function handler(req, res) {
       if (!session) {
         return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
       }
-      const [rawState, rawOutbox, rawPaymentCfg, rawAiCfg] = await Promise.all([
+      const [rawState, rawOutbox, rawPaymentCfg, rawAiCfg, rawAiKeyVault] = await Promise.all([
         fbGetJson('chaiz_wa_bot/state'),
         fbGetJson('chaiz_wa_bot/outbox', 'orderBy="$key"&limitToLast=25'),
         fbGetJson('chaiz_wa_bot/payment_config'),
-        fbGetJson('chaiz_wa_bot/ai_config')
+        fbGetJson('chaiz_wa_bot/ai_config'),
+        fbGetJson('sec_adm_ai_vault_v1')
       ]);
+      const vaultAiKey = decryptAiKeyVault(config.vaultKey, rawAiKeyVault);
+      const envKey = String(process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || '').trim();
+      const resolvedKey = envKey || vaultAiKey;
       return sendJson(res, 200, {
         success: true,
-        data: normalizeWaBotSnapshot(rawState, rawOutbox, rawPaymentCfg, rawAiCfg)
+        data: normalizeWaBotSnapshot(rawState, rawOutbox, rawPaymentCfg, rawAiCfg, resolvedKey)
       });
     }
 
@@ -1127,25 +1158,37 @@ export default async function handler(req, res) {
       if (!session) {
         return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
       }
-      const existingAi = (await fbGetJson('chaiz_wa_bot/ai_config')) || DEFAULT_WA_AI_CONFIG;
+      const [existingAi, rawAiKeyVault] = await Promise.all([
+        fbGetJson('chaiz_wa_bot/ai_config'),
+        fbGetJson('sec_adm_ai_vault_v1')
+      ]);
       const incoming = body?.aiConfig && typeof body.aiConfig === 'object' ? body.aiConfig : body;
+      const incomingKey = typeof incoming?.apiKey === 'string' ? incoming.apiKey.trim() : '';
+      const existingVaultKey = decryptAiKeyVault(config.vaultKey, rawAiKeyVault);
       const envKey = String(process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || '').trim();
+      const effectiveKey = incomingKey || existingVaultKey || envKey;
+
+      if (incomingKey && config.vaultKey) {
+        const enc = encryptVaultPayload(config.vaultKey, { apiKey: incomingKey, updatedAtMs: Date.now() });
+        await fbWriteJson('sec_adm_ai_vault_v1', 'PUT', enc);
+      }
+
       const nextPublicAi = sanitizeWaAiConfig(
         {
           ...incoming,
-          hasApiKey: Boolean(incoming?.apiKey || existingAi?.hasApiKey || envKey),
-          apiKeyMasked: incoming?.apiKey
-            ? maskGeminiApiKey(incoming.apiKey)
-            : existingAi?.apiKeyMasked || maskGeminiApiKey(envKey)
+          hasApiKey: Boolean(effectiveKey || existingAi?.hasApiKey),
+          apiKeyMasked: effectiveKey
+            ? maskGeminiApiKey(effectiveKey)
+            : existingAi?.apiKeyMasked || ''
         },
-        existingAi,
+        existingAi || DEFAULT_WA_AI_CONFIG,
         { includeSecret: false }
       );
       nextPublicAi.updatedAt = new Date().toISOString();
       await fbWriteJson('chaiz_wa_bot/ai_config', 'PUT', nextPublicAi);
       return sendJson(res, 200, {
         success: true,
-        data: { aiConfig: nextPublicAi }
+        data: { aiConfig: { ...nextPublicAi, ...(effectiveKey ? { apiKey: effectiveKey } : {}) } }
       });
     }
 
@@ -1156,7 +1199,11 @@ export default async function handler(req, res) {
         return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
       }
       const testQ = String(body?.message || 'cek stok gemini pro').trim();
-      const rawProducts = await fbGetJson('products');
+      const [rawProducts, rawAiKeyVault, rawAiCfg] = await Promise.all([
+        fbGetJson('products'),
+        fbGetJson('sec_adm_ai_vault_v1'),
+        fbGetJson('chaiz_wa_bot/ai_config')
+      ]);
       const catalog = mergeProductsWithCatalog(rawProducts || []);
       const matches = findMatchingProductsInText(testQ, catalog);
       const summary = buildCatalogSummaryForAi(matches.length > 0 ? matches : catalog.slice(0, 5));
@@ -1166,6 +1213,43 @@ export default async function handler(req, res) {
           return `• ${p.name} [${p.isInstantReady ? 'Instant' : 'Manual'}]: ${durs}`;
         })
         .join('\n');
+
+      const resolvedKey =
+        decryptAiKeyVault(config.vaultKey, rawAiKeyVault) ||
+        String(process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || '').trim();
+      if (resolvedKey) {
+        const chosenModel = rawAiCfg?.primaryModel || 'gemini-flash-lite-latest';
+        for (const m of [chosenModel, 'gemini-flash-lite-latest', 'gemini-3.5-flash-lite']) {
+          try {
+            const gRes = await fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(resolvedKey)}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  systemInstruction: {
+                    parts: [{ text: `Kamu ChaizStore Service AI. Jawab singkat dari data Gudang live:\n${replyLines}` }]
+                  },
+                  contents: [{ role: 'user', parts: [{ text: testQ }] }],
+                  generationConfig: { temperature: 0.3, maxOutputTokens: 320 }
+                }),
+                signal: AbortSignal.timeout(8000)
+              }
+            );
+            if (gRes.ok) {
+              const gJson = await gRes.json().catch(() => null);
+              const txt = gJson?.candidates?.[0]?.content?.parts?.find((p) => !p.thought && p.text)?.text;
+              if (txt) {
+                return sendJson(res, 200, {
+                  success: true,
+                  data: { reply: txt.trim(), modelUsed: m, usedGemini: true }
+                });
+              }
+            }
+          } catch (_) {}
+        }
+      }
+
       return sendJson(res, 200, {
         success: true,
         data: {
