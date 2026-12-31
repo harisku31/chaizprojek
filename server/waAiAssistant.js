@@ -704,6 +704,27 @@ async function callGeminiStructured({
   return null;
 }
 
+function isThankYouOrClosingText(rawText = '', isPostDelivery = false) {
+  const q = String(rawText || '').toLowerCase().trim();
+  if (!q) return false;
+  const hasNewOrderIntent =
+    /\b(mau\s*beli|mau\s*order|beli\s*lagi|order\s*lagi|pesan\s*lagi|checkout|tambah)\b/i.test(q);
+  if (hasNewOrderIntent) return false;
+
+  if (/\b(makasih|makasi|mksh|terima\s*kasih|trims|thanks|thank\s*you|thx|tq|nuhun|suwun)\b/i.test(q)) {
+    return true;
+  }
+  if (
+    isPostDelivery &&
+    /^(tidak|nggak|enggak|gak|ga|udah|sudah|cukup|beres|selesai|aman|oke+|ok|sip|baik|siap|mantap|noted)(\s+(kak|min|bang|mas|mbak|gan|bos|ya+|ko|aja|kok))*\s*[!.]*$/i.test(
+      q
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function buildLocalFallbackDecision({
   text,
   isGroup,
@@ -714,7 +735,7 @@ function buildLocalFallbackDecision({
   const q = String(text || '').toLowerCase().trim();
   const isPostDelivery = session.stage === 'post_delivery';
 
-  if (/\b(makasih|terima\s*kasih|thanks|thx|tq)\b/i.test(q) || (isPostDelivery && /^(tidak|nggak|gak|ga|udah|sudah|cukup|beres|oke|ok|aman)\b/i.test(q))) {
+  if (isThankYouOrClosingText(q, isPostDelivery)) {
     return {
       reply:
         'Sama-sama Kak! 🙏✨ Terima kasih banyak sudah berbelanja di *ChaizStore*. Semoga akunnya awet dan bermanfaat! Kalau butuh bantuan atau order lagi, chat kapan saja ya Kak 😊💚',
@@ -729,8 +750,17 @@ function buildLocalFallbackDecision({
     };
   }
 
+  if (/[?]/.test(q) && /\b(kamu ai|bot ya|ai kan|siapa ini|kenapa|kok kirim|kok qris)\b/i.test(q)) {
+    return {
+      reply:
+        'Iya Kak, aku *ChaizStore Service AI* 👋✨ Asisten otomatis resmi *UMKM JB Chaizstore*. Aku bantu cek stok Gudang, jawab pertanyaan produk, dan bantu proses order aman via chat pribadi!',
+      intent: 'chat'
+    };
+  }
+
   const wantsBuy =
-    /\b(mau\s*beli|mau\s*order|beli|order|pesan|checkout)\b/i.test(q) ||
+    (!/[?]/.test(q) && /\b(mau\s*beli|mau\s*order|beli\s*lagi|order\s*lagi|beli|order|pesan|checkout)\b/i.test(q)) ||
+    (session.stage === 'awaiting_buy_confirm' && /^(ya+|iya+|iy|mau+|gas+|lanjut|oke+|ok|pay)\b/i.test(q));
     (session.stage === 'awaiting_buy_confirm' && /^(ya+|iya+|iy|mau+|gas+|lanjut|oke+|ok|pay)\b/i.test(q));
 
   const targetProdRaw =
@@ -1040,6 +1070,13 @@ async function beginQrisPaymentFlow({
     session.stage = 'post_delivery';
     session.activeOrderId = null;
     session.activePaymentId = null;
+    session.qrisMessageKey = null;
+    session.selectedProductId = null;
+    session.selectedDurationName = null;
+    session.qty = 1;
+    session.customerEmail = '';
+    session.followupSentForTurnAtMs = 0;
+    session.history = session.history.slice(-2);
     session.lastBotAtMs = Date.now();
 
     await bridge.sendWaMessage(dmJid, {
@@ -1168,14 +1205,15 @@ export async function handleAiIncomingMessage({
       : '');
   const senderDmJid = isGroup
     ? resolvedPhoneJid || participantRaw
-    : remoteJid;
-  const sessionKey = isGroup ? `group:${remoteJid}:${resolvedPhoneJid || participantRaw}` : `dm:${remoteJid}`;
+    : resolvedPhoneJid || remoteJid;
+  const sessionKey = isGroup ? `group:${remoteJid}:${resolvedPhoneJid || participantRaw}` : `dm:${senderDmJid}`;
   const session = getOrCreateSession(sessionKey, {
     isGroup,
     chatJid: remoteJid,
     senderJid: senderDmJid,
     customerName: String(msg?.pushName || '').trim() || 'Kak'
   });
+  session.chatJid = remoteJid;
   if (resolvedPhoneJid) {
     session.senderPhoneJid = resolvedPhoneJid;
   }
@@ -1209,6 +1247,24 @@ export async function handleAiIncomingMessage({
   clearPendingFollowup(sessionKey);
   session.lastUserMsgAtMs = Date.now();
 
+  // 0a. Tangani ucapan terima kasih / penutupan sopan lebih dulu sebelum checkout atau QRIS apa pun!
+  if (
+    session.stage !== 'waiting_qris_payment' &&
+    isThankYouOrClosingText(cleanText, session.stage === 'post_delivery')
+  ) {
+    session.stage = 'idle';
+    session.selectedProductId = null;
+    session.selectedDurationName = null;
+    session.customerEmail = '';
+    session.qty = 1;
+    session.lastBotAtMs = Date.now();
+    const closeReply =
+      'Sama-sama Kak! 🙏✨ Terima kasih banyak sudah berbelanja dan menghubungi *ChaizStore*. Semoga bermanfaat & awet ya! Kalau butuh bantuan atau mau order lagi, chat kapan saja 😊💚';
+    session.history.push({ role: 'user', text: cleanText }, { role: 'model', text: closeReply });
+    await bridge.sendWaMessage(remoteJid, { text: closeReply }, { quoted: msg });
+    return { handled: true, action: 'thank_you_close', isGroup, modelUsed: 'polite-close' };
+  }
+
   // Jika user sedang dalam mode menunggu pembayaran QRIS di DM
   if (!isGroup && session.stage === 'waiting_qris_payment' && session.activeOrderId) {
     const qLower = cleanText.toLowerCase();
@@ -1216,7 +1272,7 @@ export async function handleAiIncomingMessage({
     if (/\b(batal|cancel|gak jadi|nggak jadi|tidak jadi)\b/i.test(qLower)) {
       if (watcher?.cancel) await watcher.cancel();
       else session.stage = 'idle';
-      return { handled: true, action: 'qris_cancelled' };
+      return { handled: true, action: 'qris_cancelled', modelUsed: 'qris-watcher' };
     }
     if (/\b(sudah|udah|done|cek|paid|bayar|tf)\b/i.test(qLower)) {
       if (watcher?.pollNow) await watcher.pollNow();
@@ -1229,7 +1285,7 @@ export async function handleAiIncomingMessage({
           { quoted: msg }
         );
       }
-      return { handled: true, action: 'qris_manual_recheck' };
+      return { handled: true, action: 'qris_manual_recheck', modelUsed: 'qris-watcher' };
     }
   }
 
@@ -1239,6 +1295,9 @@ export async function handleAiIncomingMessage({
       session.selectedDurationName = null;
     }
     session.selectedProductId = matchedProducts[0].id;
+    if (session.stage === 'post_delivery') {
+      session.stage = 'idle';
+    }
   }
 
   // Pre-ekstrak durasi dan email/username sebelum menyusun prompt Gemini
@@ -1257,19 +1316,32 @@ export async function handleAiIncomingMessage({
     if (preEmailPicked) session.customerEmail = preEmailPicked;
   }
 
-  // Fast-path DM: bila user baru memilih paket / mengirim Gmail atau ketik "Lanjut", percepat alur QRIS
-  const wantsQuickProceed = /\b(lanjut|bayar|qris|gas|skip|oke+|ok|iya+|ya+|mau+)\b/i.test(cleanText);
-  if (!isGroup && preInfo && session.stage === 'collecting_duration' && preDurPicked) {
+  // Fast-path DM: hanya untuk konfirmasi pendek / Gmail di tahap checkout (bukan pertanyaan / ucapan terima kasih)
+  const isMetaQuestionOrComplaint =
+    /[?]/.test(cleanText) ||
+    /\b(kamu ai|ai kan|kok kirim|kok qris|kenapa|siapa|makasih|makasi|terima kasih)\b/i.test(cleanText);
+  const wantsQuickProceed =
+    !isMetaQuestionOrComplaint &&
+    cleanText.length <= 36 &&
+    /^(lanjut|bayar|gas|skip|oke+|ok|iya+|ya+|mau+|siap|kirim\s*qris|buat\s*qris)\b/i.test(cleanText);
+  if (!isGroup && preInfo && session.stage === 'collecting_duration' && preDurPicked && !isMetaQuestionOrComplaint) {
     if (!session.customerEmail) {
       const askEmailTxt = `Sip Kak *${session.customerName}*! Paket *${preInfo.name} (${preDurPicked.name})* — *${formatRupiah(preDurPicked.price)}* dipilih ✅\n\nSilakan kirim *Gmail / Username* Kakak untuk Nota, atau ketik *Lanjut* untuk langsung dibuatkan QRIS Payment Gateway (Estimasi 10 Menit) 💳✨`;
       session.stage = 'collecting_identity';
       session.lastBotAtMs = Date.now();
       session.history.push({ role: 'user', text: cleanText }, { role: 'model', text: askEmailTxt });
       await bridge.sendWaMessage(remoteJid, { text: askEmailTxt }, { quoted: msg });
-      return { handled: true, action: 'duration_selected_ask_identity' };
+      return { handled: true, action: 'duration_selected_ask_identity', modelUsed: 'fast-path' };
     }
   }
-  if (!isGroup && preInfo && session.stage === 'collecting_identity' && session.selectedDurationName && (preEmailPicked || wantsQuickProceed)) {
+  if (
+    !isGroup &&
+    preInfo &&
+    session.stage === 'collecting_identity' &&
+    session.selectedDurationName &&
+    !isMetaQuestionOrComplaint &&
+    (preEmailPicked || wantsQuickProceed)
+  ) {
     const chosenDur =
       preInfo.durations.find((d) => d.name === session.selectedDurationName) || preInfo.durations[0];
     const qrisResult = await beginQrisPaymentFlow({
@@ -1281,7 +1353,7 @@ export async function handleAiIncomingMessage({
       customerEmail: session.customerEmail || '-',
       bridge
     });
-    return { handled: true, action: 'started_qris_payment', qrisResult };
+    return { handled: true, action: 'started_qris_payment', modelUsed: 'fast-path', qrisResult };
   }
 
   const apiKey = resolveEffectiveGeminiKey();
@@ -1371,11 +1443,30 @@ ${gudangPrompt}`;
     !isGroup &&
     (session.stage === 'collecting_identity' || session.stage === 'collecting_duration') &&
     session.selectedDurationName &&
+    !isMetaQuestionOrComplaint &&
     (preEmailPicked || wantsQuickProceed) &&
     intent !== 'cancel' &&
     intent !== 'thank_you_close'
   ) {
     intent = 'start_qris_payment';
+  }
+  // Hard guard against unintended duplicate / post-delivery / question QRIS sends
+  const hasExplicitBuyVerb =
+    !isMetaQuestionOrComplaint &&
+    /\b(mau\s*beli|mau\s*order|beli|order|pesan|checkout|lanjut|buat\s*qris)\b/i.test(cleanText);
+  if (intent === 'start_qris_payment') {
+    if (
+      isMetaQuestionOrComplaint ||
+      isThankYouOrClosingText(cleanText, session.stage === 'post_delivery') ||
+      session.stage === 'waiting_qris_payment' ||
+      session.stage === 'post_delivery' ||
+      (session.stage === 'idle' && !hasExplicitBuyVerb && !preEmailPicked)
+    ) {
+      intent = 'chat';
+      if (session.stage === 'waiting_qris_payment' && session.activeOrderId && /\b(qris|kirim)\b/i.test(cleanText)) {
+        decision.reply = `QRIS #*${session.activeOrderId}* sudah dikirim sebelumnya dan masih menunggu pembayaran ya Kak 😊 Jika ingin membatalkan tagihan tersebut, ketik *Batal*, atau ketik *Cek* kalau sudah transfer.`;
+      }
+    }
   }
   // If in group and user clearly agrees after 10s followup ("ya", "mau", "mau beli") -> move to DM
   if (
@@ -1450,7 +1541,12 @@ ${gudangPrompt}`;
       const groupReply = `Siap Kak *${session.customerName}*! Demi menjaga privasi data akun pribadi, transaksi *dilarang di grup*. *ChaizStore Service* sudah chat pribadi ke Kakak ya — silakan cek DM sekarang! 🔒✨`;
       await bridge.sendWaMessage(remoteJid, { text: groupReply }, { quoted: msg });
       session.stage = 'idle';
-      return { handled: true, action: 'moved_to_dm', dmJid: senderDmJid };
+      return {
+        handled: true,
+        action: 'moved_to_dm',
+        dmJid: senderDmJid,
+        modelUsed: decision.modelUsed || 'local-fallback'
+      };
     } catch (_) {
       const dmFallback = `Halo Kak *${session.customerName}*, sistem keamanan melarang transaksi di grup. Tolong chat ke pesan pribadi Bot ini dulu ya dengan mengetik nama produk yang ingin dibeli 🙏🔒`;
       await bridge.sendWaMessage(remoteJid, { text: dmFallback }, { quoted: msg });
@@ -1482,20 +1578,29 @@ ${gudangPrompt}`;
       customerEmail: session.customerEmail || '-',
       bridge
     });
-    return { handled: true, action: 'started_qris_payment', qrisResult };
+    return {
+      handled: true,
+      action: 'started_qris_payment',
+      modelUsed: decision.modelUsed || 'local-fallback',
+      qrisResult
+    };
   }
 
-  // CASE C: Penutupan sopan & deteksi tanya produk untuk timer 10 detik
+  // CASE C: Penutupan sopan, sinkronisasi state checkout & deteksi tanya produk untuk timer 10 detik
   const isProductInquiryTurn =
     Boolean(activeInfo && matchedProducts[0]) &&
     !['move_to_dm', 'start_qris_payment', 'cancel', 'thank_you_close', 'select_duration', 'ask_email'].includes(intent);
 
   if (intent === 'thank_you_close' || intent === 'cancel') {
     session.stage = 'idle';
-    if (intent === 'cancel') {
-      session.selectedProductId = null;
-      session.selectedDurationName = null;
-    }
+    session.selectedProductId = null;
+    session.selectedDurationName = null;
+    session.customerEmail = '';
+    session.qty = 1;
+  } else if (!isGroup && intent === 'ask_email' && activeInfo) {
+    session.stage = 'collecting_identity';
+  } else if (!isGroup && intent === 'select_duration' && activeInfo) {
+    session.stage = activeInfo.durations.length <= 1 ? 'collecting_identity' : 'collecting_duration';
   } else if ((intent === 'stock_info' || isProductInquiryTurn) && activeInfo) {
     session.stage = 'awaiting_buy_confirm';
   }

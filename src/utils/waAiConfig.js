@@ -95,7 +95,7 @@ const PRODUCT_ALIAS_KEYWORDS = [
   { idMatch: 'netflix', words: ['netflix', 'nf'] },
   { idMatch: 'youtube', words: ['youtube', 'yt', 'yt prem', 'youtube premium'] },
   { idMatch: 'spotify', words: ['spotify', 'spotifi'] },
-  { idMatch: 'alight', words: ['alight', 'alight motion', 'am pro'] },
+  { idMatch: 'alight', words: ['alight', 'alight motion', 'am', 'am pro'] },
   { idMatch: 'disney', words: ['disney', 'disney+'] },
   { idMatch: 'vidio', words: ['vidio'] },
   { idMatch: 'viu', words: ['viu'] },
@@ -297,7 +297,8 @@ export function shouldGroupMessageEngageAi(
   if (
     /\b(restock|restok|stok|stock|ready|sisa|harga|katalog|daftar|produk|jual|beli|order|pesan|checkout|qris|garansi|chaizstore|chaiz|admin|cs|bot|ai|min|mimin|permisi|info|promo|paket|durasi)\b/i.test(
       q
-    )
+    ) ||
+    /\b(makasih|makasi|mksh|terima\s*kasih|trims|thanks|thx)\b/i.test(q)
   ) {
     return true;
   }

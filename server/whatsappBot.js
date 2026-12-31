@@ -477,8 +477,12 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
         `💬 [WA BOT IN]: [${upsertType}] ${isGroup ? 'GRUP' : isSelfChat ? 'SELF' : 'DM'} | fromMe=${Boolean(msg?.key?.fromMe)} | ${remoteJid.slice(0, 26)} | "${incomingText.slice(0, 60)}"`
       );
 
-      const senderDmJid = isGroup ? resolvedPhoneJid || participantRaw : remoteJid;
-      const inActiveAiCheckout = hasActiveAiCheckoutSession(remoteJid, senderDmJid, isGroup);
+      const senderDmJid = isGroup ? resolvedPhoneJid || participantRaw : resolvedPhoneJid || remoteJid;
+      const inActiveAiCheckout = hasActiveAiCheckoutSession(
+        isGroup ? remoteJid : senderDmJid,
+        senderDmJid,
+        isGroup
+      );
       const isPaymentTrigger = paymentConfig?.enabled
         ? matchesPaymentTrigger(incomingText, paymentConfig)
         : { matched: false };
