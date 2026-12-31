@@ -119,7 +119,6 @@ import {
   sendWaBotReceiptViaSql,
   saveWaBotPaymentConfigViaSql,
   sendWaBotPaymentTestViaSql,
-  saveWaBotAiConfigViaSql,
   testWaBotAiReplyViaSql
 } from '../utils/sqlApi';
 import { DEFAULT_PAYMENT_CONFIG } from '../utils/waPaymentConfig';
@@ -483,7 +482,6 @@ export default function AdminApp() {
   const [isWaBotActivating, setIsWaBotActivating] = useState(false);
   const [isWaBotDisconnecting, setIsWaBotDisconnecting] = useState(false);
   const [isSavingWaPayment, setIsSavingWaPayment] = useState(false);
-  const [isSavingWaAi, setIsSavingWaAi] = useState(false);
   const prevWaBotStatusRef = React.useRef('offline');
   const [invoiceLogoDataUrl, setInvoiceLogoDataUrl] = useState('');
 
@@ -9750,7 +9748,6 @@ export default function AdminApp() {
             isActivating={isWaBotActivating}
             isDisconnecting={isWaBotDisconnecting}
             isSavingPayment={isSavingWaPayment}
-            isSavingAi={isSavingWaAi}
             onRefresh={async () => {
               const res = await fetchWaBotStatusViaSql(adminSession?.token);
               if (res?.success && res?.data?.state) {
@@ -9886,25 +9883,6 @@ export default function AdminApp() {
                 );
               } else {
                 showToast(res?.error || 'Gagal mengirim tes Auto-Reply Payment.', 'fa-circle-xmark', 'error');
-              }
-            }}
-            onSaveAiConfig={async (nextAiCfg) => {
-              setIsSavingWaAi(true);
-              try {
-                const res = await saveWaBotAiConfigViaSql(adminSession?.token, nextAiCfg);
-                if (res?.success && res.data?.aiConfig) {
-                  setWaAiConfig(res.data.aiConfig);
-                  showToast(
-                    'Pengaturan AI Bot CS & Kasir Otomatis berhasil disimpan ke Bot & Cloud!',
-                    'fa-robot text-success',
-                    'success'
-                  );
-                  return true;
-                }
-                showToast(res?.error || 'Gagal menyimpan pengaturan AI Bot.', 'fa-circle-xmark', 'error');
-                return false;
-              } finally {
-                setIsSavingWaAi(false);
               }
             }}
             onTestAiReply={async (queryMsg) => {

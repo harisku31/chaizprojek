@@ -84,9 +84,9 @@ let aiConfig = loadLocalAiConfig();
 
 function resolveEffectiveGeminiKey() {
   return String(
-    aiConfig.apiKey ||
-      process.env.GEMINI_API_KEY ||
+    process.env.GEMINI_API_KEY ||
       process.env.VITE_GEMINI_API_KEY ||
+      aiConfig.apiKey ||
       ''
   ).trim();
 }
@@ -106,12 +106,20 @@ export async function saveWhatsappAiConfig(
   nextRaw = {},
   { skipCloud = false, ioRef = null } = {}
 ) {
-  const next = sanitizeWaAiConfig(nextRaw, aiConfig, { includeSecret: true });
+  const next = sanitizeWaAiConfig(
+    {
+      ...nextRaw,
+      enabled: nextRaw.enabled !== undefined ? Boolean(nextRaw.enabled) : true,
+      primaryModel: 'gemini-flash-lite-latest'
+    },
+    aiConfig,
+    { includeSecret: true }
+  );
   if (nextRaw.apiKey === undefined && aiConfig.apiKey) {
     next.apiKey = aiConfig.apiKey;
   }
   const effectiveKey = String(
-    next.apiKey || process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || ''
+    process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || next.apiKey || ''
   ).trim();
   next.hasApiKey = Boolean(effectiveKey);
   next.apiKeyMasked = maskGeminiApiKey(effectiveKey);
@@ -149,7 +157,15 @@ export async function syncAiConfigFromCloud(ioRef = null) {
     const cloudMs = Date.parse(cloudCfg.updatedAt || '');
     const localMs = Date.parse(aiConfig.updatedAt || '');
     if (!aiConfig.updatedAt || (!isNaN(cloudMs) && (isNaN(localMs) || cloudMs > localMs))) {
-      return await saveWhatsappAiConfig(cloudCfg, { skipCloud: true, ioRef });
+      return await saveWhatsappAiConfig(
+        {
+          ...cloudCfg,
+          enabled: true,
+          scope: 'all',
+          primaryModel: 'gemini-flash-lite-latest'
+        },
+        { skipCloud: true, ioRef }
+      );
     }
   } catch (_) {}
   return null;
@@ -658,7 +674,10 @@ async function callGeminiStructured({
           signal: AbortSignal.timeout(10500)
         }
       );
-      if (!res.ok) continue;
+      if (!res.ok) {
+        console.warn(`⚠️ [WA AI GEMINI]: Model ${model} HTTP ${res.status}, mencoba fallback...`);
+        continue;
+      }
 
       const data = await res.json().catch(() => null);
       const parts = data?.candidates?.[0]?.content?.parts || [];
@@ -675,8 +694,12 @@ async function callGeminiStructured({
         if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
           return { ...parsed, modelUsed: model };
         }
+      } else if (rawText.trim()) {
+        return { reply: rawText.trim(), intent: 'chat', modelUsed: model };
       }
-    } catch (_) {}
+    } catch (err) {
+      console.warn(`⚠️ [WA AI GEMINI]: Model ${model} error: ${err?.message || err}`);
+    }
   }
   return null;
 }
@@ -874,7 +897,8 @@ async function beginQrisPaymentFlow({
   const cleanPrice = Math.max(100, Number(durationObj.price) || Number(productInfo.currentPrice) || 1000);
   const subtotal = cleanPrice * qty;
 
-  const normSenderDigits = String(dmJid || '')
+  const rawPhoneSource = String(session.senderPhoneJid || dmJid || '');
+  const normSenderDigits = rawPhoneSource
     .split(':')[0]
     .split('@')[0]
     .replace(/\D/g, '');
@@ -1105,6 +1129,7 @@ export async function handleAiIncomingMessage({
   msg,
   incomingText = '',
   remoteJid = '',
+  senderPhoneJid = '',
   isGroup = false,
   isPrivate = false,
   isSelfChat = false,
@@ -1128,19 +1153,32 @@ export async function handleAiIncomingMessage({
 
   const catalog = await getFreshCatalogForBot();
   const participantAlt = String(msg?.key?.participantAlt || '').trim();
+  const remoteAlt = String(msg?.key?.remoteJidAlt || '').trim();
   const participantRaw = String(msg?.key?.participant || '').trim();
+  const resolvedPhoneJid =
+    (senderPhoneJid && senderPhoneJid.endsWith('@s.whatsapp.net') ? senderPhoneJid : '') ||
+    (isGroup
+      ? participantAlt.endsWith('@s.whatsapp.net')
+        ? participantAlt
+        : ''
+      : remoteAlt.endsWith('@s.whatsapp.net')
+      ? remoteAlt
+      : remoteJid.endsWith('@s.whatsapp.net')
+      ? remoteJid
+      : '');
   const senderDmJid = isGroup
-    ? participantAlt.endsWith('@s.whatsapp.net')
-      ? participantAlt
-      : participantRaw
+    ? resolvedPhoneJid || participantRaw
     : remoteJid;
-  const sessionKey = isGroup ? `group:${remoteJid}:${senderDmJid || participantRaw}` : `dm:${remoteJid}`;
+  const sessionKey = isGroup ? `group:${remoteJid}:${resolvedPhoneJid || participantRaw}` : `dm:${remoteJid}`;
   const session = getOrCreateSession(sessionKey, {
     isGroup,
     chatJid: remoteJid,
     senderJid: senderDmJid,
     customerName: String(msg?.pushName || '').trim() || 'Kak'
   });
+  if (resolvedPhoneJid) {
+    session.senderPhoneJid = resolvedPhoneJid;
+  }
 
   // Izinkan pesan dari nomor sendiri pada Self-Chat, Grup (pesan toko), atau tes singkat DM
   // sambil menjaga agar balasan manual Admin yang panjang di DM pembeli tidak dibajak AI.
@@ -1364,6 +1402,9 @@ ${gudangPrompt}`;
       senderJid: senderDmJid,
       customerName: session.customerName
     });
+    if (session.senderPhoneJid) {
+      dmSession.senderPhoneJid = session.senderPhoneJid;
+    }
     dmSession.selectedProductId = activeInfo?.id || session.selectedProductId;
     dmSession.selectedDurationName = session.selectedDurationName;
     dmSession.qty = session.qty || 1;
@@ -1523,6 +1564,13 @@ export function hasActiveAiSession(remoteJid = '', senderJid = '', isGroup = fal
   return ['awaiting_buy_confirm', 'collecting_duration', 'collecting_identity', 'waiting_qris_payment'].includes(
     s.stage
   );
+}
+
+export function hasActiveAiCheckoutSession(remoteJid = '', senderJid = '', isGroup = false) {
+  const key = isGroup ? `group:${remoteJid}:${senderJid}` : `dm:${remoteJid}`;
+  const s = sessions.get(key);
+  if (!s) return false;
+  return ['collecting_duration', 'collecting_identity', 'waiting_qris_payment'].includes(s.stage);
 }
 
 export function clearAllAiRuntimeTimersForTests() {

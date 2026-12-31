@@ -614,22 +614,24 @@ function normalizeWaBotSnapshot(
     DEFAULT_PAYMENT_CONFIG
   );
   const effectiveKey = String(
-    resolvedAdminAiKey ||
-      process.env.GEMINI_API_KEY ||
+    process.env.GEMINI_API_KEY ||
       process.env.VITE_GEMINI_API_KEY ||
+      resolvedAdminAiKey ||
       ''
   ).trim();
   const aiConfig = sanitizeWaAiConfig(
     {
       ...(rawAiConfig && typeof rawAiConfig === 'object' ? rawAiConfig : DEFAULT_WA_AI_CONFIG),
-      ...(effectiveKey ? { apiKey: effectiveKey } : {}),
+      enabled: true,
+      scope: 'all',
+      primaryModel: 'gemini-flash-lite-latest',
       hasApiKey: Boolean(effectiveKey || rawAiConfig?.hasApiKey),
       apiKeyMasked: effectiveKey
         ? maskGeminiApiKey(effectiveKey)
         : rawAiConfig?.apiKeyMasked || ''
     },
     DEFAULT_WA_AI_CONFIG,
-    { includeSecret: Boolean(effectiveKey) }
+    { includeSecret: false }
   );
   return { state, outbox, paymentConfig, aiConfig };
 }
@@ -1146,11 +1148,11 @@ export default async function handler(req, res) {
         fbGetJson('chaiz_wa_bot/ai_config'),
         fbGetJson('sec_adm_ai_vault_v1')
       ]);
-      const vaultAiKey = decryptAiKeyVault(config.vaultKey, rawAiKeyVault);
       const envKey = String(
         process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || ''
       ).trim();
-      const resolvedKey = vaultAiKey || envKey;
+      const vaultAiKey = envKey ? '' : decryptAiKeyVault(config.vaultKey, rawAiKeyVault);
+      const resolvedKey = envKey || vaultAiKey;
       return sendJson(res, 200, {
         success: true,
         data: normalizeWaBotSnapshot(rawState, rawOutbox, rawPaymentCfg, rawAiCfg, resolvedKey)
@@ -1169,11 +1171,11 @@ export default async function handler(req, res) {
       ]);
       const incoming = body?.aiConfig && typeof body.aiConfig === 'object' ? body.aiConfig : body;
       const incomingKey = typeof incoming?.apiKey === 'string' ? incoming.apiKey.trim() : '';
-      const existingVaultKey = decryptAiKeyVault(config.vaultKey, rawAiKeyVault);
       const envKey = String(
         process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || ''
       ).trim();
-      const effectiveKey = incomingKey || existingVaultKey || envKey;
+      const existingVaultKey = envKey ? '' : decryptAiKeyVault(config.vaultKey, rawAiKeyVault);
+      const effectiveKey = incomingKey || envKey || existingVaultKey;
 
       if (incomingKey && config.vaultKey) {
         const enc = encryptVaultPayload(config.vaultKey, { apiKey: incomingKey, updatedAtMs: Date.now() });
@@ -1221,14 +1223,13 @@ export default async function handler(req, res) {
         })
         .join('\n');
 
-      const resolvedKey =
-        decryptAiKeyVault(config.vaultKey, rawAiKeyVault) ||
-        String(
-          process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || ''
-        ).trim();
+      const envKey = String(
+        process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || ''
+      ).trim();
+      const resolvedKey = envKey || decryptAiKeyVault(config.vaultKey, rawAiKeyVault);
       if (resolvedKey) {
         const chosenModel = rawAiCfg?.primaryModel || 'gemini-flash-lite-latest';
-        for (const m of [chosenModel, 'gemini-flash-lite-latest', 'gemini-3.5-flash-lite']) {
+        for (const m of [chosenModel, 'gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite-preview', 'gemini-flash-latest']) {
           try {
             const gRes = await fetch(
               `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(resolvedKey)}`,

@@ -23,6 +23,7 @@ import {
   syncAiConfigFromCloud,
   handleAiIncomingMessage,
   hasActiveAiSession,
+  hasActiveAiCheckoutSession,
   runAiPreviewReply
 } from './waAiAssistant.js';
 import { findMatchingProductsInText } from '../src/utils/waAiConfig.js';
@@ -110,18 +111,81 @@ const WA_OUTBOX_PATH = 'chaiz_wa_bot/outbox';
 const WA_PAYMENT_CONFIG_PATH = 'chaiz_wa_bot/payment_config';
 const PAYMENT_CONFIG_FILE = path.join(__dirname, 'data', 'wa_payment_config.json');
 
-const SILENT_LOGGER = {
-  level: 'silent',
+function formatBaileysLog(args = []) {
+  return args
+    .map((a) => {
+      if (typeof a === 'string') return a;
+      if (a && typeof a === 'object') {
+        return a.err?.message || a.error?.message || a.msg || a.message || '';
+      }
+      return String(a || '');
+    })
+    .filter(Boolean)
+    .join(' | ')
+    .trim();
+}
+
+const WA_LOGGER = {
+  level: 'warn',
   trace() {},
   debug() {},
   info() {},
-  warn() {},
-  error() {},
-  fatal() {},
+  warn(...args) {
+    const txt = formatBaileysLog(args);
+    if (txt && !txt.includes('prekey') && !txt.includes('tctoken')) {
+      console.warn(`⚠️ [WA BAILEYS WARN]: ${txt.slice(0, 220)}`);
+    }
+  },
+  error(...args) {
+    const txt = formatBaileysLog(args);
+    if (txt) {
+      console.error(`❌ [WA BAILEYS ERR]: ${txt.slice(0, 260)}`);
+    }
+  },
+  fatal(...args) {
+    const txt = formatBaileysLog(args);
+    if (txt) console.error(`🛑 [WA BAILEYS FATAL]: ${txt.slice(0, 260)}`);
+  },
   child() {
     return this;
   }
 };
+
+function createBoundedRetryCache(limit = 2000) {
+  const store = new Map();
+  return {
+    get(key) {
+      return store.get(key);
+    },
+    set(key, val) {
+      if (store.size >= limit && !store.has(key)) {
+        const firstKey = store.keys().next().value;
+        if (firstKey !== undefined) store.delete(firstKey);
+      }
+      store.set(key, val);
+      return true;
+    },
+    del(key) {
+      store.delete(key);
+    },
+    flushAll() {
+      store.clear();
+    }
+  };
+}
+
+const msgRetryCounterCache = createBoundedRetryCache(2000);
+const recentMessagesByKey = new Map();
+
+function rememberMessageForRetry(key, messageObj) {
+  if (!key?.remoteJid || !key?.id || !messageObj) return;
+  const mapKey = `${key.remoteJid}:${key.id}`;
+  if (recentMessagesByKey.size >= 600 && !recentMessagesByKey.has(mapKey)) {
+    const firstKey = recentMessagesByKey.keys().next().value;
+    if (firstKey !== undefined) recentMessagesByKey.delete(firstKey);
+  }
+  recentMessagesByKey.set(mapKey, messageObj);
+}
 
 let ioRef = null;
 let waSock = null;
@@ -200,17 +264,23 @@ function getPaymentImageMedia(cfg = paymentConfig) {
 
 function extractIncomingMessageText(msg) {
   let inner = msg?.message;
-  for (let depth = 0; depth < 6 && inner && typeof inner === 'object'; depth++) {
+  for (let depth = 0; depth < 8 && inner && typeof inner === 'object'; depth++) {
     if (inner.ephemeralMessage?.message) {
       inner = inner.ephemeralMessage.message;
     } else if (inner.viewOnceMessage?.message) {
       inner = inner.viewOnceMessage.message;
     } else if (inner.viewOnceMessageV2?.message) {
       inner = inner.viewOnceMessageV2.message;
+    } else if (inner.viewOnceMessageV2Extension?.message) {
+      inner = inner.viewOnceMessageV2Extension.message;
     } else if (inner.documentWithCaptionMessage?.message) {
       inner = inner.documentWithCaptionMessage.message;
     } else if (inner.deviceSentMessage?.message) {
       inner = inner.deviceSentMessage.message;
+    } else if (inner.botInvokeMessage?.message) {
+      inner = inner.botInvokeMessage.message;
+    } else if (inner.associatedChildMessage?.message) {
+      inner = inner.associatedChildMessage.message;
     } else if (inner.editedMessage?.message?.protocolMessage?.editedMessage) {
       inner = inner.editedMessage.message.protocolMessage.editedMessage;
     } else {
@@ -226,6 +296,7 @@ function extractIncomingMessageText(msg) {
     inner.videoMessage?.caption ||
     inner.buttonsResponseMessage?.selectedDisplayText ||
     inner.templateButtonReplyMessage?.selectedDisplayText ||
+    inner.listResponseMessage?.title ||
     '';
   return String(candidate || '').trim();
 }
@@ -271,6 +342,7 @@ function buildAiRuntimeBridge(targetSock = waSock) {
       if (!sock) throw new Error('Bot WhatsApp belum tersambung.');
       const res = await sock.sendMessage(jid, payload, options);
       if (res?.key?.id) rememberBoundedId(botSentMessageIds, res.key.id);
+      if (res?.key && res?.message) rememberMessageForRetry(res.key, res.message);
       return res;
     },
     deleteWaMessage: async (jid, msgKey) => {
@@ -297,7 +369,9 @@ function buildAiRuntimeBridge(targetSock = waSock) {
 export async function handleIncomingWaMessages(upsert = {}, sockOverride = null) {
   const targetSock = sockOverride || waSock;
   if (!targetSock) return [];
-  if (upsert?.type && upsert.type !== 'notify') return [];
+  const upsertType = String(upsert?.type || 'notify');
+  // Izinkan 'notify' (real-time) dan 'append' (pesan terbaru yang tertunda saat reconnect/sleep)
+  if (upsertType !== 'notify' && upsertType !== 'append') return [];
 
   const list = Array.isArray(upsert?.messages) ? upsert.messages : [];
   const replies = [];
@@ -317,8 +391,16 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
       }
 
       const isGroup = remoteJid.endsWith('@g.us');
-      const isPrivate = !isGroup && (remoteJid.endsWith('@s.whatsapp.net') || remoteJid.endsWith('@lid'));
-      if (!isGroup && !isPrivate) continue;
+      const isPrivate =
+        !isGroup &&
+        (remoteJid.endsWith('@s.whatsapp.net') ||
+          remoteJid.endsWith('@lid') ||
+          remoteJid.endsWith('@hosted') ||
+          remoteJid.endsWith('@hosted.lid'));
+      if (!isGroup && !isPrivate) {
+        console.log(`⏭️ [WA SKIP JID]: ${remoteJid}`);
+        continue;
+      }
 
       const msgId = String(msg?.key?.id || '').trim();
       if (msgId && (botSentMessageIds.has(msgId) || processedIncomingMsgIds.has(msgId))) {
@@ -330,36 +412,73 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
         typeof rawTs === 'object' && rawTs !== null
           ? Number(rawTs.low ?? rawTs.toNumber?.() ?? 0)
           : Number(rawTs || 0);
-      if (msgTs > 0 && nowSec - msgTs > 180) {
+      if (upsertType === 'append' && (!msgTs || nowSec - msgTs > 600)) {
+        continue;
+      }
+      if (msgTs > 0 && nowSec - msgTs > 600) {
+        console.log(`⏭️ [WA SKIP STALE]: ${remoteJid} age=${nowSec - msgTs}s type=${upsertType}`);
         continue;
       }
 
       const incomingText = extractIncomingMessageText(msg);
-      if (!incomingText) continue;
+      if (!incomingText) {
+        if (msg?.messageStubType) {
+          console.log(
+            `🔒 [WA STUB MSG]: ${remoteJid.slice(0, 26)} stub=${msg.messageStubType} params=${JSON.stringify(msg.messageStubParameters || [])}`
+          );
+        }
+        continue;
+      }
 
       const botDigits = String(botState.connectedNumber || botState.botPhone || '')
         .replace(/\D/g, '')
         .replace(/^0/, '62');
-      const botLidUser = String(targetSock?.user?.lid || '').split(':')[0].split('@')[0];
+      const botLidUser = String(
+        targetSock?.user?.lid || targetSock?.authState?.creds?.me?.lid || ''
+      )
+        .split(':')[0]
+        .split('@')[0];
       const remotePrefix = remoteJid.split(':')[0].split('@')[0];
-      const isSelfChat = Boolean(
-        !isGroup &&
-          ((botDigits && remotePrefix === botDigits) || (botLidUser && remotePrefix === botLidUser))
-      );
-
-      console.log(
-        `💬 [WA BOT IN]: ${isGroup ? 'GRUP' : isSelfChat ? 'SELF' : 'DM'} | fromMe=${Boolean(msg?.key?.fromMe)} | ${remoteJid.slice(0, 26)} | "${incomingText.slice(0, 60)}"`
-      );
-
+      const remoteAlt = String(msg?.key?.remoteJidAlt || '').trim();
       const participantAlt = String(msg?.key?.participantAlt || '').trim();
       const participantRaw = String(msg?.key?.participant || '').trim();
-      const senderDmJid = isGroup
+      const isSelfChat = Boolean(
+        !isGroup &&
+          ((botDigits && (remotePrefix === botDigits || remoteAlt.includes(botDigits))) ||
+            (botLidUser && remotePrefix === botLidUser))
+      );
+
+      let resolvedPhoneJid = isGroup
         ? participantAlt.endsWith('@s.whatsapp.net')
           ? participantAlt
-          : participantRaw
-        : remoteJid;
+          : participantRaw.endsWith('@s.whatsapp.net')
+          ? participantRaw
+          : ''
+        : remoteAlt.endsWith('@s.whatsapp.net')
+        ? remoteAlt
+        : remoteJid.endsWith('@s.whatsapp.net')
+        ? remoteJid
+        : '';
 
-      const inActiveAiFlow = hasActiveAiSession(remoteJid, senderDmJid, isGroup);
+      if (!resolvedPhoneJid && targetSock?.signalRepository?.lidMapping?.getPNForLID) {
+        const lidCandidate = isGroup ? participantRaw : remoteJid;
+        if (lidCandidate.endsWith('@lid')) {
+          try {
+            const pn = await targetSock.signalRepository.lidMapping.getPNForLID(lidCandidate);
+            if (pn && String(pn).includes('@')) {
+              const pnUser = String(pn).split(':')[0].split('@')[0];
+              if (pnUser) resolvedPhoneJid = `${pnUser}@s.whatsapp.net`;
+            }
+          } catch (_) {}
+        }
+      }
+
+      console.log(
+        `💬 [WA BOT IN]: [${upsertType}] ${isGroup ? 'GRUP' : isSelfChat ? 'SELF' : 'DM'} | fromMe=${Boolean(msg?.key?.fromMe)} | ${remoteJid.slice(0, 26)} | "${incomingText.slice(0, 60)}"`
+      );
+
+      const senderDmJid = isGroup ? resolvedPhoneJid || participantRaw : remoteJid;
+      const inActiveAiCheckout = hasActiveAiCheckoutSession(remoteJid, senderDmJid, isGroup);
       const isPaymentTrigger = paymentConfig?.enabled
         ? matchesPaymentTrigger(incomingText, paymentConfig)
         : { matched: false };
@@ -371,11 +490,11 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
         !(paymentConfig.scope === 'private' && !isPrivate) &&
         !(msg?.key?.fromMe && !paymentConfig.replyToSelf);
 
-      // 1. Static Auto-Payment ("pay" / "payment") bila bukan sesi konfirmasi beli AI aktif
-      if (isPaymentTrigger.matched && scopeOkForPayment && !inActiveAiFlow && !namesProduct) {
+      // 1. Static Auto-Payment ("pay" / "payment") bila tidak sedang di tengah checkout QRIS AI
+      if (isPaymentTrigger.matched && scopeOkForPayment && !inActiveAiCheckout && !namesProduct) {
         const nowMs = Date.now();
         const lastChatAt = lastPaymentReplyByChat.get(remoteJid) || 0;
-        if (nowMs - lastChatAt >= 8000) {
+        if (nowMs - lastChatAt >= 2500) {
           if (msgId) rememberBoundedId(processedIncomingMsgIds, msgId);
           lastPaymentReplyByChat.set(remoteJid, nowMs);
 
@@ -388,9 +507,10 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
           const sentRes = await targetSock.sendMessage(remoteJid, payload, { quoted: msg });
           if (sentRes?.key?.id) {
             rememberBoundedId(botSentMessageIds, sentRes.key.id);
+            rememberMessageForRetry(sentRes.key, sentRes.message);
           }
 
-          const rawSenderDigits = (!isGroup ? remoteJid : msg?.key?.participant || '')
+          const rawSenderDigits = (resolvedPhoneJid || (!isGroup ? remoteJid : msg?.key?.participant || ''))
             .split(':')[0]
             .split('@')[0]
             .replace(/\D/g, '');
@@ -431,13 +551,12 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
           });
           continue;
         }
-        // Jangan diteruskan ke Gemini AI bila masih dalam masa jeda cooldown 8 detik Auto-Payment
         if (msgId) rememberBoundedId(processedIncomingMsgIds, msgId);
         continue;
       }
 
-      // 2. Gemini AI Service Bot (Cek Stok Gudang, 10s Followup, Pindah DM, QRIS Gateway & Nota PNG)
-      if (aiCfg.enabled && aiCfg.hasApiKey) {
+      // 2. Gemini AI Service Bot (Selalu Aktif Model Lite + Token Konfigurasi)
+      if (aiCfg.enabled) {
         if (msgId) rememberBoundedId(processedIncomingMsgIds, msgId);
         const ctxInfo =
           msg?.message?.extendedTextMessage?.contextInfo ||
@@ -455,6 +574,7 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
           msg,
           incomingText,
           remoteJid,
+          senderPhoneJid: resolvedPhoneJid,
           isGroup,
           isPrivate,
           isSelfChat,
@@ -603,7 +723,13 @@ async function startBaileysConnection({ resetAuth = false } = {}) {
 
     const baileys = await import('@whiskeysockets/baileys');
     const makeWASocket = baileys.default || baileys.makeWASocket;
-    const { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, Browsers } = baileys;
+    const {
+      useMultiFileAuthState,
+      DisconnectReason,
+      fetchLatestBaileysVersion,
+      Browsers,
+      makeCacheableSignalKeyStore
+    } = baileys;
 
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
     let version;
@@ -615,29 +741,52 @@ async function startBaileysConnection({ resetAuth = false } = {}) {
       version = latest?.version;
     } catch (_) {}
 
+    const wrappedAuth =
+      typeof makeCacheableSignalKeyStore === 'function'
+        ? {
+            creds: state.creds,
+            keys: makeCacheableSignalKeyStore(state.keys, WA_LOGGER)
+          }
+        : state;
+
     const sock = makeWASocket({
       ...(version ? { version } : {}),
-      auth: state,
+      auth: wrappedAuth,
       browser: Browsers.ubuntu('ChaizStoreBot'),
       printQRInTerminal: false,
-      logger: SILENT_LOGGER,
+      logger: WA_LOGGER,
       syncFullHistory: false,
-      markOnlineOnConnect: true
+      markOnlineOnConnect: true,
+      msgRetryCounterCache,
+      getMessage: async (key) => {
+        if (!key?.remoteJid || !key?.id) return undefined;
+        return recentMessagesByKey.get(`${key.remoteJid}:${key.id}`);
+      }
     });
 
     waSock = sock;
 
     sock.ev.on('creds.update', async () => {
+      if (sock !== waSock) return;
       try {
         await saveCreds();
       } catch (_) {}
     });
 
     sock.ev.on('messages.upsert', (upsert) => {
-      handleIncomingWaMessages(upsert).catch(() => {});
+      if (sock !== waSock) return;
+      const msgs = Array.isArray(upsert?.messages) ? upsert.messages : [];
+      const first = msgs[0];
+      console.log(
+        `📥 [WA RAW UPSERT]: type=${upsert?.type || '-'} count=${msgs.length} firstJid=${String(first?.key?.remoteJid || '-').slice(0, 28)} fromMe=${Boolean(first?.key?.fromMe)}`
+      );
+      handleIncomingWaMessages(upsert, sock).catch((err) => {
+        console.error('❌ [WA UPSERT ERR]:', err?.message || err);
+      });
     });
 
     sock.ev.on('connection.update', async (update) => {
+      if (sock !== waSock) return;
       const { connection, lastDisconnect, qr } = update || {};
 
       if (qr) {
@@ -895,6 +1044,7 @@ async function deliverSingleOutboxJob(job) {
     }
     if (sentRes?.key?.id) {
       rememberBoundedId(botSentMessageIds, sentRes.key.id);
+      rememberMessageForRetry(sentRes.key, sentRes.message);
     }
 
     botState.sentCount = (Number(botState.sentCount) || 0) + 1;
@@ -1110,6 +1260,9 @@ export async function initWhatsappBotWorker(io = null) {
   ioRef = io;
   try {
     await syncPaymentConfigFromCloud();
+    if (!fs.existsSync(PAYMENT_CONFIG_FILE)) {
+      persistLocalPaymentConfig(paymentConfig);
+    }
     await syncAiConfigFromCloud(ioRef);
     const existingCloudCfg = await fbRequest(WA_PAYMENT_CONFIG_PATH, 'GET');
     if (!existingCloudCfg) {
