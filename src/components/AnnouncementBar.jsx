@@ -12,7 +12,7 @@ const TEXT_ADS = [
   },
   {
     badge: 'AI & GAME',
-    text: 'Gemini Pro AI mulai Rp 7.000 & Steam Key Original mulai Rp 1.500!'
+    text: 'Gemini Pro AI cuma Rp 13.000/bln & Steam Key Original mulai Rp 1.500!'
   },
   {
     badge: 'TOP UP 24 JAM',

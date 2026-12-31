@@ -87,26 +87,21 @@ export const PRODUCTS = [
     iconColor: "#38bdf8",
     image: "gemini.png",
     stock: 20,
-    warranty: "1 Bulan / 3 Bulan / 1 Tahun",
-    badge: "Version 4 Argon & Student",
+    warranty: "1 Bulan",
+    badge: "1 Bulan",
     badgeClass: "badge-flash",
     isFlashSale: true,
-    oldPrice: 20000,
-    currentPrice: 7000,
-    priceNote: "Mulai Rp 7.000 (Student & Version 4 Argon)",
+    oldPrice: 25000,
+    currentPrice: 13000,
+    priceNote: "Rp 13.000 / 1 Bulan",
     features: [
-      "Pilihan: Version Student & Version 4 Argon (AI Canggih)",
-      "1 Bulan Student: Rp 7.000 | 1 Thn Student Pro: Rp 50.000",
-      "1 Bulan Version 4 Argon: Rp 8.000 | 3 Bulan: Rp 45.000",
+      "Durasi Paket: 1 Bulan — Rp 13.000",
       "Akses Model Gemini 1.5 Pro, Ultra & AI Canggih",
       "Penyimpanan Cloud Google One 2TB & Riset Cepat",
-      "Garansi Penuh Sesuai Pilihan Durasi Paket"
+      "Garansi Penuh 1 Bulan"
     ],
     durations: [
-      { id: "1m-student", name: "1 Bulan (Version Student)", price: 7000, warranty: "1 Bulan", tag: "Student Rp 7.000" },
-      { id: "1m-argon", name: "1 Bulan (Version 4 Argon AI Canggih)", price: 8000, warranty: "1 Bulan", tag: "V4 Argon Rp 8.000" },
-      { id: "3m-argon", name: "3 Bulan (Version 4 Argon)", price: 45000, warranty: "3 Bulan", tag: "V4 Argon Rp 45.000" },
-      { id: "1y-student-pro", name: "1 Tahun (Gemini Student Pro)", price: 50000, warranty: "1 Tahun", tag: "Student Pro 1 Thn" }
+      { id: "1m", name: "1 Bulan", price: 13000, warranty: "1 Bulan", tag: "1 Bulan • Rp 13.000" }
     ]
   },
   {

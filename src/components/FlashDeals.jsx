@@ -120,8 +120,8 @@ export default function FlashDeals({
       name: 'Gemini Pro (Google AI)',
       category: 'ai',
       image: 'gemini.png',
-      currentPrice: 7000,
-      oldPrice: 20000,
+      currentPrice: 13000,
+      oldPrice: 25000,
       stock: 20
     },
     alightProd || {
