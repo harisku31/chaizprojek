@@ -108,30 +108,40 @@ export default function QrisPaymentPage({
   const [instantPhase, setInstantPhase] = useState('idle'); // 'idle' | 'processing' | 'delivered'
   const isPaidRef = useRef(false);
 
-  // Nominal yang wajib dibayar persis (dari gateway JansPayment + penyesuaian layanan otomatis)
+  const isSelfQrisGateway = jansData?.mode === 'self_qris' || String(jansData?.paymentId || '').startsWith('CHZGW-');
+  const activeGatewayName = isSelfQrisGateway ? 'ChaizPay QRIS' : 'JansPayment';
+  const activeNmid = jansData?.merchantNmid || MERCHANT_NMID;
+  // Nominal yang wajib dibayar persis (dari gateway + kode unik verifikasi otomatis)
   const payableAmount = jansData?.amount || gatewayRequestAmount;
   const actualTotalServiceFee =
     sellerSubtotalInOrder > 0 ? Math.max(0, payableAmount - baseProductTotal) : Math.max(0, Number(activeOrder.adminFee) || 0);
 
-  // 1. Inisialisasi QRIS Resmi di Server JansPayment
+  // 1. Inisialisasi QRIS Resmi di Server Payment Gateway
   useEffect(() => {
     let isCancelled = false;
     setIsGenerating(true);
 
     createJansPaymentQris({
       amount: gatewayRequestAmount,
+      creditAmount: gatewayRequestAmount,
       orderId: activeOrder.id,
+      customerName: activeOrder.customerName || authUser?.name || '',
+      customerEmail: activeOrder.customerEmail || authUser?.email || '',
+      orderType: 'order',
       note: `Pesanan #${activeOrder.id} ChaizStore`
     })
       .then((res) => {
         if (!isCancelled) {
           setJansData(res);
           setDynamicQrisUrl(res.qrImageUrl);
+          if (res.timeoutSeconds) {
+            setTimerSeconds(res.timeoutSeconds);
+          }
           setIsGenerating(false);
         }
       })
       .catch((err) => {
-        console.error('Error creating JansPayment QRIS:', err);
+        console.error('Error creating Gateway QRIS:', err);
         if (!isCancelled) setIsGenerating(false);
       });
 
@@ -164,18 +174,18 @@ export default function QrisPaymentPage({
     return `${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
-  // 3. Helper Konfirmasi Pembayaran Sukses (HANYA KETIKA JANSPAYMENT MENGONFIRMASI LUNAS)
+  // 3. Helper Konfirmasi Pembayaran Sukses (HANYA KETIKA PAYMENT GATEWAY MENGONFIRMASI LUNAS)
   const handlePaymentSuccess = async (checkData) => {
     if (isPaidRef.current) return;
     isPaidRef.current = true;
     setIsPaid(true);
 
     const paymentMethodTitle = activeOrder.voucherCode
-      ? `${isGopay ? 'JansPayment GoPay' : 'JansPayment QRIS'} (Otomatis • Voucher ${activeOrder.voucherCode})`
+      ? `${isGopay ? `${activeGatewayName} GoPay` : `${activeGatewayName} QRIS`} (Otomatis • Voucher ${activeOrder.voucherCode})`
       : isGopay
-      ? 'JansPayment GoPay (Otomatis)'
-      : 'JansPayment QRIS (Otomatis)';
-    const proofFileTitle = `JansPayment_${jansData?.paymentId || activeOrder.id}`;
+      ? `${activeGatewayName} GoPay (Otomatis)`
+      : `${activeGatewayName} QRIS (Otomatis)`;
+    const proofFileTitle = `${isSelfQrisGateway ? 'ChaizPay' : 'JansPayment'}_${jansData?.paymentId || activeOrder.id}`;
 
     // Simpan transaksi lunas ke database & emit ke admin via socket
     const itemsList = activeOrder.items && activeOrder.items.length > 0
@@ -188,15 +198,20 @@ export default function QrisPaymentPage({
           sellerStoreName: activeOrder.sellerStoreName || null
         }];
 
-    const actualGwCost = Math.max(
-      0,
-      Number(jansData?.amount || payableAmount) - Number(jansData?.creditAmount || gatewayRequestAmount)
-    );
+    const actualGwCost = isSelfQrisGateway
+      ? 0
+      : Math.max(
+          0,
+          Number(jansData?.amount || payableAmount) - Number(jansData?.creditAmount || gatewayRequestAmount)
+        );
     const totalBuyerServiceFee =
       sellerSubtotalInOrder > 0 ? Math.max(0, payableAmount - baseProductTotal) : Math.max(0, Number(activeOrder.adminFee) || 0);
     const netOwnerProfitTotal =
       sellerSubtotalInOrder > 0
-        ? Math.max(0, Number(jansData?.creditAmount || gatewayRequestAmount) - baseProductTotal)
+        ? Math.max(
+            0,
+            (isSelfQrisGateway ? payableAmount : Number(jansData?.creditAmount || gatewayRequestAmount)) - baseProductTotal
+          )
         : 0;
     const baseItemsSum = itemsList.reduce(
       (s, x) => s + Math.max(0, Number(x.total ?? (Number(x.price || 0) * (Number(x.qty) || 1))) || 0),
@@ -274,13 +289,13 @@ export default function QrisPaymentPage({
         paymentMethod: paymentMethodTitle,
         paymentStatus: 'Lunas',
         isGatewayPaid: true,
-        gatewayKey: JANSPAYMENT_API_KEY,
+        gatewayKey: isSelfQrisGateway ? (jansData?.paymentId || 'CHAIZPAY_SELF_QRIS') : JANSPAYMENT_API_KEY,
         voucherCode: activeOrder.voucherCode || null,
         voucherDiscount: Number(activeOrder.voucherDiscount) || 0,
         voucherName: activeOrder.voucherName || null,
         voucherDescription: activeOrder.voucherDescription || null,
         status: 'processing',
-        proofUrl: 'JANSPAYMENT_SETTLED',
+        proofUrl: isSelfQrisGateway ? 'CHAIZPAY_SETTLED' : 'JANSPAYMENT_SETTLED',
         proofFileName: proofFileTitle,
         proofSize: `Lunas (${formatRupiah(payableAmount)})`,
         warrantyPeriod: it.warrantyPeriod || activeOrder.warrantyPeriod || 'Garansi Penuh',
@@ -321,10 +336,10 @@ export default function QrisPaymentPage({
       hasInstantAuto
         ? `⚡ Pembayaran ${formatRupiah(payableAmount)} Lunas! Akun sedang dikirim otomatis secara Instant!`
         : isGroupPendingMode
-        ? `🎉 Pembayaran JansPayment ${formatRupiah(payableAmount)} Sukses! Pesanan masuk antrean Pending Sementara (grup tutup).`
+        ? `🎉 Pembayaran ${activeGatewayName} ${formatRupiah(payableAmount)} Sukses! Pesanan masuk antrean Pending Sementara (grup tutup).`
         : isSellerOnlyOrder
-        ? `🎉 Pembayaran JansPayment ${formatRupiah(payableAmount)} Sukses Terverifikasi! Pesanan otomatis masuk ke halaman Seller.`
-        : `🎉 Pembayaran JansPayment ${formatRupiah(payableAmount)} Sukses Terverifikasi! Pesanan otomatis masuk ke halaman admin.`,
+        ? `🎉 Pembayaran ${activeGatewayName} ${formatRupiah(payableAmount)} Sukses Terverifikasi! Pesanan otomatis masuk ke halaman Seller.`
+        : `🎉 Pembayaran ${activeGatewayName} ${formatRupiah(payableAmount)} Sukses Terverifikasi! Pesanan otomatis masuk ke halaman admin.`,
       hasInstantAuto ? 'fa-bolt text-success' : 'fa-circle-check text-success'
     );
   };
@@ -400,7 +415,7 @@ export default function QrisPaymentPage({
         handlePaymentSuccess(check);
       } else {
         onShowToast?.(
-          `Belum mendeteksi pembayaran di sistem JansPayment. Pastikan Anda telah menyelesaikan transfer persis Rp ${payableAmount.toLocaleString('id-ID')}.`,
+          `Belum mendeteksi pembayaran di sistem ${activeGatewayName}. Pastikan Anda telah menyelesaikan transfer persis Rp ${payableAmount.toLocaleString('id-ID')}.`,
           'fa-clock text-warning'
         );
       }
@@ -574,7 +589,7 @@ export default function QrisPaymentPage({
               <div className="qris-invoice-row">
                 <span className="qris-inv-lbl">Gateway ID:</span>
                 <strong className="qris-inv-val font-mono" style={{ fontSize: '0.75rem', color: '#38bdf8' }}>
-                  {jansData?.paymentId || 'JansPayment Official'}
+                  {jansData?.paymentId || activeGatewayName}
                 </strong>
               </div>
               <div className="qris-invoice-row">
@@ -710,12 +725,12 @@ export default function QrisPaymentPage({
                 {isGopay ? (
                   <>
                     <i className="fa-solid fa-qrcode text-cyan"></i>
-                    <span>SCAN VIA GOPAY &bull; CHAIZSTORE &bull; NMID: {MERCHANT_NMID}</span>
+                    <span>SCAN VIA GOPAY &bull; {jansData?.merchantName || 'CHAIZSTORE'} &bull; NMID: {activeNmid}</span>
                   </>
                 ) : (
                   <>
                     <i className="fa-solid fa-shield-halved text-emerald"></i>
-                    <span>CHAIZSTORE &bull; NMID: {MERCHANT_NMID}</span>
+                    <span>{jansData?.merchantName || 'CHAIZSTORE'} &bull; NMID: {activeNmid}</span>
                   </>
                 )}
               </div>
@@ -755,7 +770,11 @@ export default function QrisPaymentPage({
 
               <div className="qris-gateway-key-tag">
                 <i className="fa-solid fa-shield-halved text-emerald"></i>
-                <span>JansPayment Realtime: {JANSPAYMENT_API_KEY.slice(0, 16)}...</span>
+                <span>
+                  {isSelfQrisGateway
+                    ? `ChaizPay Self-QRIS Realtime (${jansData?.paymentId || 'Otomatis'})`
+                    : `JansPayment Realtime: ${JANSPAYMENT_API_KEY.slice(0, 16)}...`}
+                </span>
               </div>
             </div>
 

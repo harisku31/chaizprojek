@@ -743,31 +743,44 @@ export default function UserProfilePage({
 
     const refId = `TOPUP-${Date.now().toString().slice(-6)}`;
     try {
-      // Buat tagihan QRIS resmi langsung di gateway JansPayment (https://janspayment.com)
+      // Buat tagihan QRIS resmi di server Payment Gateway (ChaizPay Self-QRIS / JansPayment)
       const jansRes = await createJansPaymentQris({
         amount: activeNominal,
+        creditAmount: activeNominal,
         orderId: refId,
+        customerName: authUser?.name || 'User',
+        customerEmail: authUser?.email || '',
+        orderType: 'topup',
         note: `Top Up Dompet Rp ${activeNominal.toLocaleString('id-ID')} (${authUser?.name || 'User'})`
       });
 
       if (!jansRes.success || !jansRes.paymentId || jansRes.paymentId.startsWith('fallback_')) {
-        throw new Error(jansRes.error || 'Gagal membuat QRIS di gateway JansPayment');
+        throw new Error(jansRes.error || 'Gagal membuat QRIS di Payment Gateway');
+      }
+
+      if (jansRes.timeoutSeconds) {
+        setTopUpTimerSeconds(jansRes.timeoutSeconds);
       }
 
       setTopUpJansData({
+        mode: jansRes.mode || 'self_qris',
+        provider: jansRes.provider || 'ChaizPay Self-QRIS',
+        merchantName: jansRes.merchantName || 'CHAIZSTORE DIGITAL',
+        merchantNmid: jansRes.merchantNmid || MERCHANT_NMID,
+        receiverLabel: jansRes.receiverLabel || '',
         paymentId: jansRes.paymentId,
-        amount: jansRes.amount, // Total tagihan persis dari gateway (termasuk kode unik)
+        amount: jansRes.amount, // Total tagihan persis (termasuk kode unik)
         requestedAmount: jansRes.requestedAmount || activeNominal,
-        creditAmount: jansRes.creditAmount || activeNominal, // Saldo Dompet yang masuk: Rp 2.000 PAS
+        creditAmount: jansRes.creditAmount || activeNominal, // Saldo Dompet yang masuk PAS
         uniqueCode: jansRes.uniqueCode,
         feeAmount: jansRes.feeAmount,
-        qrImageUrl: jansRes.qrImageUrl, // Barcode QRIS resmi dari JansPayment
+        qrImageUrl: jansRes.qrImageUrl,
         qrString: jansRes.qrString
       });
     } catch (err) {
-      console.error('Failed to create Dynamic QRIS from JansPayment:', err);
+      console.error('Failed to create Dynamic QRIS from Gateway:', err);
       onShowToast?.(
-        err.message || 'Gagal membuat QRIS JansPayment. Pastikan koneksi internet aktif.',
+        err.message || 'Gagal membuat QRIS Payment Gateway. Pastikan koneksi internet aktif.',
         'fa-triangle-exclamation text-danger'
       );
       setTopUpStep(1);
@@ -809,9 +822,10 @@ export default function UserProfilePage({
         userEmail: uEmail,
         userPhone: uPhone,
         userPicture: authUser?.picture || null,
-        amount: creditNominal, // Saldo Dompet yang masuk: Rp 2.000 PAS (tidak boleh kurang)
+        amount: creditNominal, // Saldo Dompet yang masuk PAS
         totalPaid: totalPaidAmount,
-        paymentId: topUpJansData?.paymentId || `jans_${Date.now()}`
+        paymentId: topUpJansData?.paymentId || `chzgw_${Date.now()}`,
+        gatewayMode: topUpJansData?.mode || 'self_qris'
       });
 
       const updatedBal = res.newBalance;
@@ -2561,12 +2575,12 @@ export default function UserProfilePage({
                       <div className="qris-brand-left">
                         <span className="qris-pill-badge">QRIS</span>
                         <div className="qris-merchant-title">
-                          <span>CHAIZSTORE OFFICIAL</span>
+                          <span>{topUpJansData?.merchantName || 'CHAIZSTORE OFFICIAL'}</span>
                           <i className="fa-solid fa-circle-check qris-verified-icon" title="Verified Merchant"></i>
                         </div>
                       </div>
                       <span className="qris-nmid-tag">
-                        NMID: ID1026479345864 (JansPayment)
+                        NMID: {topUpJansData?.merchantNmid || MERCHANT_NMID} ({topUpJansData?.mode === 'janspayment' ? 'JansPayment' : 'ChaizPay QRIS'})
                       </span>
                     </div>
 
@@ -2741,14 +2755,16 @@ export default function UserProfilePage({
                     <div className="qris-instructions-box">
                       <h5>
                         <i className="fa-solid fa-bolt text-cyan"></i>
-                        <span>Verifikasi Otomatis Gateway JansPayment:</span>
+                        <span>
+                          Verifikasi Otomatis {topUpJansData?.mode === 'janspayment' ? 'Gateway JansPayment' : 'ChaizPay Self-QRIS'}:
+                        </span>
                       </h5>
                       <ol>
-                        <li>Buka aplikasi m-Banking atau E-Wallet di HP Anda (BCA, Mandiri, GoPay, Dana, OVO, ShopeePay, dll).</li>
+                        <li>Buka aplikasi m-Banking atau E-Wallet di HP Anda (SeaBank, BCA, Mandiri, GoPay, Dana, OVO, ShopeePay, dll).</li>
                         <li>Pilih menu <strong>Scan QRIS</strong> dan arahkan kamera ke barcode di atas.</li>
-                        <li>Batas waktu pembayaran adalah <strong>6 menit</strong>. Jika lewat 6 menit tanpa pembayaran, QRIS otomatis <strong>hangus</strong> demi keamanan.</li>
-                        <li>Pastikan nominal transfer tepat <strong>Rp {Number(topUpJansData?.amount || activeNominal).toLocaleString('id-ID')}</strong>.</li>
-                        <li>Setelah Anda bayar di HP, gateway JansPayment akan <strong>mendeteksi otomatis</strong> dalam 1-2 detik dan saldo Dompet Rp {Number(topUpJansData?.creditAmount || activeNominal).toLocaleString('id-ID')} langsung masuk tanpa perlu tombol manual!</li>
+                        <li>Batas waktu pembayaran aktif sesuai timer di atas. Jika waktu habis, QRIS otomatis <strong>hangus</strong> demi keamanan.</li>
+                        <li>Pastikan nominal transfer tepat <strong>Rp {Number(topUpJansData?.amount || activeNominal).toLocaleString('id-ID')}</strong> (termasuk kode unik otomatis).</li>
+                        <li>Setelah Anda bayar di HP, sistem akan <strong>mendeteksi otomatis</strong> dan saldo Dompet Rp {Number(topUpJansData?.creditAmount || activeNominal).toLocaleString('id-ID')} langsung masuk!</li>
                       </ol>
                     </div>
                   </div>
@@ -2840,7 +2856,7 @@ export default function UserProfilePage({
                     Top Up Dompet Berhasil!
                   </h3>
                   <p className="dep-success-desc">
-                    Pembayaran Anda telah sukses terverifikasi secara realtime oleh gateway JansPayment. Saldo sebesar <strong className="dep-success-highlight">{formatRupiah(activeNominal)}</strong> telah otomatis ditambahkan ke dompet akun Anda.
+                    Pembayaran Anda telah sukses terverifikasi secara realtime oleh {topUpJansData?.mode === 'janspayment' ? 'gateway JansPayment' : 'ChaizPay QRIS Gateway'}. Saldo sebesar <strong className="dep-success-highlight">{formatRupiah(activeNominal)}</strong> telah otomatis ditambahkan ke dompet akun Anda.
                   </p>
 
                   <div className="dep-info-box">
@@ -2849,8 +2865,10 @@ export default function UserProfilePage({
                       <strong className="dep-info-credit">+ {formatRupiah(activeNominal)}</strong>
                     </div>
                     <div className="dep-info-row">
-                      <span>Pajak Sistem:</span>
-                      <strong className="dep-info-tax">Rp {PAJAK_TOPUP.toLocaleString('id-ID')}</strong>
+                      <span>Kode Unik / Biaya Sistem:</span>
+                      <strong className="dep-info-tax">
+                        Rp {Math.max(0, Number(topUpJansData?.amount || totalPayableWithTax) - Number(activeNominal || 0)).toLocaleString('id-ID')}
+                      </strong>
                     </div>
                     <div className="dep-info-row">
                       <span>Total yang Dibayar:</span>
@@ -2865,7 +2883,9 @@ export default function UserProfilePage({
                     </div>
                     <div className="dep-info-row dep-info-meta-row">
                       <span>Metode Pembayaran:</span>
-                      <span className="dep-info-method">QRIS JansPayment (Otomatis)</span>
+                      <span className="dep-info-method">
+                        {topUpJansData?.mode === 'janspayment' ? 'QRIS JansPayment (Otomatis)' : 'ChaizPay QRIS (Otomatis)'}
+                      </span>
                     </div>
                     <div className="dep-info-row dep-info-meta-row">
                       <span>Status Transaksi:</span>

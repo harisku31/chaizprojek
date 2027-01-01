@@ -20,6 +20,7 @@ function buildOrderViewMeta(ord, matchedProd) {
   const isPaid =
     Boolean(ord.isGatewayPaid) ||
     ord.proofUrl === 'GATEWAY_SUCCESS' ||
+    ord.proofUrl === 'CHAIZPAY_SETTLED' ||
     ord.proofUrl === 'JANSPAYMENT_SETTLED' ||
     ord.proofUrl === 'DOMPET_SETTLED' ||
     String(ord.paymentStatus || '').toLowerCase().includes('lunas');

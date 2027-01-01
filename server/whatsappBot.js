@@ -110,6 +110,21 @@ const WA_COMMAND_PATH = 'chaiz_wa_bot/command';
 const WA_OUTBOX_PATH = 'chaiz_wa_bot/outbox';
 const WA_PAYMENT_CONFIG_PATH = 'chaiz_wa_bot/payment_config';
 const PAYMENT_CONFIG_FILE = path.join(__dirname, 'data', 'wa_payment_config.json');
+const RUNTIME_LOG_FILE = path.join(__dirname, 'data', 'wa_bot_runtime.log');
+
+function logBotRuntime(level, msg) {
+  const line = `[${new Date().toISOString()}] [${level}] ${msg}`;
+  if (level === 'ERR') console.error(msg);
+  else if (level === 'WARN') console.warn(msg);
+  else console.log(msg);
+  try {
+    fs.mkdirSync(path.dirname(RUNTIME_LOG_FILE), { recursive: true });
+    if (fs.existsSync(RUNTIME_LOG_FILE) && fs.statSync(RUNTIME_LOG_FILE).size > 320 * 1024) {
+      fs.renameSync(RUNTIME_LOG_FILE, `${RUNTIME_LOG_FILE}.old`);
+    }
+    fs.appendFileSync(RUNTIME_LOG_FILE, line + '\n', 'utf8');
+  } catch (_) {}
+}
 
 function formatBaileysLog(args = []) {
   return args
@@ -132,19 +147,19 @@ const WA_LOGGER = {
   info() {},
   warn(...args) {
     const txt = formatBaileysLog(args);
-    if (txt && !txt.includes('prekey') && !txt.includes('tctoken')) {
-      console.warn(`⚠️ [WA BAILEYS WARN]: ${txt.slice(0, 220)}`);
+    if (txt && !txt.includes('prekey') && !txt.includes('tctoken') && !txt.includes('failed to obtain extra info')) {
+      logBotRuntime('WARN', `⚠️ [WA BAILEYS WARN]: ${txt.slice(0, 220)}`);
     }
   },
   error(...args) {
     const txt = formatBaileysLog(args);
     if (txt) {
-      console.error(`❌ [WA BAILEYS ERR]: ${txt.slice(0, 260)}`);
+      logBotRuntime('ERR', `❌ [WA BAILEYS ERR]: ${txt.slice(0, 260)}`);
     }
   },
   fatal(...args) {
     const txt = formatBaileysLog(args);
-    if (txt) console.error(`🛑 [WA BAILEYS FATAL]: ${txt.slice(0, 260)}`);
+    if (txt) logBotRuntime('ERR', `🛑 [WA BAILEYS FATAL]: ${txt.slice(0, 260)}`);
   },
   child() {
     return this;
@@ -415,24 +430,32 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
       if (upsertType === 'append' && (!msgTs || nowSec - msgTs > 600)) {
         continue;
       }
-      if (msgTs > 0 && nowSec - msgTs > 600) {
-        console.log(`⏭️ [WA SKIP STALE]: ${remoteJid} age=${nowSec - msgTs}s type=${upsertType}`);
+      if (msgTs > 0 && nowSec - msgTs > 1200) {
+        logBotRuntime('INFO', `⏭️ [WA SKIP STALE]: ${remoteJid} age=${nowSec - msgTs}s type=${upsertType}`);
         continue;
       }
 
       const incomingText = extractIncomingMessageText(msg);
       if (!incomingText) {
         if (msg?.messageStubType) {
-          console.log(
+          logBotRuntime(
+            'INFO',
             `🔒 [WA STUB MSG]: ${remoteJid.slice(0, 26)} stub=${msg.messageStubType} params=${JSON.stringify(msg.messageStubParameters || [])}`
           );
         }
         continue;
       }
 
-      const botDigits = String(botState.connectedNumber || botState.botPhone || '')
-        .replace(/\D/g, '')
-        .replace(/^0/, '62');
+      const sockPhoneDigits = String(
+        targetSock?.user?.id || targetSock?.authState?.creds?.me?.id || ''
+      )
+        .split(':')[0]
+        .split('@')[0]
+        .replace(/\D/g, '');
+      const botDigits =
+        String(botState.connectedNumber || botState.botPhone || '')
+          .replace(/\D/g, '')
+          .replace(/^0/, '62') || sockPhoneDigits;
       const botLidUser = String(
         targetSock?.user?.lid || targetSock?.authState?.creds?.me?.lid || ''
       )
@@ -473,7 +496,8 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
         }
       }
 
-      console.log(
+      logBotRuntime(
+        'INFO',
         `💬 [WA BOT IN]: [${upsertType}] ${isGroup ? 'GRUP' : isSelfChat ? 'SELF' : 'DM'} | fromMe=${Boolean(msg?.key?.fromMe)} | ${remoteJid.slice(0, 26)} | "${incomingText.slice(0, 60)}"`
       );
 
@@ -586,7 +610,8 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
           isMentioningBot,
           bridge: buildAiRuntimeBridge(targetSock)
         });
-        console.log(
+        logBotRuntime(
+          'INFO',
           `🤖 [WA AI RESULT]: handled=${Boolean(aiResult?.handled)} action=${aiResult?.action || aiResult?.reason || '-'} model=${aiResult?.modelUsed || '-'}`
         );
         if (aiResult?.handled) {
@@ -781,11 +806,12 @@ async function startBaileysConnection({ resetAuth = false } = {}) {
       if (sock !== waSock) return;
       const msgs = Array.isArray(upsert?.messages) ? upsert.messages : [];
       const first = msgs[0];
-      console.log(
+      logBotRuntime(
+        'INFO',
         `📥 [WA RAW UPSERT]: type=${upsert?.type || '-'} count=${msgs.length} firstJid=${String(first?.key?.remoteJid || '-').slice(0, 28)} fromMe=${Boolean(first?.key?.fromMe)}`
       );
       handleIncomingWaMessages(upsert, sock).catch((err) => {
-        console.error('❌ [WA UPSERT ERR]:', err?.message || err);
+        logBotRuntime('ERR', `❌ [WA UPSERT ERR]: ${err?.message || err}`);
       });
     });
 
@@ -838,7 +864,7 @@ async function startBaileysConnection({ resetAuth = false } = {}) {
           shouldStayActive: true,
           errorMessage: ''
         };
-        console.log(`✅ [WA Bot 24 Jam]: Terhubung sebagai ${botState.connectedNumber || rawJid}`);
+        logBotRuntime('INFO', `✅ [WA Bot 24 Jam]: Terhubung sebagai ${botState.connectedNumber || rawJid}`);
         await syncStateToCloudAndSocket();
         flushPendingOutboxJobs().catch(() => {});
       }
@@ -848,7 +874,10 @@ async function startBaileysConnection({ resetAuth = false } = {}) {
           lastDisconnect?.error?.output?.statusCode ??
           lastDisconnect?.error?.statusCode ??
           0;
+        const closeReason = lastDisconnect?.error?.message || '';
         const isLoggedOut = statusCode === DisconnectReason.loggedOut || statusCode === 401;
+        const isReplaced = statusCode === DisconnectReason.connectionReplaced || statusCode === 440;
+        logBotRuntime('WARN', `🔌 [WA CLOSE]: code=${statusCode} reason="${closeReason}"`);
 
         waSock = null;
         if (isLoggedOut) {
@@ -895,9 +924,11 @@ async function startBaileysConnection({ resetAuth = false } = {}) {
         await syncStateToCloudAndSocket();
 
         if (botState.shouldStayActive) {
+          const delayMs = isRestartRequired ? 600 : isReplaced ? 15000 : 3500;
           reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
             startBaileysConnection({ resetAuth: false }).catch(() => {});
-          }, isRestartRequired ? 500 : 3500);
+          }, delayMs);
         }
       }
     });
@@ -999,7 +1030,10 @@ async function deliverSingleOutboxJob(job) {
     const candidateJid = `${norm.intl62}@s.whatsapp.net`;
     let targetJid = candidateJid;
     try {
-      const checkRes = await waSock.onWhatsApp(candidateJid);
+      const checkRes = await Promise.race([
+        waSock.onWhatsApp(candidateJid),
+        new Promise((resolve) => setTimeout(() => resolve(null), 4000))
+      ]);
       if (Array.isArray(checkRes) && checkRes[0]?.jid) {
         targetJid = checkRes[0].jid;
       }
@@ -1195,9 +1229,17 @@ async function pollCloudCommandAndOutbox() {
 function startFirebaseSseBridge() {
   const sseUrl = `${FIREBASE_DB_URL}/chaiz_wa_bot.json`;
   const connectStream = async () => {
+    const ac = new AbortController();
+    let idleTimer = null;
+    const resetIdle = () => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => ac.abort(), 70000);
+    };
     try {
+      resetIdle();
       const res = await fetch(sseUrl, {
-        headers: { Accept: 'text/event-stream' }
+        headers: { Accept: 'text/event-stream' },
+        signal: ac.signal
       });
       if (!res.ok || !res.body) {
         isSseConnected = false;
@@ -1210,6 +1252,7 @@ function startFirebaseSseBridge() {
       const decoder = new TextDecoder('utf-8');
       let buf = '';
       while (true) {
+        resetIdle();
         const { done, value } = await reader.read();
         if (done) break;
         buf += decoder.decode(value, { stream: true });
@@ -1239,6 +1282,7 @@ function startFirebaseSseBridge() {
       }
     } catch (_) {
     } finally {
+      if (idleTimer) clearTimeout(idleTimer);
       isSseConnected = false;
     }
     setTimeout(connectStream, 6000);
@@ -1316,4 +1360,19 @@ export async function initWhatsappBotWorker(io = null) {
       pollCloudCommandAndOutbox().catch(() => {});
     }
   }, 6000);
+
+  // Watchdog: jika sesi seharusnya aktif tapi socket terhenti tanpa timer reconnect, bangkitkan otomatis
+  setInterval(() => {
+    if (
+      botState.shouldStayActive &&
+      hasSavedCredentials() &&
+      botState.status !== 'connected' &&
+      botState.status !== 'waiting_qr' &&
+      !isStartingSocket &&
+      !reconnectTimer
+    ) {
+      logBotRuntime('WARN', `🩺 [WA WATCHDOG]: Memulihkan koneksi socket dari status=${botState.status}`);
+      startBaileysConnection({ resetAuth: false }).catch(() => {});
+    }
+  }, 60000);
 }

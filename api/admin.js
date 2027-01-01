@@ -9,6 +9,14 @@ import {
   buildCatalogSummaryForAi,
   findMatchingProductsInText
 } from '../src/utils/waAiConfig.js';
+import {
+  getCloudSelfGatewayConfig,
+  saveCloudSelfGatewayConfig,
+  listCloudSelfGatewaySessions,
+  listCloudSelfGatewayWebhookLogs,
+  confirmCloudSelfGatewaySession,
+  processCloudSelfGatewayWebhook
+} from '../src/utils/selfGatewayCloud.js';
 
 const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
 const PIN_CHALLENGE_TTL_MS = 5 * 60 * 1000;
@@ -1070,7 +1078,15 @@ export default async function handler(req, res) {
 
   if (
     req.method !== 'POST' &&
-    !(req.method === 'GET' && (action === 'gdrive-settings' || action === 'password-resets-root' || action === 'wa-bot-status' || action === 'products')) &&
+    !(
+      req.method === 'GET' &&
+      (action === 'gdrive-settings' ||
+        action === 'password-resets-root' ||
+        action === 'wa-bot-status' ||
+        action === 'products' ||
+        action === 'gateway-config' ||
+        action === 'gateway-sessions')
+    ) &&
     !(req.method === 'PATCH' && action === 'admin-password-resets-reject')
   ) {
     return sendJson(res, 405, { success: false, error: 'Method Not Allowed' });
@@ -1618,6 +1634,76 @@ export default async function handler(req, res) {
       };
       await fbWriteJson(`password_resets/${fbSafeKey(reqId)}`, 'PUT', updated);
       return sendJson(res, 200, { success: true, data: updated });
+    }
+
+    if (action === 'gateway-config') {
+      const token = extractToken(req, body);
+      const session = verifyAdminSessionToken(token, config);
+      if (!session) {
+        return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
+      }
+      if (req.method === 'GET') {
+        const gwCfg = await getCloudSelfGatewayConfig({ includeSecret: true });
+        return sendJson(res, 200, { success: true, data: gwCfg });
+      }
+      const incoming = body?.config && typeof body.config === 'object' ? body.config : (body || {});
+      const saved = await saveCloudSelfGatewayConfig(incoming);
+      if (!saved.success) {
+        return sendJson(res, 400, { success: false, error: saved.error });
+      }
+      return sendJson(res, 200, { success: true, data: saved.config });
+    }
+
+    if (action === 'gateway-sessions' && req.method === 'GET') {
+      const token = extractToken(req, body);
+      const session = verifyAdminSessionToken(token, config);
+      if (!session) {
+        return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
+      }
+      const limit = Number(parsedUrl.searchParams.get('limit') || 50);
+      const [gwCfg, sessions, logs] = await Promise.all([
+        getCloudSelfGatewayConfig({ includeSecret: true }),
+        listCloudSelfGatewaySessions(limit),
+        listCloudSelfGatewayWebhookLogs(40)
+      ]);
+      return sendJson(res, 200, {
+        success: true,
+        data: { config: gwCfg, sessions, logs }
+      });
+    }
+
+    if (action === 'gateway-confirm' && req.method === 'POST') {
+      const token = extractToken(req, body);
+      const session = verifyAdminSessionToken(token, config);
+      if (!session) {
+        return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
+      }
+      const confirmed = await confirmCloudSelfGatewaySession({
+        paymentId: body?.paymentId,
+        paidSource: 'admin_manual',
+        matchedNotificationText: body?.note || `Dikonfirmasi lunas manual oleh ${session.adminName || 'Admin ChaizStore'}`,
+        matchedChannel: 'Admin Manual'
+      });
+      if (!confirmed.success) {
+        return sendJson(res, 404, confirmed);
+      }
+      return sendJson(res, 200, { success: true, data: confirmed.payment, alreadyPaid: Boolean(confirmed.alreadyPaid) });
+    }
+
+    if (action === 'gateway-test-webhook' && req.method === 'POST') {
+      const token = extractToken(req, body);
+      const session = verifyAdminSessionToken(token, config);
+      if (!session) {
+        return sendJson(res, 401, { success: false, error: 'Token sesi admin tidak valid atau kedaluwarsa.' });
+      }
+      const result = await processCloudSelfGatewayWebhook({
+        text: body?.text || '',
+        amount: body?.amount ?? null,
+        appName: 'Simulasi Admin',
+        sourceIp: 'admin-panel',
+        dryRun: !body?.applyMatch
+      });
+      return sendJson(res, result.statusCode || 200, result);
     }
 
     if (action === 'gdrive-settings') {

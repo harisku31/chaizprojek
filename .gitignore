@@ -10,6 +10,7 @@ server/data/*.db*
 server/data/wa_bot_auth/
 server/data/wa_payment_config.json
 server/data/wa_ai_config.json
+server/data/*.log*
 .vscode/
 scratch/
 backup_data/

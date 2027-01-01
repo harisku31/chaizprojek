@@ -18,7 +18,10 @@ import {
   saveAllProductsInDb,
   saveTransaction,
   updateTransaction,
-  getTransactionById
+  getTransactionById,
+  getSelfGatewayConfig,
+  createSelfGatewaySession,
+  getSelfGatewaySession
 } from './db.js';
 import {
   mergeProductsWithCatalog,
@@ -260,6 +263,45 @@ function generateTrxId() {
 
 export async function createServerJansPaymentQris({ amount, orderId, customerName = 'Pelanggan WA', note = '' }) {
   const cleanAmount = Math.max(1, Math.round(Number(amount) || 1));
+
+  // Gunakan ChaizPay Self-QRIS bila mode Gateway diset ke 'self_qris' & QRIS valid
+  try {
+    const gwCfg = getSelfGatewayConfig({ includeSecret: false });
+    if (gwCfg?.mode === 'self_qris' && gwCfg?.qrisValid) {
+      const created = createSelfGatewaySession({
+        orderId,
+        amount: cleanAmount,
+        creditAmount: cleanAmount,
+        note: note || `Pesanan WA #${orderId} (${customerName})`,
+        customerName,
+        orderType: 'order',
+        meta: { source: 'wa_ai_bot' }
+      });
+      const sess = created?.session;
+      if (sess?.paymentId) {
+        fetch(`${FIREBASE_DB_URL}/chaiz_gateway_sessions/${encodeURIComponent(sess.paymentId)}.json`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(sess),
+          signal: AbortSignal.timeout(4500)
+        }).catch(() => {});
+        return {
+          success: true,
+          mode: 'self_qris',
+          session: sess,
+          paymentId: sess.paymentId,
+          amount: Number(sess.payableAmount) || cleanAmount,
+          requestedAmount: Number(sess.requestedAmount) || cleanAmount,
+          qrString: String(sess.qrString || ''),
+          qrImageUrl: '',
+          expiryTime: sess.expiresAt || null
+        };
+      }
+    }
+  } catch (selfGwErr) {
+    console.warn('⚠️ [WA AI Self-QRIS Fallback]:', selfGwErr?.message || selfGwErr);
+  }
+
   const res = await fetch(`${JANSPAYMENT_BASE_URL}/gateaway/qris/create`, {
     method: 'POST',
     headers: {
@@ -281,6 +323,7 @@ export async function createServerJansPaymentQris({ amount, orderId, customerNam
   const p = data.data;
   return {
     success: true,
+    mode: 'janspayment',
     paymentId: p.payment_id,
     amount: Number(p.amount) || cleanAmount,
     requestedAmount: Number(p.requested_amount) || cleanAmount,
@@ -292,6 +335,42 @@ export async function createServerJansPaymentQris({ amount, orderId, customerNam
 
 export async function checkServerJansPaymentStatus(paymentId) {
   if (!paymentId) return { success: false, paid: false };
+  const cleanPid = String(paymentId).trim();
+
+  // Cek ChaizPay Self-QRIS lokal SQLite & Firebase Cloud (bila dibayar/dikonfirmasi via webhook Vercel)
+  if (cleanPid.startsWith('CHZGW-')) {
+    try {
+      const localSess = getSelfGatewaySession(cleanPid);
+      if (localSess && (localSess.paid || localSess.expired || localSess.cancelled)) {
+        return {
+          success: true,
+          paid: Boolean(localSess.paid),
+          expired: Boolean(localSess.expired),
+          cancelled: Boolean(localSess.cancelled)
+        };
+      }
+      const cloudRes = await fetch(
+        `${FIREBASE_DB_URL}/chaiz_gateway_sessions/${encodeURIComponent(cleanPid)}.json?ts=${Date.now()}`,
+        { signal: AbortSignal.timeout(4500) }
+      ).catch(() => null);
+      if (cloudRes?.ok) {
+        const cloudSess = await cloudRes.json().catch(() => null);
+        const st = String(cloudSess?.status || '').toLowerCase();
+        if (st === 'paid' || st === 'expired' || st === 'cancelled') {
+          return {
+            success: true,
+            paid: st === 'paid',
+            expired: st === 'expired',
+            cancelled: st === 'cancelled'
+          };
+        }
+      }
+      return { success: true, paid: false, expired: false, cancelled: false };
+    } catch {
+      return { success: false, paid: false };
+    }
+  }
+
   try {
     const res = await fetch(`${JANSPAYMENT_BASE_URL}/gateaway/payment/check`, {
       method: 'POST',
@@ -299,7 +378,7 @@ export async function checkServerJansPaymentStatus(paymentId) {
         Authorization: `Bearer ${JANSPAYMENT_API_KEY}`,
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({ payment_id: paymentId }),
+      body: JSON.stringify({ payment_id: cleanPid }),
       signal: AbortSignal.timeout(8000)
     });
     const data = await res.json().catch(() => null);
@@ -631,7 +710,7 @@ async function callGeminiStructured({
   const modelChain = [
     primaryModel,
     ...WA_AI_MODEL_CHAIN.filter((m) => m !== primaryModel)
-  ];
+  ].slice(0, 3);
 
   const contents = [];
   for (const h of history.slice(-6)) {
@@ -671,7 +750,7 @@ async function callGeminiStructured({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(10500)
+          signal: AbortSignal.timeout(5500)
         }
       );
       if (!res.ok) {
@@ -951,6 +1030,10 @@ async function beginQrisPaymentFlow({
     return { status: 'gateway_error', error: err.message };
   }
 
+  if (gwRes?.session && bridge.ioRef) {
+    bridge.ioRef.to('admin-room').emit('gateway_session_created', gwRes.session);
+  }
+
   const uniqueTotal = Number(gwRes.amount) || subtotal;
   const qrisBuffer = await renderQrisGatewayCardBuffer({
     qrString: gwRes.qrString,
@@ -1120,7 +1203,9 @@ async function beginQrisPaymentFlow({
       } else if (st?.expired || st?.cancelled) {
         await handlePaymentExpired('Tagihan QRIS dibatalkan / kedaluwarsa di gateway');
       }
-    } catch (_) {}
+    } catch (pollErr) {
+      console.error('❌ [WA AI PAY POLL ERR]:', pollErr?.message || pollErr);
+    }
   };
 
   const intervalTimer = setInterval(() => {

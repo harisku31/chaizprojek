@@ -119,8 +119,14 @@ import {
   sendWaBotReceiptViaSql,
   saveWaBotPaymentConfigViaSql,
   sendWaBotPaymentTestViaSql,
-  testWaBotAiReplyViaSql
+  testWaBotAiReplyViaSql,
+  fetchGatewayConfigViaSql,
+  saveGatewayConfigViaSql,
+  fetchGatewaySessionsViaSql,
+  confirmGatewaySessionViaSql,
+  testGatewayWebhookViaSql
 } from '../utils/sqlApi';
+import { DEFAULT_SELF_GATEWAY_CONFIG } from '../utils/selfGatewayCore';
 import { DEFAULT_PAYMENT_CONFIG } from '../utils/waPaymentConfig';
 import { DEFAULT_WA_AI_CONFIG } from '../utils/waAiConfig';
 import {
@@ -155,6 +161,7 @@ import AdminSellerTokoTab from './AdminSellerTokoTab';
 import InstallAdminAppModal from './InstallAdminAppModal';
 import AdminProductFormModal from './AdminProductFormModal';
 import AdminWhatsAppBotTab from './AdminWhatsAppBotTab';
+import AdminGatewayTab from './AdminGatewayTab';
 import { getAccountVerificationBadgeInfo } from '../utils/userAuth';
 
 // Helper: Bersihkan nomor HP untuk format WhatsApp internasional (62xxxx)
@@ -482,6 +489,11 @@ export default function AdminApp() {
   const [isWaBotActivating, setIsWaBotActivating] = useState(false);
   const [isWaBotDisconnecting, setIsWaBotDisconnecting] = useState(false);
   const [isSavingWaPayment, setIsSavingWaPayment] = useState(false);
+  const [gatewayConfig, setGatewayConfig] = useState(DEFAULT_SELF_GATEWAY_CONFIG);
+  const [gatewaySessions, setGatewaySessions] = useState([]);
+  const [gatewayLogs, setGatewayLogs] = useState([]);
+  const [isLoadingGateway, setIsLoadingGateway] = useState(false);
+  const [isSavingGateway, setIsSavingGateway] = useState(false);
   const prevWaBotStatusRef = React.useRef('offline');
   const [invoiceLogoDataUrl, setInvoiceLogoDataUrl] = useState('');
 
@@ -1541,6 +1553,19 @@ export default function AdminApp() {
             if (res.data.aiConfig) setWaAiConfig(res.data.aiConfig);
           }
         });
+      }
+    } else if (activeAdminTab === 'gateway') {
+      if (adminSession?.token) {
+        setIsLoadingGateway(true);
+        fetchGatewaySessionsViaSql(adminSession.token, 50)
+          .then((res) => {
+            if (res?.success && res?.data) {
+              if (res.data.config) setGatewayConfig(res.data.config);
+              if (Array.isArray(res.data.sessions)) setGatewaySessions(res.data.sessions);
+              if (Array.isArray(res.data.logs)) setGatewayLogs(res.data.logs);
+            }
+          })
+          .finally(() => setIsLoadingGateway(false));
       }
     } else if (activeAdminTab === 'orders') {
       syncTransactionsFromCloud()
@@ -4814,6 +4839,13 @@ export default function AdminApp() {
           icon: 'fa-brands fa-whatsapp',
           count: waBotState.status === 'connected' ? 'Aktif 24 Jam' : null,
           isSuccessBadge: waBotState.status === 'connected'
+        },
+        {
+          id: 'gateway',
+          label: 'Payment Gateway',
+          icon: 'fa-solid fa-qrcode',
+          count: gatewayConfig?.mode === 'self_qris' ? 'Self-QRIS' : 'JansPay',
+          isSuccessBadge: gatewayConfig?.mode === 'self_qris'
         }
       ]
     },
@@ -7949,7 +7981,7 @@ export default function AdminApp() {
 
                             {/* Bukti Kiriman (Foto Upload Pembeli / Gateway Lunas) */}
                             <td className="cell-proof">
-                              {order.isGatewayPaid || order.proofUrl === 'GATEWAY_SUCCESS' || order.proofUrl === 'JANSPAYMENT_SETTLED' || order.proofUrl === 'DOMPET_SETTLED' || order.paymentStatus === 'Lunas' || (order.paymentMethod && (order.paymentMethod.includes('Gateway') || order.paymentMethod.includes('Dompet'))) ? (
+                              {order.isGatewayPaid || order.proofUrl === 'GATEWAY_SUCCESS' || order.proofUrl === 'CHAIZPAY_SETTLED' || order.proofUrl === 'JANSPAYMENT_SETTLED' || order.proofUrl === 'DOMPET_SETTLED' || order.paymentStatus === 'Lunas' || (order.paymentMethod && (order.paymentMethod.includes('Gateway') || order.paymentMethod.includes('Dompet'))) ? (
                                 <div className="proof-action-cell">
                                   <button
                                     type="button"
@@ -8171,6 +8203,7 @@ export default function AdminApp() {
                     const isAutoPaid =
                       order.isGatewayPaid ||
                       order.proofUrl === 'GATEWAY_SUCCESS' ||
+                      order.proofUrl === 'CHAIZPAY_SETTLED' ||
                       order.proofUrl === 'JANSPAYMENT_SETTLED' ||
                       order.proofUrl === 'DOMPET_SETTLED' ||
                       order.paymentStatus === 'Lunas' ||
@@ -8845,6 +8878,10 @@ export default function AdminApp() {
                                   <span className="depo-gateway-pill gateway-salary">
                                     <i className="fa-solid fa-hand-holding-dollar"></i> Gaji Seller Toko
                                   </span>
+                                ) : dep.gateway === 'chaizpay_qris' || dep.proofUrl === 'CHAIZPAY_SETTLED' ? (
+                                  <span className="depo-gateway-pill gateway-janspay">
+                                    <i className="fa-solid fa-bolt text-emerald"></i> ChaizPay Self-QRIS
+                                  </span>
                                 ) : dep.gateway === 'janspayment' ? (
                                   <span className="depo-gateway-pill gateway-janspay">
                                     <i className="fa-solid fa-bolt text-warning"></i> JansPayment QRIS
@@ -8882,6 +8919,24 @@ export default function AdminApp() {
                                     Gaji Seller Dompet
                                   </span>
                                 </div>
+                              ) : dep.gateway === 'chaizpay_qris' || dep.proofUrl === 'CHAIZPAY_SETTLED' ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                  <span style={{ fontSize: '0.74rem', color: 'var(--dash-emerald, #34d399)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                    <i className="fa-solid fa-shield-check"></i> ChaizPay Self-QRIS
+                                  </span>
+                                  <span style={{ fontSize: '0.68rem', color: 'var(--dash-text-muted, #94a3b8)' }}>
+                                    Lunas Otomatis (SeaBank/GoPay)
+                                  </span>
+                                </div>
+                              ) : dep.gateway === 'janspayment' || dep.proofUrl === 'JANSPAYMENT_SETTLED' ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                  <span style={{ fontSize: '0.74rem', color: 'var(--dash-emerald, #34d399)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                    <i className="fa-solid fa-shield-check"></i> Gateway Otomatis
+                                  </span>
+                                  <span style={{ fontSize: '0.68rem', color: 'var(--dash-text-muted, #94a3b8)' }}>
+                                    NMID JansPay
+                                  </span>
+                                </div>
                               ) : dep.proofUrl ? (
                                 <button
                                   type="button"
@@ -8895,15 +8950,6 @@ export default function AdminApp() {
                                     className="deposit-proof-thumb"
                                   />
                                 </button>
-                              ) : dep.gateway === 'janspayment' ? (
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                                  <span style={{ fontSize: '0.74rem', color: 'var(--dash-emerald, #34d399)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                    <i className="fa-solid fa-shield-check"></i> Gateway Otomatis
-                                  </span>
-                                  <span style={{ fontSize: '0.68rem', color: 'var(--dash-text-muted, #94a3b8)' }}>
-                                    NMID JansPay
-                                  </span>
-                                </div>
                               ) : (
                                 <span style={{ fontSize: '0.75rem', color: 'var(--dash-text-muted, #94a3b8)' }}>Tidak ada foto</span>
                               )}
@@ -9028,8 +9074,8 @@ export default function AdminApp() {
                           <div className="mcard-price-row">
                             <span className="mcard-price-val">+ Rp {Number(dep.amount || 0).toLocaleString('id-ID')}</span>
                             <span className="mcard-chip">
-                              <i className={`fa-solid ${isSalaryDep ? 'fa-hand-holding-dollar text-success' : dep.gateway === 'janspayment' ? 'fa-bolt text-warning' : 'fa-qrcode'}`}></i>
-                              {isSalaryDep ? 'Gaji Seller' : dep.gateway === 'janspayment' ? 'JansPay QRIS' : 'QRIS Manual'}
+                              <i className={`fa-solid ${isSalaryDep ? 'fa-hand-holding-dollar text-success' : dep.gateway === 'chaizpay_qris' || dep.gateway === 'janspayment' ? 'fa-bolt text-warning' : 'fa-qrcode'}`}></i>
+                              {isSalaryDep ? 'Gaji Seller' : dep.gateway === 'chaizpay_qris' ? 'ChaizPay QRIS' : dep.gateway === 'janspayment' ? 'JansPay QRIS' : 'QRIS Manual'}
                             </span>
                           </div>
                           <div className="mcard-meta-chips">
@@ -9887,6 +9933,71 @@ export default function AdminApp() {
             }}
             onTestAiReply={async (queryMsg) => {
               return await testWaBotAiReplyViaSql(adminSession?.token, queryMsg);
+            }}
+          />
+        )}
+
+        {/* ===================================================================
+            MENU 10: CHAIZPAY SELF-HOSTED QRIS PAYMENT GATEWAY
+            =================================================================== */}
+        {activeAdminTab === 'gateway' && (
+          <AdminGatewayTab
+            gatewayConfig={gatewayConfig}
+            gatewaySessions={gatewaySessions}
+            gatewayLogs={gatewayLogs}
+            isLoading={isLoadingGateway}
+            isSaving={isSavingGateway}
+            onShowToast={showToast}
+            onRefresh={async () => {
+              if (!adminSession?.token) return;
+              setIsLoadingGateway(true);
+              try {
+                const res = await fetchGatewaySessionsViaSql(adminSession.token, 50);
+                if (res?.success && res?.data) {
+                  if (res.data.config) setGatewayConfig(res.data.config);
+                  if (Array.isArray(res.data.sessions)) setGatewaySessions(res.data.sessions);
+                  if (Array.isArray(res.data.logs)) setGatewayLogs(res.data.logs);
+                  showToast('Data sesi & webhook Payment Gateway diperbarui!', 'fa-rotate', 'info');
+                }
+              } finally {
+                setIsLoadingGateway(false);
+              }
+            }}
+            onSaveConfig={async (nextCfg) => {
+              if (!adminSession?.token) return false;
+              setIsSavingGateway(true);
+              try {
+                const res = await saveGatewayConfigViaSql(adminSession.token, nextCfg);
+                if (res?.success && res?.data) {
+                  setGatewayConfig(res.data);
+                  showToast('Konfigurasi Payment Gateway berhasil disimpan!', 'fa-circle-check', 'success');
+                  return true;
+                }
+                showToast(res?.error || 'Gagal menyimpan konfigurasi gateway.', 'fa-circle-xmark', 'error');
+                return false;
+              } finally {
+                setIsSavingGateway(false);
+              }
+            }}
+            onConfirmSession={async (paymentId) => {
+              if (!adminSession?.token) return;
+              const res = await confirmGatewaySessionViaSql(adminSession.token, paymentId);
+              if (res?.success && res?.data) {
+                setGatewaySessions((prev) =>
+                  prev.map((s) => (s && s.paymentId === paymentId ? res.data : s))
+                );
+                showToast(`Sesi ${paymentId} ditandai LUNAS! Layar pembeli otomatis terverifikasi.`, 'fa-circle-check', 'success');
+              } else {
+                showToast(res?.error || 'Gagal mengonfirmasi sesi.', 'fa-circle-xmark', 'error');
+              }
+            }}
+            onTestWebhook={async (payload) => {
+              if (!adminSession?.token) return null;
+              const res = await testGatewayWebhookViaSql(adminSession.token, payload);
+              if (res?.matched) {
+                showToast(res.message || 'Simulasi webhook cocok & sesi lunas!', 'fa-bolt', 'success');
+              }
+              return res;
             }}
           />
         )}
@@ -13053,7 +13164,7 @@ export default function AdminApp() {
               </div>
 
               {/* Bukti QRIS Gateway Otomatis / Saldo Dompet / Foto Display Container */}
-              {selectedOrderProof.isGatewayPaid || selectedOrderProof.proofUrl === 'GATEWAY_SUCCESS' || selectedOrderProof.proofUrl === 'JANSPAYMENT_SETTLED' || selectedOrderProof.proofUrl === 'DOMPET_SETTLED' || selectedOrderProof.paymentStatus === 'Lunas' || (selectedOrderProof.paymentMethod && (selectedOrderProof.paymentMethod.includes('Gateway') || selectedOrderProof.paymentMethod.includes('Dompet'))) ? (
+              {selectedOrderProof.isGatewayPaid || selectedOrderProof.proofUrl === 'GATEWAY_SUCCESS' || selectedOrderProof.proofUrl === 'CHAIZPAY_SETTLED' || selectedOrderProof.proofUrl === 'JANSPAYMENT_SETTLED' || selectedOrderProof.proofUrl === 'DOMPET_SETTLED' || selectedOrderProof.paymentStatus === 'Lunas' || (selectedOrderProof.paymentMethod && (selectedOrderProof.paymentMethod.includes('Gateway') || selectedOrderProof.paymentMethod.includes('Dompet'))) ? (
                 <div className="gateway-proof-card">
                   <div className="gateway-proof-badge-header">
                     <div className="gateway-shield-icon">

@@ -9,6 +9,15 @@ import { dirname, join } from 'node:path';
 import { existsSync, mkdirSync } from 'node:fs';
 import crypto from 'node:crypto';
 import { calculateSellerAdminFeeBreakdown } from '../src/utils/feeAlgorithm.js';
+import {
+  DEFAULT_SELF_GATEWAY_CONFIG,
+  sanitizeSelfGatewayConfig,
+  validateStaticQrisString,
+  buildDynamicQrisString,
+  pickAvailableUniquePayableAmount,
+  parseNotificationPaymentInfo,
+  timingSafeSecretMatch
+} from '../src/utils/selfGatewayCore.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -4740,4 +4749,456 @@ export function saveAllProductsInDb(productsList) {
     } catch (_) {}
     throw err;
   }
+}
+
+// ===================================================================
+// CHAIZPAY SELF-HOSTED QRIS PAYMENT GATEWAY STORAGE (SQLITE)
+// ===================================================================
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS gateway_payments (
+    paymentId TEXT PRIMARY KEY,
+    orderId TEXT,
+    provider TEXT DEFAULT 'ChaizPay Self-QRIS',
+    mode TEXT DEFAULT 'self_qris',
+    requestedAmount INTEGER DEFAULT 0,
+    creditAmount INTEGER DEFAULT 0,
+    uniqueCode INTEGER DEFAULT 0,
+    payableAmount INTEGER DEFAULT 0,
+    status TEXT DEFAULT 'pending',
+    qrString TEXT,
+    note TEXT,
+    customerName TEXT,
+    customerEmail TEXT,
+    orderType TEXT DEFAULT 'order',
+    metaJson TEXT,
+    paidSource TEXT,
+    matchedNotificationText TEXT,
+    matchedChannel TEXT,
+    expiresAt TEXT,
+    expiresAtMs INTEGER DEFAULT 0,
+    paidAt TEXT,
+    createdAt TEXT,
+    updatedAt TEXT
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_gw_pay_status_exp ON gateway_payments (status, expiresAtMs);
+  CREATE INDEX IF NOT EXISTS idx_gw_pay_amt_status ON gateway_payments (payableAmount, status);
+
+  CREATE TABLE IF NOT EXISTS gateway_webhook_logs (
+    id TEXT PRIMARY KEY,
+    channel TEXT,
+    parsedAmount INTEGER DEFAULT 0,
+    rawText TEXT,
+    matchedPaymentId TEXT,
+    matchedOrderId TEXT,
+    outcome TEXT,
+    sourceIp TEXT,
+    createdAt TEXT
+  );
+`);
+
+function formatGatewayPaymentRow(row) {
+  if (!row) return null;
+  let meta = null;
+  if (row.metaJson) {
+    try {
+      meta = JSON.parse(row.metaJson);
+    } catch {
+      meta = null;
+    }
+  }
+  return {
+    paymentId: row.paymentId,
+    orderId: row.orderId || '',
+    provider: row.provider || 'ChaizPay Self-QRIS',
+    mode: row.mode || 'self_qris',
+    requestedAmount: Number(row.requestedAmount) || 0,
+    creditAmount: Number(row.creditAmount) || 0,
+    uniqueCode: Number(row.uniqueCode) || 0,
+    payableAmount: Number(row.payableAmount) || 0,
+    amount: Number(row.payableAmount) || 0,
+    status: row.status || 'pending',
+    paid: row.status === 'paid',
+    expired: row.status === 'expired',
+    cancelled: row.status === 'cancelled',
+    qrString: row.qrString || '',
+    note: row.note || '',
+    customerName: row.customerName || '',
+    customerEmail: row.customerEmail || '',
+    orderType: row.orderType || 'order',
+    meta,
+    paidSource: row.paidSource || '',
+    matchedNotificationText: row.matchedNotificationText || '',
+    matchedChannel: row.matchedChannel || '',
+    expiresAt: row.expiresAt || '',
+    expiresAtMs: Number(row.expiresAtMs) || 0,
+    paidAt: row.paidAt || '',
+    createdAt: row.createdAt || '',
+    updatedAt: row.updatedAt || ''
+  };
+}
+
+export function getSelfGatewayConfig({ includeSecret = true } = {}) {
+  let stored = {};
+  try {
+    const row = db.prepare("SELECT value, updatedAt FROM app_settings WHERE key = 'self_gateway_config'").get();
+    if (row?.value) {
+      stored = JSON.parse(row.value);
+    }
+  } catch {
+    stored = {};
+  }
+
+  const envSecret = String(process.env.SELF_GATEWAY_WEBHOOK_SECRET || '').trim();
+  const merged = {
+    ...DEFAULT_SELF_GATEWAY_CONFIG,
+    ...(stored && typeof stored === 'object' ? stored : {}),
+    ...(envSecret ? { webhookSecret: envSecret } : {})
+  };
+  return sanitizeSelfGatewayConfig(merged, DEFAULT_SELF_GATEWAY_CONFIG, { includeSecret });
+}
+
+export function saveSelfGatewayConfig(updates = {}) {
+  const current = getSelfGatewayConfig({ includeSecret: true });
+  const incoming = updates && typeof updates === 'object' ? { ...updates } : {};
+
+  if (incoming.staticQris !== undefined && String(incoming.staticQris || '').trim()) {
+    const check = validateStaticQrisString(incoming.staticQris);
+    if (!check.valid) {
+      return { success: false, error: check.error || 'Format QRIS tidak valid.' };
+    }
+  }
+
+  if (incoming.regenerateSecret) {
+    incoming.webhookSecret = `chz_gw_${crypto.randomBytes(14).toString('hex')}`;
+    delete incoming.regenerateSecret;
+  }
+
+  const next = sanitizeSelfGatewayConfig(
+    { ...incoming, updatedAt: new Date().toISOString() },
+    current,
+    { includeSecret: true }
+  );
+
+  db.prepare(`
+    INSERT INTO app_settings (key, value, updatedAt)
+    VALUES ('self_gateway_config', ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt
+  `).run(JSON.stringify(next), next.updatedAt);
+
+  return { success: true, config: next };
+}
+
+function expireStaleGatewayPayments(nowMs = Date.now()) {
+  const nowIso = new Date(nowMs).toISOString();
+  db.prepare(`
+    UPDATE gateway_payments
+    SET status = 'expired', updatedAt = ?
+    WHERE status = 'pending' AND expiresAtMs > 0 AND expiresAtMs <= ?
+  `).run(nowIso, nowMs);
+}
+
+export function createSelfGatewaySession({
+  orderId,
+  amount,
+  creditAmount = null,
+  note = '',
+  customerName = '',
+  customerEmail = '',
+  orderType = 'order',
+  meta = null
+} = {}) {
+  const cfg = getSelfGatewayConfig({ includeSecret: true });
+  const cleanRequested = Math.max(1, Math.round(Number(amount) || 1));
+  const cleanCredit = Math.max(1, Math.round(Number(creditAmount ?? cleanRequested) || cleanRequested));
+  const nowMs = Date.now();
+  const timeoutMinutes = Math.max(3, Math.min(60, Number(cfg.sessionTimeoutMinutes) || 6));
+  const timeoutMs = timeoutMinutes * 60 * 1000;
+  const expiresAtMs = nowMs + timeoutMs;
+  const nowIso = new Date(nowMs).toISOString();
+  const expiresAt = new Date(expiresAtMs).toISOString();
+
+  try {
+    db.exec('BEGIN IMMEDIATE;');
+    expireStaleGatewayPayments(nowMs);
+
+    const activeRows = db
+      .prepare("SELECT payableAmount FROM gateway_payments WHERE status = 'pending' AND expiresAtMs > ?")
+      .all(nowMs);
+    const activeAmounts = activeRows.map((r) => Number(r.payableAmount) || 0);
+
+    const minCode = orderType === 'topup' ? Math.max(101, Number(cfg.uniqueCodeMin) || 1) : (Number(cfg.uniqueCodeMin) || 1);
+    const maxCode = Math.max(minCode + 50, Number(cfg.uniqueCodeMax) || 299);
+
+    const { uniqueCode, payableAmount } = pickAvailableUniquePayableAmount({
+      baseAmount: cleanRequested,
+      activePendingAmounts: activeAmounts,
+      minCode,
+      maxCode
+    });
+
+    const qrString = buildDynamicQrisString(cfg.staticQris, payableAmount);
+    const paymentId = `CHZGW-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+    db.prepare(`
+      INSERT INTO gateway_payments (
+        paymentId, orderId, provider, mode, requestedAmount, creditAmount, uniqueCode, payableAmount,
+        status, qrString, note, customerName, customerEmail, orderType, metaJson,
+        expiresAt, expiresAtMs, createdAt, updatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      paymentId,
+      String(orderId || paymentId),
+      'ChaizPay Self-QRIS',
+      'self_qris',
+      cleanRequested,
+      cleanCredit,
+      uniqueCode,
+      payableAmount,
+      qrString,
+      String(note || ''),
+      String(customerName || ''),
+      String(customerEmail || ''),
+      String(orderType || 'order'),
+      meta ? JSON.stringify(meta) : null,
+      expiresAt,
+      expiresAtMs,
+      nowIso,
+      nowIso
+    );
+
+    db.exec('COMMIT;');
+    const createdRow = db.prepare('SELECT * FROM gateway_payments WHERE paymentId = ?').get(paymentId);
+    return {
+      session: formatGatewayPaymentRow(createdRow),
+      config: sanitizeSelfGatewayConfig(cfg, cfg, { includeSecret: false }),
+      timeoutSeconds: Math.round(timeoutMs / 1000)
+    };
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK;');
+    } catch (_) {}
+    throw err;
+  }
+}
+
+export function getSelfGatewaySession(paymentId) {
+  const cleanId = String(paymentId || '').trim();
+  if (!cleanId) return null;
+  const nowMs = Date.now();
+  const row = db.prepare('SELECT * FROM gateway_payments WHERE paymentId = ?').get(cleanId);
+  if (!row) return null;
+  if (row.status === 'pending' && Number(row.expiresAtMs || 0) > 0 && Number(row.expiresAtMs) <= nowMs) {
+    const nowIso = new Date(nowMs).toISOString();
+    db.prepare("UPDATE gateway_payments SET status = 'expired', updatedAt = ? WHERE paymentId = ? AND status = 'pending'").run(
+      nowIso,
+      cleanId
+    );
+    return formatGatewayPaymentRow(db.prepare('SELECT * FROM gateway_payments WHERE paymentId = ?').get(cleanId));
+  }
+  return formatGatewayPaymentRow(row);
+}
+
+export function confirmSelfGatewaySession({
+  paymentId,
+  paidSource = 'admin_manual',
+  matchedNotificationText = '',
+  matchedChannel = 'Admin Manual'
+} = {}) {
+  const cleanId = String(paymentId || '').trim();
+  if (!cleanId) return { success: false, error: 'paymentId wajib diisi.' };
+
+  const nowIso = new Date().toISOString();
+  const existing = db.prepare('SELECT * FROM gateway_payments WHERE paymentId = ?').get(cleanId);
+  if (!existing) {
+    return { success: false, error: 'Sesi QRIS tidak ditemukan.' };
+  }
+  if (existing.status === 'paid') {
+    return { success: true, alreadyPaid: true, payment: formatGatewayPaymentRow(existing) };
+  }
+
+  db.prepare(`
+    UPDATE gateway_payments
+    SET status = 'paid', paidAt = ?, updatedAt = ?, paidSource = ?,
+        matchedNotificationText = ?, matchedChannel = ?
+    WHERE paymentId = ?
+  `).run(
+    nowIso,
+    nowIso,
+    String(paidSource || 'admin_manual'),
+    String(matchedNotificationText || ''),
+    String(matchedChannel || 'Admin Manual'),
+    cleanId
+  );
+
+  const updated = db.prepare('SELECT * FROM gateway_payments WHERE paymentId = ?').get(cleanId);
+  return { success: true, alreadyPaid: false, payment: formatGatewayPaymentRow(updated) };
+}
+
+export function recordGatewayWebhookLog({
+  channel = '',
+  parsedAmount = 0,
+  rawText = '',
+  matchedPaymentId = '',
+  matchedOrderId = '',
+  outcome = '',
+  sourceIp = ''
+} = {}) {
+  const id = `GWLOG-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  const nowIso = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO gateway_webhook_logs (
+      id, channel, parsedAmount, rawText, matchedPaymentId, matchedOrderId, outcome, sourceIp, createdAt
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    String(channel || '').slice(0, 64),
+    Math.round(Number(parsedAmount) || 0),
+    String(rawText || '').slice(0, 600),
+    String(matchedPaymentId || ''),
+    String(matchedOrderId || ''),
+    String(outcome || ''),
+    String(sourceIp || '').slice(0, 64),
+    nowIso
+  );
+  return id;
+}
+
+export function processSelfGatewayWebhook({
+  secret = '',
+  amount = null,
+  text = '',
+  message = '',
+  title = '',
+  body = '',
+  appName = '',
+  packageName = '',
+  paymentId = '',
+  ref = '',
+  sourceIp = '',
+  dryRun = false
+} = {}) {
+  const cfg = getSelfGatewayConfig({ includeSecret: true });
+  if (!dryRun && !timingSafeSecretMatch(secret, cfg.webhookSecret)) {
+    recordGatewayWebhookLog({
+      channel: appName || 'Unknown',
+      parsedAmount: Number(amount) || 0,
+      rawText: [title, body, text, message].filter(Boolean).join(' '),
+      outcome: 'unauthorized',
+      sourceIp
+    });
+    return { success: false, statusCode: 401, error: 'Webhook secret tidak valid.' };
+  }
+
+  const parsed = parseNotificationPaymentInfo({ amount, text, message, title, body, appName, packageName });
+  if (parsed.isOutgoing) {
+    if (!dryRun) {
+      recordGatewayWebhookLog({
+        channel: parsed.channel,
+        parsedAmount: 0,
+        rawText: parsed.rawText,
+        outcome: 'outgoing_ignored',
+        sourceIp
+      });
+    }
+    return { success: true, statusCode: 200, matched: false, ignored: true, parsed, message: 'Notifikasi transfer keluar diabaikan.' };
+  }
+
+  const nowMs = Date.now();
+  const graceWindowMs = 30 * 60 * 1000;
+  let candidate = null;
+
+  const cleanPid = String(paymentId || '').trim();
+  const cleanRef = String(ref || '').trim();
+  if (cleanPid) {
+    candidate = db.prepare("SELECT * FROM gateway_payments WHERE paymentId = ? AND status IN ('pending', 'expired')").get(cleanPid);
+  } else if (cleanRef) {
+    candidate = db.prepare("SELECT * FROM gateway_payments WHERE orderId = ? AND status IN ('pending', 'expired') ORDER BY createdAt DESC LIMIT 1").get(cleanRef);
+  }
+
+  if (!candidate && parsed.amounts.length > 0) {
+    const placeholders = parsed.amounts.map(() => '?').join(', ');
+    candidate =
+      db.prepare(
+        `SELECT * FROM gateway_payments WHERE payableAmount IN (${placeholders}) AND status = 'pending' AND expiresAtMs > ? ORDER BY createdAt DESC LIMIT 1`
+      ).get(...parsed.amounts, nowMs) ||
+      db.prepare(
+        `SELECT * FROM gateway_payments WHERE payableAmount IN (${placeholders}) AND status IN ('pending', 'expired') AND expiresAtMs > ? ORDER BY createdAt DESC LIMIT 1`
+      ).get(...parsed.amounts, nowMs - graceWindowMs);
+  }
+
+  if (dryRun) {
+    return {
+      success: true,
+      statusCode: 200,
+      dryRun: true,
+      matched: Boolean(candidate),
+      parsed,
+      payment: formatGatewayPaymentRow(candidate),
+      message: candidate
+        ? `Cocok dengan sesi ${candidate.paymentId} (Rp ${Number(candidate.payableAmount).toLocaleString('id-ID')})`
+        : parsed.amount > 0
+        ? `Nominal Rp ${parsed.amount.toLocaleString('id-ID')} terbaca dari teks (${parsed.channel}), namun belum ada tagihan pending dengan nominal tersebut.`
+        : 'Nominal Rupiah tidak ditemukan pada teks notifikasi.'
+    };
+  }
+
+  if (!candidate) {
+    recordGatewayWebhookLog({
+      channel: parsed.channel,
+      parsedAmount: parsed.amount,
+      rawText: parsed.rawText,
+      outcome: parsed.amount > 0 ? 'no_pending_match' : 'bad_payload',
+      sourceIp
+    });
+    return {
+      success: true,
+      statusCode: 200,
+      matched: false,
+      parsed,
+      message: parsed.amount > 0
+        ? `Nominal Rp ${parsed.amount.toLocaleString('id-ID')} tercatat di log, tidak ada sesi pending yang cocok.`
+        : 'Teks tidak mengandung nominal rupiah yang valid.'
+    };
+  }
+
+  const confirmed = confirmSelfGatewaySession({
+    paymentId: candidate.paymentId,
+    paidSource: 'android_webhook',
+    matchedNotificationText: parsed.rawText,
+    matchedChannel: parsed.channel
+  });
+
+  recordGatewayWebhookLog({
+    channel: parsed.channel,
+    parsedAmount: candidate.payableAmount,
+    rawText: parsed.rawText,
+    matchedPaymentId: candidate.paymentId,
+    matchedOrderId: candidate.orderId,
+    outcome: 'matched',
+    sourceIp
+  });
+
+  return {
+    success: true,
+    statusCode: 200,
+    matched: true,
+    payment: confirmed.payment,
+    parsed
+  };
+}
+
+export function listSelfGatewaySessions(limit = 50) {
+  expireStaleGatewayPayments(Date.now());
+  const rows = db
+    .prepare('SELECT * FROM gateway_payments ORDER BY createdAt DESC LIMIT ?')
+    .all(Math.max(1, Math.min(200, Number(limit) || 50)));
+  return rows.map(formatGatewayPaymentRow);
+}
+
+export function listSelfGatewayWebhookLogs(limit = 40) {
+  return db
+    .prepare('SELECT * FROM gateway_webhook_logs ORDER BY createdAt DESC LIMIT ?')
+    .all(Math.max(1, Math.min(100, Number(limit) || 40)));
 }

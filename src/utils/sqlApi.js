@@ -1483,3 +1483,50 @@ export async function mutateProductInSql(mutation = {}, adminToken = '') {
     body: JSON.stringify(mutation || {})
   }, 10000);
 }
+
+// ===================================================================
+// CHAIZPAY SELF-HOSTED QRIS PAYMENT GATEWAY ADMIN API
+// ===================================================================
+
+export async function fetchGatewayConfigViaSql(adminToken) {
+  if (!adminToken) return { success: false, error: 'Token sesi admin tidak ditemukan.' };
+  return fetchSqlJsonDetailed('/api/admin/gateway-config', {
+    method: 'GET',
+    headers: { 'Authorization': `Bearer ${adminToken}` }
+  }, 8000);
+}
+
+export async function saveGatewayConfigViaSql(adminToken, config = {}) {
+  if (!adminToken) return { success: false, error: 'Token sesi admin tidak ditemukan.' };
+  return fetchSqlJsonDetailed('/api/admin/gateway-config', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${adminToken}` },
+    body: JSON.stringify({ config })
+  }, 10000);
+}
+
+export async function fetchGatewaySessionsViaSql(adminToken, limit = 50) {
+  if (!adminToken) return { success: false, error: 'Token sesi admin tidak ditemukan.' };
+  return fetchSqlJsonDetailed(`/api/admin/gateway-sessions?limit=${encodeURIComponent(limit)}`, {
+    method: 'GET',
+    headers: { 'Authorization': `Bearer ${adminToken}` }
+  }, 8000);
+}
+
+export async function confirmGatewaySessionViaSql(adminToken, paymentId, note = '') {
+  if (!adminToken) return { success: false, error: 'Token sesi admin tidak ditemukan.' };
+  return fetchSqlJsonDetailed('/api/admin/gateway-confirm', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${adminToken}` },
+    body: JSON.stringify({ paymentId, note })
+  }, 10000);
+}
+
+export async function testGatewayWebhookViaSql(adminToken, { text = '', amount = null, applyMatch = false } = {}) {
+  if (!adminToken) return { success: false, error: 'Token sesi admin tidak ditemukan.' };
+  return fetchSqlJsonDetailed('/api/admin/gateway-test-webhook', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${adminToken}` },
+    body: JSON.stringify({ text, amount, applyMatch: Boolean(applyMatch) })
+  }, 10000);
+}

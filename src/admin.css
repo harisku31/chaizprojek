@@ -8573,4 +8573,255 @@ body.admin-body {
   }
 }
 
+/* ===================================================================
+   CHAIZPAY SELF-HOSTED QRIS PAYMENT GATEWAY TAB STYLES
+   =================================================================== */
+.chaizpay-admin-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+@media (max-width: 1100px) {
+  .chaizpay-admin-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.chaizpay-panel-card {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 16px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.chaizpay-panel-head h3 {
+  margin: 0 0 4px;
+  font-size: 1rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chaizpay-panel-head small {
+  color: #94a3b8;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  display: block;
+}
+
+.chaizpay-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.chaizpay-col-span-2 {
+  grid-column: span 2;
+}
+
+@media (max-width: 640px) {
+  .chaizpay-form-grid {
+    grid-template-columns: 1fr;
+  }
+  .chaizpay-col-span-2 {
+    grid-column: span 1;
+  }
+}
+
+.chaizpay-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chaizpay-field label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+
+.chaizpay-field input,
+.chaizpay-field select,
+.chaizpay-field textarea,
+.chaizpay-sim-box input {
+  width: 100%;
+  background: rgba(2, 6, 23, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 10px;
+  padding: 9px 12px;
+  color: #f8fafc;
+  font-size: 0.84rem;
+}
+
+.chaizpay-qris-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+
+.chaizpay-qris-status.is-ok {
+  background: rgba(16, 185, 129, 0.14);
+  color: #34d399;
+}
+
+.chaizpay-qris-status.is-err {
+  background: rgba(239, 68, 68, 0.14);
+  color: #f87171;
+}
+
+.chaizpay-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: rgba(2, 6, 23, 0.5);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  border-radius: 12px;
+  padding: 12px;
+}
+
+.chaizpay-preview-row img {
+  width: 104px;
+  height: 104px;
+  border-radius: 10px;
+  background: #fff;
+  padding: 4px;
+  flex-shrink: 0;
+}
+
+.chaizpay-preview-row p {
+  margin: 4px 0 0;
+  font-size: 0.78rem;
+  color: #94a3b8;
+  line-height: 1.4;
+}
+
+.chaizpay-webhook-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: rgba(2, 6, 23, 0.5);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 12px;
+  padding: 12px;
+}
+
+.chaizpay-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.chaizpay-kv > span {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #94a3b8;
+}
+
+.chaizpay-copy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.chaizpay-copy-row code {
+  flex: 1;
+  min-width: 180px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 0.76rem;
+  color: #38bdf8;
+  word-break: break-all;
+}
+
+.chaizpay-code-pre {
+  margin: 0;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 8px;
+  padding: 10px;
+  font-size: 0.74rem;
+  color: #a5f3fc;
+  overflow-x: auto;
+}
+
+.chaizpay-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(30, 41, 59, 0.85);
+  color: #e2e8f0;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.chaizpay-mini-btn.is-primary {
+  background: linear-gradient(135deg, #10b981, #06b6d4);
+  border-color: transparent;
+  color: #fff;
+}
+
+.chaizpay-mini-btn.is-warn {
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fbbf24;
+}
+
+.chaizpay-guide-steps {
+  font-size: 0.79rem;
+  color: #cbd5e1;
+  line-height: 1.5;
+}
+
+.chaizpay-guide-steps ol {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.chaizpay-sim-box {
+  background: rgba(2, 6, 23, 0.45);
+  border: 1px dashed rgba(56, 189, 248, 0.35);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chaizpay-quick-samples {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.chaizpay-test-result {
+  font-size: 0.78rem;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.14);
+  color: #fcd34d;
+}
+
+.chaizpay-test-result.is-ok {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
+
 

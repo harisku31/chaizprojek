@@ -17,6 +17,16 @@ import cors from 'cors';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import fs from 'fs';
+
+process.on('unhandledRejection', (reason) => {
+  const msg = reason?.stack || reason?.message || String(reason || 'unknown');
+  console.error('⚠️ [SERVER UNHANDLED REJECTION]:', String(msg).slice(0, 400));
+});
+
+process.on('uncaughtException', (err) => {
+  const msg = err?.stack || err?.message || String(err || 'unknown');
+  console.error('❌ [SERVER UNCAUGHT EXCEPTION]:', String(msg).slice(0, 500));
+});
 import {
   getAllTransactions,
   getTransactionsByUser,
@@ -111,7 +121,15 @@ import {
   getRecentDirectChatMessagesBySender,
   deleteDirectChatMessagesByIds,
   getAllProductsFromDb,
-  saveAllProductsInDb
+  saveAllProductsInDb,
+  getSelfGatewayConfig,
+  saveSelfGatewayConfig,
+  createSelfGatewaySession,
+  getSelfGatewaySession,
+  confirmSelfGatewaySession,
+  processSelfGatewayWebhook,
+  listSelfGatewaySessions,
+  listSelfGatewayWebhookLogs
 } from './db.js';
 import { mergeProductsWithCatalog, applyProductMutationOnList } from '../src/utils/productCatalogCore.js';
 import { inspectChatMessageWithSecurityAi } from './chatSecurityAi.js';
@@ -436,19 +454,150 @@ app.post('/api/admin/logout', (req, res) => {
 });
 
 // -------------------------------------------------------------------
-// JANSPAYMENT REALTIME QRIS GATEWAY (KEY: js_c2ae56533ce1a2da9470e1e5916bd8cc67c732718d7b9c43)
+// CHAIZPAY SELF-HOSTED QRIS PAYMENT GATEWAY + JANSPAYMENT FALLBACK
 // -------------------------------------------------------------------
 const JANSPAYMENT_BASE_URL = 'https://janspayment.com';
 const JANSPAYMENT_API_KEY = process.env.JANSPAYMENT_API_KEY || 'js_c2ae56533ce1a2da9470e1e5916bd8cc67c732718d7b9c43';
+const GATEWAY_FIREBASE_BASE = 'https://chaizstore-default-rtdb.asia-southeast1.firebasedatabase.app';
 
-// Inisialisasi Sesi QRIS Dinamis JansPayment
+async function syncSelfGatewayConfigToCloud(cfg) {
+  try {
+    await fetch(`${GATEWAY_FIREBASE_BASE}/chaiz_gateway_config.json`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(cfg),
+      signal: AbortSignal.timeout(4000)
+    });
+  } catch (_) {}
+}
+
+async function handleCheckGatewayStatus(req, res, pId) {
+  const cleanId = String(pId || '').trim();
+  if (!cleanId) {
+    return res.status(400).json({ success: false, error: 'payment_id is required' });
+  }
+
+  // 1. Cek sesi Self-Hosted ChaizPay terlebih dahulu
+  const localSess = getSelfGatewaySession(cleanId);
+  if (localSess) {
+    return res.json({
+      success: true,
+      mode: 'self_qris',
+      provider: localSess.provider,
+      data: {
+        payment_id: localSess.paymentId,
+        order_id: localSess.orderId,
+        amount: localSess.payableAmount,
+        requested_amount: localSess.requestedAmount,
+        credit_amount: localSess.creditAmount,
+        unique_code: localSess.uniqueCode,
+        paid: localSess.paid,
+        expired: localSess.expired,
+        cancelled: localSess.cancelled,
+        paid_source: localSess.paidSource,
+        matched_channel: localSess.matchedChannel,
+        payment: {
+          payment_id: localSess.paymentId,
+          status: localSess.status,
+          paid_at: localSess.paidAt || null,
+          expires_at: localSess.expiresAt || null
+        }
+      },
+      message: localSess.paid
+        ? 'Pembayaran lunas terverifikasi ChaizPay Gateway'
+        : localSess.expired
+        ? 'Sesi QRIS telah kedaluwarsa'
+        : 'Menunggu pembayaran masuk'
+    });
+  }
+
+  if (cleanId.startsWith('CHZGW-')) {
+    return res.status(404).json({ success: false, error: 'Sesi pembayaran QRIS tidak ditemukan.' });
+  }
+
+  // 2. Fallback cek ke JansPayment (untuk payment_id lama / mode JansPayment)
+  const jansRes = await fetch(`${JANSPAYMENT_BASE_URL}/gateaway/payment/check`, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${JANSPAYMENT_API_KEY}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ payment_id: cleanId })
+  });
+  const data = await jansRes.json();
+  return res.status(jansRes.status).json(data);
+}
+
+app.get('/api/gateway/public-config', (req, res) => {
+  try {
+    const cfg = getSelfGatewayConfig({ includeSecret: false });
+    res.json({ success: true, data: cfg });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Inisialisasi Sesi QRIS Dinamis (ChaizPay Self-QRIS atau JansPayment sesuai pengaturan Admin)
 app.post('/api/gateway/create-qris', async (req, res) => {
   try {
-    const { orderId, amount, customerName, note } = req.body || {};
+    const {
+      orderId,
+      amount,
+      creditAmount,
+      customerName,
+      customerEmail,
+      note,
+      orderType,
+      meta,
+      forceMode
+    } = req.body || {};
     if (!orderId || !amount) {
       return res.status(400).json({ success: false, error: 'orderId and amount are required' });
     }
     const cleanAmount = Math.max(1, Math.round(Number(amount)));
+    const cfg = getSelfGatewayConfig({ includeSecret: false });
+    const effectiveMode = forceMode === 'janspayment' || forceMode === 'self_qris' ? forceMode : cfg.mode;
+
+    if (effectiveMode === 'self_qris') {
+      const created = createSelfGatewaySession({
+        orderId,
+        amount: cleanAmount,
+        creditAmount: creditAmount != null ? Math.max(1, Math.round(Number(creditAmount))) : cleanAmount,
+        note: note || `Pesanan #${orderId} ${customerName || 'ChaizStore'}`,
+        customerName,
+        customerEmail,
+        orderType: orderType || (String(orderId).startsWith('TOPUP-') ? 'topup' : 'order'),
+        meta
+      });
+      const sess = created.session;
+      console.log(
+        `💳 [ChaizPay Self-QRIS]: Order ${orderId}: Base Rp ${cleanAmount} + Kode ${sess.uniqueCode} = Rp ${sess.payableAmount} (${sess.paymentId})`
+      );
+      io.to('admin-room').emit('gateway_session_created', sess);
+      return res.json({
+        success: true,
+        mode: 'self_qris',
+        provider: 'ChaizPay Self-QRIS',
+        data: {
+          payment_id: sess.paymentId,
+          order_id: sess.orderId,
+          amount: sess.payableAmount,
+          requested_amount: sess.requestedAmount,
+          credit_amount: sess.creditAmount,
+          unique_code: sess.uniqueCode,
+          fee_amount: 0,
+          qr_string: sess.qrString,
+          merchant_name: created.config.merchantName,
+          merchant_nmid: created.config.merchantNmid,
+          receiver_label: created.config.receiverLabel,
+          timeout_seconds: created.timeoutSeconds,
+          expires_at: sess.expiresAt,
+          payment: {
+            expires_at: sess.expiresAt
+          }
+        }
+      });
+    }
 
     const jansRes = await fetch(`${JANSPAYMENT_BASE_URL}/gateaway/qris/create`, {
       method: 'POST',
@@ -464,53 +613,154 @@ app.post('/api/gateway/create-qris', async (req, res) => {
     });
 
     const data = await jansRes.json();
-    console.log(`💳 [JansPayment]: Create QRIS Order ${orderId}: Rp ${cleanAmount} -> Result:`, data.success ? data.data.payment_id : data.message);
+    console.log(`💳 [JansPayment]: Create QRIS Order ${orderId}: Rp ${cleanAmount} -> Result:`, data.success ? data.data?.payment_id : data.message);
     res.status(jansRes.status).json(data);
   } catch (err) {
-    console.error('❌ [JansPayment Create Error]:', err.message);
+    console.error('❌ [Gateway Create Error]:', err.message);
     res.status(500).json({ success: false, error: err.message });
   }
 });
 
-// Cek Status Pembayaran Realtime JansPayment
+// Cek Status Pembayaran Realtime (ChaizPay Self-QRIS / JansPayment)
 app.post('/api/gateway/check-status', async (req, res) => {
   try {
     const { payment_id, paymentId } = req.body || {};
-    const pId = payment_id || paymentId;
-    if (!pId) {
-      return res.status(400).json({ success: false, error: 'payment_id is required' });
-    }
-
-    const jansRes = await fetch(`${JANSPAYMENT_BASE_URL}/gateaway/payment/check`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${JANSPAYMENT_API_KEY}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ payment_id: pId })
-    });
-
-    const data = await jansRes.json();
-    res.status(jansRes.status).json(data);
+    await handleCheckGatewayStatus(req, res, payment_id || paymentId);
   } catch (err) {
-    console.error('❌ [JansPayment Check Error]:', err.message);
+    console.error('❌ [Gateway Check Error]:', err.message);
     res.status(500).json({ success: false, error: err.message });
   }
 });
 
 app.get('/api/gateway/check-status/:paymentId', async (req, res) => {
   try {
-    const { paymentId } = req.params;
-    const jansRes = await fetch(`${JANSPAYMENT_BASE_URL}/gateaway/payment/check`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${JANSPAYMENT_API_KEY}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ payment_id: paymentId })
+    await handleCheckGatewayStatus(req, res, req.params.paymentId);
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Webhook Notifikasi Android (MacroDroid / Tasker / SeaBank / GoPay Merchant / Shopee Partner)
+app.post('/api/gateway/webhook', (req, res) => {
+  try {
+    const body = req.body || {};
+    const authHeader = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+    const secret =
+      req.headers['x-webhook-secret'] ||
+      req.query?.secret ||
+      body.secret ||
+      body.token ||
+      authHeader ||
+      '';
+    const sourceIp = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '').split(',')[0].trim();
+
+    const result = processSelfGatewayWebhook({
+      secret,
+      amount: body.amount ?? body.nominal ?? req.query?.amount ?? null,
+      text: body.text || body.notif || body.notification || req.query?.text || '',
+      message: body.message || body.msg || '',
+      title: body.title || '',
+      body: body.body || body.content || '',
+      appName: body.appName || body.app || body.bank || '',
+      packageName: body.packageName || body.package || '',
+      paymentId: body.paymentId || body.payment_id || '',
+      ref: body.ref || body.orderId || '',
+      sourceIp,
+      dryRun: false
     });
-    const data = await jansRes.json();
-    res.status(jansRes.status).json(data);
+
+    if (result.matched && result.payment) {
+      console.log(
+        `⚡ [ChaizPay Webhook Lunas]: ${result.payment.paymentId} (Rp ${result.payment.payableAmount}) via ${result.parsed?.channel}`
+      );
+      io.emit('gateway_payment_paid', result.payment);
+      io.to('admin-room').emit('gateway_webhook_event', result);
+    }
+
+    return res.status(result.statusCode || 200).json(result);
+  } catch (err) {
+    console.error('❌ [Gateway Webhook Error]:', err.message);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Admin Gateway Configuration, Sessions, Manual Confirm & Test Webhook
+app.get('/api/admin/gateway-config', (req, res) => {
+  if (!requireAdminSession(req, res)) return;
+  try {
+    res.json({ success: true, data: getSelfGatewayConfig({ includeSecret: true }) });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/gateway-config', async (req, res) => {
+  if (!requireAdminSession(req, res)) return;
+  try {
+    const incoming = req.body?.config && typeof req.body.config === 'object' ? req.body.config : (req.body || {});
+    const saved = saveSelfGatewayConfig(incoming);
+    if (!saved.success) {
+      return res.status(400).json({ success: false, error: saved.error });
+    }
+    syncSelfGatewayConfigToCloud(saved.config).catch(() => {});
+    res.json({ success: true, data: saved.config });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/admin/gateway-sessions', (req, res) => {
+  if (!requireAdminSession(req, res)) return;
+  try {
+    const limit = Number(req.query?.limit || 50);
+    res.json({
+      success: true,
+      data: {
+        config: getSelfGatewayConfig({ includeSecret: true }),
+        sessions: listSelfGatewaySessions(limit),
+        logs: listSelfGatewayWebhookLogs(40)
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/gateway-confirm', (req, res) => {
+  if (!requireAdminSession(req, res)) return;
+  try {
+    const { paymentId, note } = req.body || {};
+    const confirmed = confirmSelfGatewaySession({
+      paymentId,
+      paidSource: 'admin_manual',
+      matchedNotificationText: note || 'Dikonfirmasi lunas manual oleh Admin ChaizStore',
+      matchedChannel: 'Admin Manual'
+    });
+    if (!confirmed.success) {
+      return res.status(404).json(confirmed);
+    }
+    io.emit('gateway_payment_paid', confirmed.payment);
+    res.json({ success: true, data: confirmed.payment, alreadyPaid: Boolean(confirmed.alreadyPaid) });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/gateway-test-webhook', (req, res) => {
+  if (!requireAdminSession(req, res)) return;
+  try {
+    const { text = '', amount = null, applyMatch = false } = req.body || {};
+    const result = processSelfGatewayWebhook({
+      text,
+      amount,
+      appName: 'Simulasi Admin',
+      sourceIp: '127.0.0.1',
+      dryRun: !applyMatch
+    });
+    if (applyMatch && result.matched && result.payment) {
+      io.emit('gateway_payment_paid', result.payment);
+    }
+    res.status(result.statusCode || 200).json(result);
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -3127,15 +3377,24 @@ server.listen(PORT, '0.0.0.0', async () => {
     };
 
     const connectSse = async () => {
+      const ac = new AbortController();
+      let idleTimer = null;
+      const resetIdle = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => ac.abort(), 70000);
+      };
       try {
+        resetIdle();
         const res = await fetch(PRODUCTS_FIREBASE_URL, {
-          headers: { Accept: 'text/event-stream' }
+          headers: { Accept: 'text/event-stream' },
+          signal: ac.signal
         });
         if (!res.ok || !res.body) return;
         const reader = res.body.getReader();
         const decoder = new TextDecoder('utf-8');
         let buf = '';
         while (true) {
+          resetIdle();
           const { done, value } = await reader.read();
           if (done) break;
           buf += decoder.decode(value, { stream: true });
@@ -3148,7 +3407,10 @@ server.listen(PORT, '0.0.0.0', async () => {
             }
           }
         }
-      } catch (_) {}
+      } catch (_) {
+      } finally {
+        if (idleTimer) clearTimeout(idleTimer);
+      }
       setTimeout(connectSse, 8000);
     };
     syncOnce().catch(() => {});
@@ -3199,15 +3461,24 @@ server.listen(PORT, '0.0.0.0', async () => {
     };
 
     const connectPulseSse = async () => {
+      const ac = new AbortController();
+      let idleTimer = null;
+      const resetIdle = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => ac.abort(), 70000);
+      };
       try {
+        resetIdle();
         const res = await fetch(`${FIREBASE_BASE}/chaiz_orders_pulse.json`, {
-          headers: { Accept: 'text/event-stream' }
+          headers: { Accept: 'text/event-stream' },
+          signal: ac.signal
         });
         if (!res.ok || !res.body) return;
         const reader = res.body.getReader();
         const decoder = new TextDecoder('utf-8');
         let buf = '';
         while (true) {
+          resetIdle();
           const { done, value } = await reader.read();
           if (done) break;
           buf += decoder.decode(value, { stream: true });
@@ -3230,7 +3501,10 @@ server.listen(PORT, '0.0.0.0', async () => {
             } catch (_) {}
           }
         }
-      } catch (_) {}
+      } catch (_) {
+      } finally {
+        if (idleTimer) clearTimeout(idleTimer);
+      }
       setTimeout(connectPulseSse, 8000);
     };
 

@@ -400,7 +400,7 @@ export async function approveDeposit(depositId, creditedAmount, adminName = 'Adm
 }
 
 /**
- * Create and automatically approve a deposit completed via JansPayment Gateway
+ * Create and automatically approve a deposit completed via Payment Gateway (ChaizPay Self-QRIS / JansPayment)
  */
 export async function createApprovedGatewayDeposit({
   userId,
@@ -410,13 +410,35 @@ export async function createApprovedGatewayDeposit({
   userPhone,
   userPicture,
   amount,       // Saldo yang masuk ke akun pengguna (misal Rp 10.000)
-  totalPaid,    // Total bayar (+ pajak 100 & fee janspay)
+  totalPaid,    // Total bayar (+ pajak / kode unik)
   paymentId,
-  gateway = 'JansPayment Gateway (Realtime QRIS)'
+  gatewayMode = 'self_qris',
+  gateway = ''
 }) {
+  const currentList = getDeposits();
+  // Idempotency guard: cegah kredit saldo ganda untuk paymentId yang sama
+  if (paymentId) {
+    const existing = currentList.find((d) => d && d.paymentId === paymentId && d.status === 'approved');
+    if (existing) {
+      const existingWallet = syncWalletInLocalAndCloud({
+        userId: existing.userId,
+        userEmail: existing.userEmail,
+        deltaAmount: 0,
+        syncSqlUser: false
+      });
+      return { success: true, alreadyExists: true, deposit: existing, newBalance: existingWallet.newBalance };
+    }
+  }
+
+  const isSelfQris = gatewayMode === 'self_qris' || String(paymentId || '').startsWith('CHZGW-');
+  const resolvedGatewayLabel =
+    gateway || (isSelfQris ? 'ChaizPay QRIS Otomatis (SeaBank / GoPay)' : 'JansPayment Gateway (Realtime QRIS)');
+  const resolvedGatewayKey = isSelfQris ? 'chaizpay_qris' : 'janspayment';
   const now = new Date();
   const nowIso = now.toISOString();
-  const id = `DEP-JANSPAY-${Date.now().toString().slice(-6)}`;
+  const id = isSelfQris
+    ? `DEP-CHZPAY-${Date.now().toString().slice(-6)}`
+    : `DEP-JANSPAY-${Date.now().toString().slice(-6)}`;
 
   const cleanDeposit = {
     id,
@@ -429,24 +451,25 @@ export async function createApprovedGatewayDeposit({
     amount: Number(amount) || 0,
     creditedAmount: Number(amount) || 0,
     totalPaid: Number(totalPaid) || Number(amount) || 0,
-    taxAmount: 100,
-    paymentMethod: gateway,
-    gateway: 'janspayment',
+    taxAmount: Math.max(0, (Number(totalPaid) || Number(amount) || 0) - (Number(amount) || 0)),
+    paymentMethod: resolvedGatewayLabel,
+    gateway: resolvedGatewayKey,
     depositType: 'topup',
     isGatewayPaid: true,
     paymentId: paymentId || '',
     proofImage: null,
-    proofUrl: 'JANSPAYMENT_SETTLED',
-    customerNote: 'Top Up Dompet via JansPayment Gateway (Lunas Otomatis)',
+    proofUrl: isSelfQris ? 'CHAIZPAY_SETTLED' : 'JANSPAYMENT_SETTLED',
+    customerNote: isSelfQris
+      ? 'Top Up Dompet via ChaizPay Self-QRIS Gateway (Lunas Otomatis)'
+      : 'Top Up Dompet via JansPayment Gateway (Lunas Otomatis)',
     status: 'approved',
     createdAt: nowIso,
     updatedAt: nowIso,
     approvedAt: nowIso,
-    approvedBy: 'JansPayment Gateway Server'
+    approvedBy: isSelfQris ? 'ChaizPay Self-QRIS Gateway' : 'JansPayment Gateway Server'
   };
 
   // 1. Simpan ke local deposits
-  const currentList = getDeposits();
   const updatedList = [cleanDeposit, ...currentList.filter((d) => d.id !== cleanDeposit.id)];
   saveDeposits(updatedList);
 
@@ -458,7 +481,7 @@ export async function createApprovedGatewayDeposit({
     userPhone: cleanDeposit.userPhone,
     userPicture: cleanDeposit.userPicture,
     deltaAmount: Number(amount) || 0,
-    activitySummary: `Top up Dompet Rp ${(Number(amount) || 0).toLocaleString('id-ID')} via JansPayment`,
+    activitySummary: `Top up Dompet Rp ${(Number(amount) || 0).toLocaleString('id-ID')} via ${isSelfQris ? 'ChaizPay QRIS' : 'JansPayment'}`,
     syncSqlUser: true
   });
   const userNewBalance = walletRes.newBalance;
@@ -484,7 +507,7 @@ export async function createApprovedGatewayDeposit({
     recordUserActivity(
       { id: cleanDeposit.userId, email: cleanDeposit.userEmail, name: cleanDeposit.userName },
       'DEPOSIT_GATEWAY_SUCCESS',
-      `Top up saldo Dompet Rp ${Number(amount).toLocaleString('id-ID')} via JansPayment (Lunas Otomatis)`
+      `Top up saldo Dompet Rp ${Number(amount).toLocaleString('id-ID')} via ${isSelfQris ? 'ChaizPay QRIS' : 'JansPayment'} (Lunas Otomatis)`
     );
   } catch (e) {}
 
