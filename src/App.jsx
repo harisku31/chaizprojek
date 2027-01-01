@@ -112,8 +112,8 @@ import {
   unlockAudio
 } from './utils/audioNotification';
 
-// Website dibuka kembali normal (ubah ke true jika suatu saat ingin ditutup penuh tanpa fitur apa pun)
-const WEBSITE_TEMPORARILY_CLOSED = false;
+// Diatur melalui STORE_CLOSURE_CONFIG.websiteTemporarilyClosed di src/data/config.js
+const WEBSITE_TEMPORARILY_CLOSED = Boolean(STORE_CLOSURE_CONFIG.websiteTemporarilyClosed);
 // Mode CS-only mengunci seluruh interaksi halaman dengan inert (harus false agar web bisa dijelajahi)
 const STORE_CLOSED_CS_ONLY_MODE = false;
 // Mode penutupan grup dengan pembelian nonaktif (harus false agar sistem tetap aktif)
@@ -2453,7 +2453,13 @@ function StorefrontApp() {
 
 export default function App() {
   if (WEBSITE_TEMPORARILY_CLOSED) {
-    return <StoreClosedNotice />;
+    return (
+      <StoreClosedNotice
+        browseOnlyMode={false}
+        maintenanceMode={Boolean(STORE_CLOSURE_CONFIG.maintenanceMode)}
+        reopeningDate={STORE_CLOSURE_CONFIG.reopenDate}
+      />
+    );
   }
   return <StorefrontApp />;
 }

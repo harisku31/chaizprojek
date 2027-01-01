@@ -58,18 +58,20 @@ export const FORMSPREE_CONFIG = {
 };
 
 export const STORE_CLOSURE_CONFIG = {
+  websiteTemporarilyClosed: true,
+  maintenanceMode: true,
   browseOnlyClosed: false,
   groupClosedPendingOrders: false,
-  reopenDate: "Sudah Dibuka",
-  shortDate: "Buka",
-  bannerBadge: "BUKA NORMAL",
+  reopenDate: "Tutup Sementara (Sedang Perbaikan)",
+  shortDate: "Perbaikan",
+  bannerBadge: "TUTUP SEMENTARA",
   bannerText:
-    "Website ChaizStore aktif 24 jam — promo akun premium, top up game, dan katalog seller siap dipesan!",
-  pendingNoticeTitle: "Sistem Aktif 24 Jam",
+    "Website ChaizStore saat ini tutup sementara karena sedang ada perbaikan sistem error.",
+  pendingNoticeTitle: "Website ChaizStore Tutup Sementara",
   pendingNoticeText:
-    "Website ChaizStore dibuka penuh dan siap melayani pesanan Anda secara normal.",
+    "Mohon maaf, website ChaizStore sedang ditutup sementara karena sedang ada perbaikan sistem error.",
   toastMessage:
-    "Website ChaizStore aktif normal."
+    "Website sedang ditutup sementara untuk perbaikan sistem error."
 };
 
 /** Notify visitor cleanly when an action attempts a purchase during browse-only closure. */

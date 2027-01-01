@@ -10,9 +10,10 @@ export default function StoreClosedNotice({
   isOpen = true,
   onClose,
   onOpenCsChat,
-  reopeningDate = '17 Desember 2026',
+  reopeningDate = 'Segera Setelah Perbaikan Selesai',
   browseOnlyMode = true,
-  groupClosedPendingMode = false
+  groupClosedPendingMode = false,
+  maintenanceMode = true
 }) {
   const isDismissible = typeof onClose === 'function';
 
@@ -361,6 +362,8 @@ export default function StoreClosedNotice({
               ? 'Grup Ditutup \u2022 Sistem Masih Aktif'
               : browseOnlyMode
               ? 'Grup & Pembelian Ditutup Sementara'
+              : maintenanceMode
+              ? 'Perbaikan Sistem Sedang Berlangsung'
               : 'Website Ditutup Sementara'}
           </span>
         </div>
@@ -370,7 +373,7 @@ export default function StoreClosedNotice({
             ? 'Informasi: Grup Sedang Ditutup Sementara'
             : browseOnlyMode
             ? `Grup Ini Ditutup Sampai ${reopeningDate}`
-            : 'Website ChaizStore Ditutup Sementara'}
+            : 'Website ChaizStore Tutup Sementara'}
         </h1>
 
         <div className="store-closed-message-box">
@@ -384,9 +387,14 @@ export default function StoreClosedNotice({
               Grup ini <strong>ditutup sementara sampai tanggal {reopeningDate}</strong>, namun{' '}
               <strong>Anda tetap bisa menjelajahi web kami</strong> dengan bebas.
             </p>
+          ) : maintenanceMode ? (
+            <p>
+              Mohon maaf, website ChaizStore saat ini sedang <strong>tutup sementara</strong> dikarenakan sedang ada{' '}
+              <strong>perbaikan sistem error</strong> agar seluruh layanan dapat kembali berjalan normal.
+            </p>
           ) : (
             <p>
-              Mohon maaf, website ChaizStore saat ini sedang <strong>ditutup sementara</strong> oleh developer dikarenakan sedang sibuk mengikuti ujian.
+              Mohon maaf, website ChaizStore saat ini sedang <strong>ditutup sementara</strong> oleh developer.
             </p>
           )}
         </div>
@@ -400,6 +408,8 @@ export default function StoreClosedNotice({
                   ? 'fa-solid fa-hourglass-half'
                   : browseOnlyMode
                   ? 'fa-solid fa-compass'
+                  : maintenanceMode
+                  ? 'fa-solid fa-screwdriver-wrench'
                   : 'fa-solid fa-headset'
               }
             ></i>
@@ -408,6 +418,8 @@ export default function StoreClosedNotice({
                 ? 'Tetap Bisa Belanja \u2022 Pesanan Di-Pending Sementara'
                 : browseOnlyMode
                 ? 'Web Bisa Dijelajahi \u2022 Pembelian Sementara Ditutup'
+                : maintenanceMode
+                ? 'Sedang Perbaikan Sistem Error \u2022 Akses Ditutup'
                 : 'Semua Fitur Nonaktif \u2022 CS AI Aktif 24 Jam'}
             </span>
           </div>
@@ -419,6 +431,10 @@ export default function StoreClosedNotice({
             <p>
               Anda tetap dapat <strong>menjelajahi katalog produk, cek estimasi harga, baca FAQ &amp; testimoni</strong>, serta chat <strong>CS Chaiz AI</strong>. Namun tombol <strong>beli, keranjang checkout, &amp; isi saldo ditutup</strong> sementara karena grup sedang ditutup.
             </p>
+          ) : maintenanceMode ? (
+            <p>
+              Seluruh fitur pemesanan, top up, keranjang belanja, dan login pengguna <strong>dinonaktifkan sementara</strong> selama proses perbaikan sistem berlangsung. Terima kasih atas kesabaran &amp; pengertiannya.
+            </p>
           ) : (
             <p>
               Seluruh tombol, login, katalog produk, dan transaksi dinonaktifkan sehingga <strong>tidak akan merespon</strong>. Hanya percakapan <strong>CS Chaiz AI</strong> yang tetap aktif 24 jam.
@@ -428,8 +444,22 @@ export default function StoreClosedNotice({
 
         <div className="store-closed-reopen-box">
           <span className="store-closed-reopen-label">
-            <i className={groupClosedPendingMode ? 'fa-solid fa-clock-rotate-left' : 'fa-regular fa-calendar-check'}></i>
-            <span>{groupClosedPendingMode ? 'Status Pemrosesan Pesanan' : 'Dibuka Kembali Pada'}</span>
+            <i
+              className={
+                groupClosedPendingMode
+                  ? 'fa-solid fa-clock-rotate-left'
+                  : maintenanceMode && !browseOnlyMode
+                  ? 'fa-solid fa-wrench'
+                  : 'fa-regular fa-calendar-check'
+              }
+            ></i>
+            <span>
+              {groupClosedPendingMode
+                ? 'Status Pemrosesan Pesanan'
+                : maintenanceMode && !browseOnlyMode
+                ? 'Status Website'
+                : 'Dibuka Kembali Pada'}
+            </span>
           </span>
           <strong className="store-closed-reopen-date">
             {groupClosedPendingMode ? 'Pending Sementara (Sistem Aktif)' : reopeningDate}
@@ -514,6 +544,10 @@ export default function StoreClosedNotice({
           ) : browseOnlyMode ? (
             <>
               Web bebas dijelajahi &bull; Pembelian dibuka lagi <strong>{reopeningDate}</strong> &bull; <strong>ChaizStore</strong>
+            </>
+          ) : maintenanceMode ? (
+            <>
+              Tutup sementara dikarenakan sedang ada perbaikan sistem error &bull; <strong>ChaizStore</strong>
             </>
           ) : (
             <>
