@@ -11,8 +11,8 @@ import {
   buildDynamicQrisString
 } from './selfGatewayCore.js';
 
-export const JANSPAYMENT_BASE_URL = 'https://janspayment.com';
-export const JANSPAYMENT_API_KEY = 'js_c2ae56533ce1a2da9470e1e5916bd8cc67c732718d7b9c43';
+export const JANSPAYMENT_BASE_URL = '';
+export const JANSPAYMENT_API_KEY = 'CHAIZPAY_SELF_QRIS';
 export const QRIS_GATEWAY_CLIENT_KEY = JANSPAYMENT_API_KEY;
 export const MERCHANT_NMID = DEFAULT_CHAIZ_NMID;
 export const MERCHANT_NAME = 'ChaizStore 081809730331,';

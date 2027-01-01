@@ -192,8 +192,8 @@ export function sanitizeSelfGatewayConfig(raw = {}, previous = {}, { includeSecr
   const base = raw && typeof raw === 'object' ? raw : {};
   const prev = previous && typeof previous === 'object' ? previous : {};
 
-  const rawMode = String(base.mode ?? prev.mode ?? DEFAULT_SELF_GATEWAY_CONFIG.mode).trim().toLowerCase();
-  const mode = rawMode === 'janspayment' ? 'janspayment' : 'self_qris';
+  // Selalu gunakan Self-Hosted QRIS Gateway (dana langsung ke GoPay Merchant / SeaBank pemilik)
+  const mode = 'self_qris';
 
   let staticQris = String(base.staticQris ?? prev.staticQris ?? DEFAULT_CHAIZ_STATIC_QRIS).trim();
   if (!staticQris) staticQris = DEFAULT_CHAIZ_STATIC_QRIS;

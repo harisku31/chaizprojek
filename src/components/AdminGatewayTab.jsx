@@ -199,19 +199,18 @@ export default function AdminGatewayTab({
 
         <div className="admin-quick-actions orders-quick-actions-bar">
           <span
-            className={`admin-status-chip ${mode === 'self_qris' ? 'is-online' : 'is-warning'}`}
+            className="admin-status-chip is-online"
             style={{
               padding: '8px 14px',
               borderRadius: '10px',
               fontSize: '0.82rem',
               fontWeight: 700,
-              background: mode === 'self_qris' ? 'rgba(16, 185, 129, 0.16)' : 'rgba(245, 158, 11, 0.16)',
-              border: mode === 'self_qris' ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid rgba(245, 158, 11, 0.4)',
-              color: mode === 'self_qris' ? '#34d399' : '#fbbf24'
+              background: 'rgba(16, 185, 129, 0.16)',
+              border: '1px solid rgba(16, 185, 129, 0.4)',
+              color: '#34d399'
             }}
           >
-            <i className="fa-solid fa-bolt"></i>{' '}
-            {mode === 'self_qris' ? 'Mode Aktif: ChaizPay Self-QRIS' : 'Mode Aktif: JansPayment'}
+            <i className="fa-solid fa-bolt"></i> Mode Aktif: ChaizPay Self-QRIS (GoPay Merchant)
           </span>
 
           <button
@@ -235,7 +234,7 @@ export default function AdminGatewayTab({
           <div className="stat-info">
             <span className="stat-label">Mode Gateway</span>
             <strong className="stat-value" style={{ fontSize: '1.05rem' }}>
-              {mode === 'self_qris' ? 'QRIS Sendiri (0% Fee)' : 'JansPayment'}
+              QRIS Sendiri (0% Fee)
             </strong>
           </div>
         </div>
@@ -283,14 +282,13 @@ export default function AdminGatewayTab({
             <div className="chaizpay-field">
               <label>Mode Payment Gateway Aktif</label>
               <select
-                value={mode}
-                onChange={(e) => {
-                  setMode(e.target.value);
+                value="self_qris"
+                onChange={() => {
+                  setMode('self_qris');
                   setHasEdited(true);
                 }}
               >
-                <option value="self_qris">ChaizPay Self-QRIS (QRIS Sendiri + Kode Unik + Webhook HP)</option>
-                <option value="janspayment">JansPayment (Gateway Eksternal)</option>
+                <option value="self_qris">ChaizPay Self-QRIS (GoPay Merchant / SeaBank — 0% Fee)</option>
               </select>
             </div>
 
@@ -476,23 +474,19 @@ export default function AdminGatewayTab({
             </div>
 
             <div className="chaizpay-kv">
-              <span>Contoh Body JSON (MacroDroid / Tasker):</span>
-              <pre className="chaizpay-code-pre">{`{
-  "secret": "${showSecret ? webhookSecret : '<WEBHOOK_SECRET>'}",
-  "appName": "{not_app_name}",
-  "title": "{not_title}",
-  "text": "{not_text}"
-}`}</pre>
+              <span>Parameter Pertanyaan (MacroDroid — Paling Simpel):</span>
+              <pre className="chaizpay-code-pre">{`secret = ${showSecret ? webhookSecret : '<WEBHOOK_SECRET>'}
+text   = GoPay Merchant {not_title} {notification}`}</pre>
             </div>
           </div>
 
           <div className="chaizpay-guide-steps">
-            <strong>Cara Setting Cepat di Android (MacroDroid - Gratis):</strong>
+            <strong>Cara Setting di HP Android (MacroDroid):</strong>
             <ol>
-              <li>Install <strong>MacroDroid</strong> di HP Android yang login <strong>SeaBank / GoPay Merchant / Shopee Partner</strong>, aktifkan izin <em>Notification Access</em>.</li>
-              <li>Buat Macro baru → <strong>Trigger:</strong> <em>Notification Received</em> → pilih aplikasi bank/merchant Anda (isi filter kata misal <code>Rp</code>).</li>
-              <li><strong>Action:</strong> <em>HTTP Request (POST)</em> → masukkan URL Webhook di atas, set <em>Content Type</em> <code>application/json</code>, dan tempel JSON body di atas.</li>
-              <li>Setiap ada pembeli scan QRIS, dalam 1–2 detik status pesanan langsung otomatis menjadi <strong>Lunas</strong>! (Jika HP sedang mati, Anda tetap bisa klik <strong>Konfirmasi Lunas</strong> manual di tabel bawah).</li>
+              <li>Trigger: <strong>Notifikasi Diterima</strong> → pilih aplikasi <strong>GoPay Merchant</strong>.</li>
+              <li>Action: <strong>Permintaan HTTP (POST)</strong> ke <code>https://chaizstore.online/api/gateway/webhook</code> (otomatis berlaku untuk <strong>chaizstore.online</strong> dan <strong>chaizstore.biz.id</strong> karena memakai database cloud yang sama).</li>
+              <li>Di tab <strong>Parameter pertanyaan</strong>, masukkan <code>secret</code> dan <code>text</code> sesuai contoh di atas.</li>
+              <li>Jika HP sedang offline, Anda tetap bisa klik <strong>Konfirmasi Lunas</strong> manual di tabel bawah.</li>
             </ol>
           </div>
 

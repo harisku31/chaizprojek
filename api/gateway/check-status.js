@@ -7,9 +7,6 @@ import {
   processCloudSelfGatewayWebhook
 } from '../../src/utils/selfGatewayCloud.js';
 
-const JANSPAYMENT_BASE_URL = 'https://janspayment.com';
-const JANSPAYMENT_API_KEY = process.env.JANSPAYMENT_API_KEY || 'js_c2ae56533ce1a2da9470e1e5916bd8cc67c732718d7b9c43';
-
 export default async function handler(req, res) {
   if (handleGatewayCors(req, res)) return;
 
@@ -24,7 +21,7 @@ export default async function handler(req, res) {
       return sendGatewayJson(res, 200, { success: true, data: cfg });
     }
 
-    // 2. Webhook Notifikasi Android (MacroDroid / Tasker / SeaBank / GoPay Merchant)
+    // 2. Webhook Notifikasi Android (MacroDroid / GoPay Merchant / SeaBank / Shopee Partner)
     if (action === 'webhook' || pathParts[2] === 'webhook') {
       if (req.method !== 'POST') {
         return sendGatewayJson(res, 405, { success: false, error: 'Method Not Allowed (use POST)' });
@@ -46,13 +43,13 @@ export default async function handler(req, res) {
         secret,
         amount: body.amount ?? body.nominal ?? url.searchParams.get('amount') ?? null,
         text: body.text || body.notif || body.notification || url.searchParams.get('text') || '',
-        message: body.message || body.msg || '',
-        title: body.title || '',
+        message: body.message || body.msg || url.searchParams.get('message') || '',
+        title: body.title || url.searchParams.get('title') || '',
         body: body.body || body.content || '',
-        appName: body.appName || body.app || body.bank || '',
-        packageName: body.packageName || body.package || '',
-        paymentId: body.paymentId || body.payment_id || '',
-        ref: body.ref || body.orderId || '',
+        appName: body.appName || body.app || body.bank || url.searchParams.get('appName') || '',
+        packageName: body.packageName || body.package || url.searchParams.get('packageName') || '',
+        paymentId: body.paymentId || body.payment_id || url.searchParams.get('paymentId') || '',
+        ref: body.ref || body.orderId || url.searchParams.get('ref') || '',
         sourceIp,
         dryRun: false
       });
@@ -60,7 +57,7 @@ export default async function handler(req, res) {
       return sendGatewayJson(res, result.statusCode || 200, result);
     }
 
-    // 3. Cek Status Pembayaran (ChaizPay Self-QRIS atau JansPayment)
+    // 3. Cek Status Pembayaran ChaizPay Self-QRIS
     let paymentId = null;
     if (req.method === 'POST') {
       const body = await parseGatewayBody(req);
@@ -80,53 +77,39 @@ export default async function handler(req, res) {
 
     const cleanId = String(paymentId).trim();
     const cloudSess = await getCloudSelfGatewaySession(cleanId);
-    if (cloudSess) {
-      return sendGatewayJson(res, 200, {
-        success: true,
-        mode: 'self_qris',
-        provider: cloudSess.provider || 'ChaizPay Self-QRIS',
-        data: {
-          payment_id: cloudSess.paymentId,
-          order_id: cloudSess.orderId,
-          amount: cloudSess.payableAmount,
-          requested_amount: cloudSess.requestedAmount,
-          credit_amount: cloudSess.creditAmount,
-          unique_code: cloudSess.uniqueCode,
-          paid: Boolean(cloudSess.paid),
-          expired: Boolean(cloudSess.expired),
-          cancelled: Boolean(cloudSess.cancelled),
-          paid_source: cloudSess.paidSource || '',
-          matched_channel: cloudSess.matchedChannel || '',
-          payment: {
-            payment_id: cloudSess.paymentId,
-            status: cloudSess.status,
-            paid_at: cloudSess.paidAt || null,
-            expires_at: cloudSess.expiresAt || null
-          }
-        },
-        message: cloudSess.paid
-          ? 'Pembayaran lunas terverifikasi ChaizPay Gateway'
-          : cloudSess.expired
-          ? 'Sesi QRIS telah kedaluwarsa'
-          : 'Menunggu pembayaran masuk'
-      });
-    }
-
-    if (cleanId.startsWith('CHZGW-')) {
+    if (!cloudSess) {
       return sendGatewayJson(res, 404, { success: false, error: 'Sesi pembayaran QRIS tidak ditemukan.' });
     }
 
-    const jansRes = await fetch(`${JANSPAYMENT_BASE_URL}/gateaway/payment/check`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${JANSPAYMENT_API_KEY}`,
-        'Content-Type': 'application/json'
+    return sendGatewayJson(res, 200, {
+      success: true,
+      mode: 'self_qris',
+      provider: cloudSess.provider || 'ChaizPay Self-QRIS',
+      data: {
+        payment_id: cloudSess.paymentId,
+        order_id: cloudSess.orderId,
+        amount: cloudSess.payableAmount,
+        requested_amount: cloudSess.requestedAmount,
+        credit_amount: cloudSess.creditAmount,
+        unique_code: cloudSess.uniqueCode,
+        paid: Boolean(cloudSess.paid),
+        expired: Boolean(cloudSess.expired),
+        cancelled: Boolean(cloudSess.cancelled),
+        paid_source: cloudSess.paidSource || '',
+        matched_channel: cloudSess.matchedChannel || '',
+        payment: {
+          payment_id: cloudSess.paymentId,
+          status: cloudSess.status,
+          paid_at: cloudSess.paidAt || null,
+          expires_at: cloudSess.expiresAt || null
+        }
       },
-      body: JSON.stringify({ payment_id: cleanId })
+      message: cloudSess.paid
+        ? 'Pembayaran lunas terverifikasi ChaizPay Gateway'
+        : cloudSess.expired
+        ? 'Sesi QRIS telah kedaluwarsa'
+        : 'Menunggu pembayaran masuk'
     });
-
-    const data = await jansRes.json();
-    return sendGatewayJson(res, jansRes.status, data);
   } catch (err) {
     return sendGatewayJson(res, 500, { success: false, error: err.message });
   }

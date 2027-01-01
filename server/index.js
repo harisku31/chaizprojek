@@ -454,10 +454,8 @@ app.post('/api/admin/logout', (req, res) => {
 });
 
 // -------------------------------------------------------------------
-// CHAIZPAY SELF-HOSTED QRIS PAYMENT GATEWAY + JANSPAYMENT FALLBACK
+// CHAIZPAY SELF-HOSTED QRIS PAYMENT GATEWAY (100% MILIK SENDIRI)
 // -------------------------------------------------------------------
-const JANSPAYMENT_BASE_URL = 'https://janspayment.com';
-const JANSPAYMENT_API_KEY = process.env.JANSPAYMENT_API_KEY || 'js_c2ae56533ce1a2da9470e1e5916bd8cc67c732718d7b9c43';
 const GATEWAY_FIREBASE_BASE = 'https://chaizstore-default-rtdb.asia-southeast1.firebasedatabase.app';
 
 async function syncSelfGatewayConfigToCloud(cfg) {
@@ -477,55 +475,40 @@ async function handleCheckGatewayStatus(req, res, pId) {
     return res.status(400).json({ success: false, error: 'payment_id is required' });
   }
 
-  // 1. Cek sesi Self-Hosted ChaizPay terlebih dahulu
   const localSess = getSelfGatewaySession(cleanId);
-  if (localSess) {
-    return res.json({
-      success: true,
-      mode: 'self_qris',
-      provider: localSess.provider,
-      data: {
-        payment_id: localSess.paymentId,
-        order_id: localSess.orderId,
-        amount: localSess.payableAmount,
-        requested_amount: localSess.requestedAmount,
-        credit_amount: localSess.creditAmount,
-        unique_code: localSess.uniqueCode,
-        paid: localSess.paid,
-        expired: localSess.expired,
-        cancelled: localSess.cancelled,
-        paid_source: localSess.paidSource,
-        matched_channel: localSess.matchedChannel,
-        payment: {
-          payment_id: localSess.paymentId,
-          status: localSess.status,
-          paid_at: localSess.paidAt || null,
-          expires_at: localSess.expiresAt || null
-        }
-      },
-      message: localSess.paid
-        ? 'Pembayaran lunas terverifikasi ChaizPay Gateway'
-        : localSess.expired
-        ? 'Sesi QRIS telah kedaluwarsa'
-        : 'Menunggu pembayaran masuk'
-    });
-  }
-
-  if (cleanId.startsWith('CHZGW-')) {
+  if (!localSess) {
     return res.status(404).json({ success: false, error: 'Sesi pembayaran QRIS tidak ditemukan.' });
   }
 
-  // 2. Fallback cek ke JansPayment (untuk payment_id lama / mode JansPayment)
-  const jansRes = await fetch(`${JANSPAYMENT_BASE_URL}/gateaway/payment/check`, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${JANSPAYMENT_API_KEY}`,
-      'Content-Type': 'application/json'
+  return res.json({
+    success: true,
+    mode: 'self_qris',
+    provider: localSess.provider,
+    data: {
+      payment_id: localSess.paymentId,
+      order_id: localSess.orderId,
+      amount: localSess.payableAmount,
+      requested_amount: localSess.requestedAmount,
+      credit_amount: localSess.creditAmount,
+      unique_code: localSess.uniqueCode,
+      paid: localSess.paid,
+      expired: localSess.expired,
+      cancelled: localSess.cancelled,
+      paid_source: localSess.paidSource,
+      matched_channel: localSess.matchedChannel,
+      payment: {
+        payment_id: localSess.paymentId,
+        status: localSess.status,
+        paid_at: localSess.paidAt || null,
+        expires_at: localSess.expiresAt || null
+      }
     },
-    body: JSON.stringify({ payment_id: cleanId })
+    message: localSess.paid
+      ? 'Pembayaran lunas terverifikasi ChaizPay Gateway'
+      : localSess.expired
+      ? 'Sesi QRIS telah kedaluwarsa'
+      : 'Menunggu pembayaran masuk'
   });
-  const data = await jansRes.json();
-  return res.status(jansRes.status).json(data);
 }
 
 app.get('/api/gateway/public-config', (req, res) => {
@@ -537,7 +520,7 @@ app.get('/api/gateway/public-config', (req, res) => {
   }
 });
 
-// Inisialisasi Sesi QRIS Dinamis (ChaizPay Self-QRIS atau JansPayment sesuai pengaturan Admin)
+// Inisialisasi Sesi QRIS Dinamis ChaizPay Self-QRIS
 app.post('/api/gateway/create-qris', async (req, res) => {
   try {
     const {
@@ -548,73 +531,50 @@ app.post('/api/gateway/create-qris', async (req, res) => {
       customerEmail,
       note,
       orderType,
-      meta,
-      forceMode
+      meta
     } = req.body || {};
     if (!orderId || !amount) {
       return res.status(400).json({ success: false, error: 'orderId and amount are required' });
     }
     const cleanAmount = Math.max(1, Math.round(Number(amount)));
-    const cfg = getSelfGatewayConfig({ includeSecret: false });
-    const effectiveMode = forceMode === 'janspayment' || forceMode === 'self_qris' ? forceMode : cfg.mode;
-
-    if (effectiveMode === 'self_qris') {
-      const created = createSelfGatewaySession({
-        orderId,
-        amount: cleanAmount,
-        creditAmount: creditAmount != null ? Math.max(1, Math.round(Number(creditAmount))) : cleanAmount,
-        note: note || `Pesanan #${orderId} ${customerName || 'ChaizStore'}`,
-        customerName,
-        customerEmail,
-        orderType: orderType || (String(orderId).startsWith('TOPUP-') ? 'topup' : 'order'),
-        meta
-      });
-      const sess = created.session;
-      console.log(
-        `💳 [ChaizPay Self-QRIS]: Order ${orderId}: Base Rp ${cleanAmount} + Kode ${sess.uniqueCode} = Rp ${sess.payableAmount} (${sess.paymentId})`
-      );
-      io.to('admin-room').emit('gateway_session_created', sess);
-      return res.json({
-        success: true,
-        mode: 'self_qris',
-        provider: 'ChaizPay Self-QRIS',
-        data: {
-          payment_id: sess.paymentId,
-          order_id: sess.orderId,
-          amount: sess.payableAmount,
-          requested_amount: sess.requestedAmount,
-          credit_amount: sess.creditAmount,
-          unique_code: sess.uniqueCode,
-          fee_amount: 0,
-          qr_string: sess.qrString,
-          merchant_name: created.config.merchantName,
-          merchant_nmid: created.config.merchantNmid,
-          receiver_label: created.config.receiverLabel,
-          timeout_seconds: created.timeoutSeconds,
-          expires_at: sess.expiresAt,
-          payment: {
-            expires_at: sess.expiresAt
-          }
-        }
-      });
-    }
-
-    const jansRes = await fetch(`${JANSPAYMENT_BASE_URL}/gateaway/qris/create`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${JANSPAYMENT_API_KEY}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        amount: cleanAmount,
-        ref: orderId,
-        note: note || `Pesanan #${orderId} ${customerName || 'ChaizStore'}`
-      })
+    const created = createSelfGatewaySession({
+      orderId,
+      amount: cleanAmount,
+      creditAmount: creditAmount != null ? Math.max(1, Math.round(Number(creditAmount))) : cleanAmount,
+      note: note || `Pesanan #${orderId} ${customerName || 'ChaizStore'}`,
+      customerName,
+      customerEmail,
+      orderType: orderType || (String(orderId).startsWith('TOPUP-') ? 'topup' : 'order'),
+      meta
     });
-
-    const data = await jansRes.json();
-    console.log(`💳 [JansPayment]: Create QRIS Order ${orderId}: Rp ${cleanAmount} -> Result:`, data.success ? data.data?.payment_id : data.message);
-    res.status(jansRes.status).json(data);
+    const sess = created.session;
+    console.log(
+      `💳 [ChaizPay Self-QRIS]: Order ${orderId}: Base Rp ${cleanAmount} + Kode ${sess.uniqueCode} = Rp ${sess.payableAmount} (${sess.paymentId})`
+    );
+    io.to('admin-room').emit('gateway_session_created', sess);
+    return res.json({
+      success: true,
+      mode: 'self_qris',
+      provider: 'ChaizPay Self-QRIS',
+      data: {
+        payment_id: sess.paymentId,
+        order_id: sess.orderId,
+        amount: sess.payableAmount,
+        requested_amount: sess.requestedAmount,
+        credit_amount: sess.creditAmount,
+        unique_code: sess.uniqueCode,
+        fee_amount: 0,
+        qr_string: sess.qrString,
+        merchant_name: created.config.merchantName,
+        merchant_nmid: created.config.merchantNmid,
+        receiver_label: created.config.receiverLabel,
+        timeout_seconds: created.timeoutSeconds,
+        expires_at: sess.expiresAt,
+        payment: {
+          expires_at: sess.expiresAt
+        }
+      }
+    });
   } catch (err) {
     console.error('❌ [Gateway Create Error]:', err.message);
     res.status(500).json({ success: false, error: err.message });
@@ -658,13 +618,13 @@ app.post('/api/gateway/webhook', (req, res) => {
       secret,
       amount: body.amount ?? body.nominal ?? req.query?.amount ?? null,
       text: body.text || body.notif || body.notification || req.query?.text || '',
-      message: body.message || body.msg || '',
-      title: body.title || '',
+      message: body.message || body.msg || req.query?.message || '',
+      title: body.title || req.query?.title || '',
       body: body.body || body.content || '',
-      appName: body.appName || body.app || body.bank || '',
-      packageName: body.packageName || body.package || '',
-      paymentId: body.paymentId || body.payment_id || '',
-      ref: body.ref || body.orderId || '',
+      appName: body.appName || body.app || body.bank || req.query?.appName || '',
+      packageName: body.packageName || body.package || req.query?.packageName || '',
+      paymentId: body.paymentId || body.payment_id || req.query?.paymentId || '',
+      ref: body.ref || body.orderId || req.query?.ref || '',
       sourceIp,
       dryRun: false
     });
