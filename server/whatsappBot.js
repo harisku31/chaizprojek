@@ -36,6 +36,8 @@ import {
   buildGroupWelcomeCaption
 } from './waGroupWelcome.js';
 import {
+  unwrapBaileysMessageContent,
+  isGroupStatusPostMessage,
   extractIncomingContextInfo,
   extractMessageUrlText,
   containsWhatsappGroupInviteLink,
@@ -333,30 +335,7 @@ function getPaymentImageMedia(cfg = paymentConfig) {
 }
 
 function extractIncomingMessageText(msg) {
-  let inner = msg?.message;
-  for (let depth = 0; depth < 8 && inner && typeof inner === 'object'; depth++) {
-    if (inner.ephemeralMessage?.message) {
-      inner = inner.ephemeralMessage.message;
-    } else if (inner.viewOnceMessage?.message) {
-      inner = inner.viewOnceMessage.message;
-    } else if (inner.viewOnceMessageV2?.message) {
-      inner = inner.viewOnceMessageV2.message;
-    } else if (inner.viewOnceMessageV2Extension?.message) {
-      inner = inner.viewOnceMessageV2Extension.message;
-    } else if (inner.documentWithCaptionMessage?.message) {
-      inner = inner.documentWithCaptionMessage.message;
-    } else if (inner.deviceSentMessage?.message) {
-      inner = inner.deviceSentMessage.message;
-    } else if (inner.botInvokeMessage?.message) {
-      inner = inner.botInvokeMessage.message;
-    } else if (inner.associatedChildMessage?.message) {
-      inner = inner.associatedChildMessage.message;
-    } else if (inner.editedMessage?.message?.protocolMessage?.editedMessage) {
-      inner = inner.editedMessage.message.protocolMessage.editedMessage;
-    } else {
-      break;
-    }
-  }
+  const inner = unwrapBaileysMessageContent(msg?.message);
   if (!inner || typeof inner !== 'object') return '';
 
   const candidate =
@@ -590,9 +569,10 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null,
         }
       }
 
+      const isGroupStatus = isGroup && isGroupStatusPostMessage(msg);
       logBotRuntime(
         'INFO',
-        `💬 [WA BOT IN]: [${upsertType}] ${isGroup ? 'GRUP' : isSelfChat ? 'SELF' : 'DM'} | fromMe=${Boolean(msg?.key?.fromMe)} | ${remoteJid.slice(0, 26)} | "${(incomingText || (incomingMediaMeta ? `[${incomingMediaMeta.kind}]` : '')).slice(0, 60)}"`
+        `💬 [WA BOT IN]: [${upsertType}] ${isGroupStatus ? 'STATUS-GRUP' : isGroup ? 'GRUP' : isSelfChat ? 'SELF' : 'DM'} | fromMe=${Boolean(msg?.key?.fromMe)} | ${remoteJid.slice(0, 26)} | "${(incomingText || (incomingMediaMeta ? `[${incomingMediaMeta.kind}]` : '')).slice(0, 60)}"`
       );
 
       if (msg?.pushName) {

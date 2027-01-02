@@ -51,14 +51,22 @@ function identitiesIntersect(setA, setB) {
 }
 
 /**
- * Mengurai wrapper pesan Baileys (ephemeralMessage, viewOnceMessage*, editedMessage, dll.)
- * lalu mengekstrak contextInfo (stanzaId, participant, mentionedJid) beserta URL preview.
+ * Mengurai wrapper pesan Baileys (ephemeralMessage, viewOnceMessage*, groupStatusMessage*,
+ * deviceSentMessage, editedMessage, dll.) hingga ke konten pesan inti.
  */
 export function unwrapBaileysMessageContent(rawMessage) {
   let current = rawMessage;
   let depth = 0;
-  while (current && typeof current === 'object' && depth < 6) {
+  while (current && typeof current === 'object' && depth < 10) {
     depth += 1;
+    if (current.groupStatusMessageV2?.message) {
+      current = current.groupStatusMessageV2.message;
+      continue;
+    }
+    if (current.groupStatusMessage?.message) {
+      current = current.groupStatusMessage.message;
+      continue;
+    }
     if (current.ephemeralMessage?.message) {
       current = current.ephemeralMessage.message;
       continue;
@@ -83,17 +91,45 @@ export function unwrapBaileysMessageContent(rawMessage) {
       current = current.documentWithCaptionMessage.message;
       continue;
     }
-    if (current.editedMessage?.message) {
-      current = current.editedMessage.message;
+    if (current.botInvokeMessage?.message) {
+      current = current.botInvokeMessage.message;
       continue;
     }
     if (current.associatedChildMessage?.message) {
       current = current.associatedChildMessage.message;
       continue;
     }
+    if (current.pollCreationOptionImageMessage?.message) {
+      current = current.pollCreationOptionImageMessage.message;
+      continue;
+    }
+    if (current.audioStickerMessage?.message) {
+      current = current.audioStickerMessage.message;
+      continue;
+    }
+    if (current.editedMessage?.message?.protocolMessage?.editedMessage) {
+      current = current.editedMessage.message.protocolMessage.editedMessage;
+      continue;
+    }
+    if (current.editedMessage?.message) {
+      current = current.editedMessage.message;
+      continue;
+    }
     break;
   }
   return current || null;
+}
+
+/**
+ * Mengecek apakah pesan merupakan postingan Status / Story Grup WhatsApp.
+ */
+export function isGroupStatusPostMessage(msg) {
+  return Boolean(
+    msg?.isGroupStatus === true ||
+      msg?.statusKind === 'group' ||
+      msg?.message?.groupStatusMessageV2?.message ||
+      msg?.message?.groupStatusMessage?.message
+  );
 }
 
 export function extractIncomingContextInfo(msg) {
