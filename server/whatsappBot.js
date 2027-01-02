@@ -42,6 +42,11 @@ import {
   buildQuotedDeleteKey,
   resolveKickTargets
 } from './waGroupModeration.js';
+import {
+  rememberRecentVideoMessage,
+  resolveVideoAudioTarget,
+  downloadAndConvertWaVideoToMp3
+} from './waMediaConverter.js';
 import { findMatchingProductsInText } from '../src/utils/waAiConfig.js';
 import { getAllProductsFromDb } from './db.js';
 import { mergeProductsWithCatalog } from '../src/utils/productCatalogCore.js';
@@ -352,6 +357,7 @@ function extractIncomingMessageText(msg) {
     inner.extendedTextMessage?.text ||
     inner.imageMessage?.caption ||
     inner.videoMessage?.caption ||
+    inner.documentMessage?.caption ||
     inner.buttonsResponseMessage?.selectedDisplayText ||
     inner.templateButtonReplyMessage?.selectedDisplayText ||
     inner.listResponseMessage?.title ||
@@ -424,9 +430,10 @@ function buildAiRuntimeBridge(targetSock = waSock) {
   };
 }
 
-export async function handleIncomingWaMessages(upsert = {}, sockOverride = null) {
+export async function handleIncomingWaMessages(upsert = {}, sockOverride = null, hooks = {}) {
   const targetSock = sockOverride || waSock;
   if (!targetSock) return [];
+  const downloadMediaFn = typeof hooks?.downloadMediaFn === 'function' ? hooks.downloadMediaFn : undefined;
   const upsertType = String(upsert?.type || 'notify');
   // Izinkan 'notify' (real-time) dan 'append' (pesan terbaru yang tertunda saat reconnect/sleep)
   if (upsertType !== 'notify' && upsertType !== 'append') return [];
@@ -476,6 +483,19 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
       if (msgTs > 0 && nowSec - msgTs > 1200) {
         logBotRuntime('INFO', `⏭️ [WA SKIP STALE]: ${remoteJid} age=${nowSec - msgTs}s type=${upsertType}`);
         continue;
+      }
+
+      if (msg?.message && !msg?.messageStubType) {
+        rememberRecentVideoMessage({
+          remoteJid,
+          senderCandidates: [
+            msg?.key?.participant,
+            msg?.key?.participantAlt,
+            msg?.key?.remoteJidAlt,
+            remoteJid
+          ],
+          msg
+        });
       }
 
       const incomingText = extractIncomingMessageText(msg);
@@ -571,6 +591,30 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
         });
         if (modResult?.handled) {
           replies.push(modResult);
+          continue;
+        }
+      }
+
+      // 0c. Konversi Video -> Audio MP3 320kbps (.audio via caption, reply, atau pesan lanjutan)
+      const videoAudioReq = resolveVideoAudioTarget({
+        msg,
+        remoteJid,
+        senderCandidates: [participantRaw, participantAlt, resolvedPhoneJid, remoteAlt, remoteJid],
+        incomingText
+      });
+      if (videoAudioReq) {
+        const vaResult = await handleVideoToAudioMessage({
+          sock: targetSock,
+          msg,
+          msgId,
+          remoteJid,
+          isGroup,
+          resolvedPhoneJid,
+          videoAudioReq,
+          downloadMediaFn
+        });
+        if (vaResult?.handled) {
+          replies.push(vaResult);
           continue;
         }
       }
@@ -975,6 +1019,109 @@ async function handleGroupModerationMessage({
   }
 
   return null;
+}
+
+async function handleVideoToAudioMessage({
+  sock,
+  msg,
+  msgId,
+  remoteJid,
+  isGroup,
+  resolvedPhoneJid,
+  videoAudioReq,
+  downloadMediaFn
+}) {
+  if (msgId) rememberBoundedId(processedIncomingMsgIds, msgId);
+
+  if (videoAudioReq.source === 'missing_video' || !videoAudioReq.targetMsg) {
+    await sendModerationGroupReply(
+      sock,
+      remoteJid,
+      {
+        text: '🎥 Kirim video dengan caption *.audio*, atau reply video yang ingin diubah menjadi MP3 320kbps.'
+      },
+      { quoted: msg }
+    );
+    return { handled: true, remoteJid, isGroup, action: 'video_to_audio_missing' };
+  }
+
+  try {
+    const converted = await downloadAndConvertWaVideoToMp3({
+      sock,
+      targetMsg: videoAudioReq.targetMsg,
+      meta: videoAudioReq.meta,
+      logger: WA_LOGGER,
+      ...(downloadMediaFn ? { downloadMediaFn } : {})
+    });
+
+    await sendModerationGroupReply(
+      sock,
+      remoteJid,
+      {
+        audio: converted.mp3Buffer,
+        mimetype: 'audio/mpeg',
+        ptt: false,
+        ...(converted.durationSeconds > 0 ? { seconds: converted.durationSeconds } : {})
+      },
+      { quoted: msg }
+    );
+
+    const nowIso = new Date().toISOString();
+    const senderDigits = String(resolvedPhoneJid || (!isGroup ? remoteJid : msg?.key?.participant || ''))
+      .split(':')[0]
+      .split('@')[0]
+      .replace(/\D/g, '');
+    const senderNorm = normalizeIndonesianWaPhone(senderDigits);
+    const displayTarget = isGroup
+      ? `Grup (${String(remoteJid || '').split('@')[0].slice(-6)})`
+      : senderNorm.isValid
+      ? senderNorm.display08
+      : senderDigits || String(remoteJid || '').split('@')[0];
+
+    const logEntry = {
+      id: `va_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      orderId: 'MOD-MP3',
+      customerName: String(msg?.pushName || '').trim() || (isGroup ? 'Grup WhatsApp' : 'Chat Pribadi WA'),
+      phone: displayTarget,
+      cleanPhone: senderNorm.isValid ? senderNorm.intl62 : senderDigits,
+      message: `Konversi Video -> MP3 320kbps (${converted.durationSeconds || '?'}s)`,
+      triggerSource: 'media_video_to_mp3',
+      hasReceiptImage: false,
+      status: 'sent',
+      createdAt: nowIso,
+      sentAt: nowIso,
+      error: ''
+    };
+    botState.sentCount = (Number(botState.sentCount) || 0) + 1;
+    recentOutboxLogs = sanitizeOutboxForState([logEntry, ...recentOutboxLogs]);
+    fbRequest(`${WA_OUTBOX_PATH}/${logEntry.id}`, 'PUT', logEntry).catch(() => {});
+    syncStateToCloudAndSocket().catch(() => {});
+
+    logBotRuntime(
+      'INFO',
+      `🎵 [WA VIDEO->MP3]: Berhasil konversi video -> MP3 320kbps (${Math.round(converted.outputBytes / 1024)} KB, ${converted.durationSeconds}s) via ${videoAudioReq.source}`
+    );
+    return {
+      handled: true,
+      remoteJid,
+      isGroup,
+      action: 'video_to_mp3_320',
+      source: videoAudioReq.source,
+      durationSeconds: converted.durationSeconds,
+      outputBytes: converted.outputBytes,
+      logId: logEntry.id
+    };
+  } catch (err) {
+    logBotRuntime('WARN', `🎵 [WA VIDEO->MP3 ERROR]: ${err?.code || err?.message || err}`);
+    const errText =
+      err?.code === 'VIDEO_TOO_LARGE'
+        ? '⚠️ Ukuran video terlalu besar (maksimal 64 MB).'
+        : err?.code === 'NO_AUDIO_TRACK'
+        ? '⚠️ Video ini tidak memiliki audio/suara, tidak dapat diubah ke MP3.'
+        : '⚠️ Gagal mengubah video ke MP3 320kbps. Coba kirim ulang videonya dengan caption *.audio*.';
+    await sendModerationGroupReply(sock, remoteJid, { text: errText }, { quoted: msg }).catch(() => {});
+    return { handled: true, remoteJid, isGroup, action: 'video_to_mp3_error', error: err?.code || err?.message };
+  }
 }
 
 /**
