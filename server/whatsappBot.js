@@ -866,9 +866,6 @@ async function handleGroupModerationMessage({
 
     try {
       await sock.sendMessage(remoteJid, { delete: quotedDeleteKey });
-      await sendModerationGroupReply(sock, remoteJid, {
-        text: '🗑️ Pesan telah dihapus oleh Admin.'
-      });
       const logId = recordGroupModerationOutbox({
         triggerSource: 'group_mod_delete',
         remoteJid,
