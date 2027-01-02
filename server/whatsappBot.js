@@ -33,6 +33,15 @@ import {
   generateGroupWelcomeAiMessage,
   buildGroupWelcomeCaption
 } from './waGroupWelcome.js';
+import {
+  extractIncomingContextInfo,
+  extractMessageUrlText,
+  containsWhatsappGroupInviteLink,
+  parseGroupModerationCommand,
+  inspectGroupModerationPermissions,
+  buildQuotedDeleteKey,
+  resolveKickTargets
+} from './waGroupModeration.js';
 import { findMatchingProductsInText } from '../src/utils/waAiConfig.js';
 import { getAllProductsFromDb } from './db.js';
 import { mergeProductsWithCatalog } from '../src/utils/productCatalogCore.js';
@@ -545,6 +554,27 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
       }
 
       const senderDmJid = isGroup ? resolvedPhoneJid || participantRaw : resolvedPhoneJid || remoteJid;
+
+      // 0. Moderasi Grup WA (Auto-Delete Link Grup WA, perintah Admin "kick" via tag/reply, "hapus" via reply)
+      if (isGroup) {
+        const modResult = await handleGroupModerationMessage({
+          sock: targetSock,
+          msg,
+          msgId,
+          remoteJid,
+          incomingText,
+          participantRaw,
+          participantAlt,
+          resolvedPhoneJid,
+          botDigits,
+          botLidUser
+        });
+        if (modResult?.handled) {
+          replies.push(modResult);
+          continue;
+        }
+      }
+
       const inActiveAiCheckout = hasActiveAiCheckoutSession(
         isGroup ? remoteJid : senderDmJid,
         senderDmJid,
@@ -629,11 +659,7 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
       // 2. Gemini AI Service Bot (Selalu Aktif Model Lite + Token Konfigurasi)
       if (aiCfg.enabled) {
         if (msgId) rememberBoundedId(processedIncomingMsgIds, msgId);
-        const ctxInfo =
-          msg?.message?.extendedTextMessage?.contextInfo ||
-          msg?.message?.deviceSentMessage?.message?.extendedTextMessage?.contextInfo ||
-          msg?.message?.imageMessage?.contextInfo ||
-          null;
+        const ctxInfo = extractIncomingContextInfo(msg);
         const isReplyToBot = Boolean(ctxInfo?.stanzaId && botSentMessageIds.has(ctxInfo.stanzaId));
         const isMentioningBot = Boolean(
           botDigits &&
@@ -666,6 +692,292 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
     }
   }
   return replies;
+}
+
+async function sendModerationGroupReply(targetSock, remoteJid, payload, options = {}) {
+  const sentRes = await targetSock.sendMessage(remoteJid, payload, options);
+  if (sentRes?.key?.id) {
+    rememberBoundedId(botSentMessageIds, sentRes.key.id);
+    rememberMessageForRetry(sentRes.key, sentRes.message);
+  }
+  return sentRes;
+}
+
+function recordGroupModerationOutbox({ triggerSource, remoteJid, senderName = 'Admin Grup', summary = '' }) {
+  const nowIso = new Date().toISOString();
+  const groupShort = String(remoteJid || '').split('@')[0].slice(-6);
+  const logEntry = {
+    id: `mod_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    orderId: triggerSource === 'group_antilink' ? 'MOD-LINK' : triggerSource === 'group_mod_kick' ? 'MOD-KICK' : 'MOD-DEL',
+    customerName: String(senderName || 'Grup WhatsApp').trim(),
+    phone: `Grup (${groupShort})`,
+    cleanPhone: '',
+    message: String(summary || triggerSource).trim(),
+    triggerSource,
+    hasReceiptImage: false,
+    status: 'sent',
+    createdAt: nowIso,
+    sentAt: nowIso,
+    error: ''
+  };
+  botState.sentCount = (Number(botState.sentCount) || 0) + 1;
+  recentOutboxLogs = sanitizeOutboxForState([logEntry, ...recentOutboxLogs]);
+  fbRequest(`${WA_OUTBOX_PATH}/${logEntry.id}`, 'PUT', logEntry).catch(() => {});
+  syncStateToCloudAndSocket().catch(() => {});
+  return logEntry.id;
+}
+
+async function handleGroupModerationMessage({
+  sock,
+  msg,
+  msgId,
+  remoteJid,
+  incomingText,
+  participantRaw,
+  participantAlt,
+  resolvedPhoneJid,
+  botDigits,
+  botLidUser
+}) {
+  const ctxInfo = extractIncomingContextInfo(msg);
+  const urlCheckText = extractMessageUrlText(msg, incomingText);
+  const senderCandidates = [participantRaw, participantAlt, resolvedPhoneJid].filter(Boolean);
+  const botCandidates = [
+    botDigits,
+    botLidUser,
+    sock?.user?.id,
+    sock?.user?.lid,
+    sock?.authState?.creds?.me?.id,
+    sock?.authState?.creds?.me?.lid
+  ].filter(Boolean);
+  const ownerCandidates = [
+    '6281809730331',
+    '081809730331',
+    '176317249105980',
+    process.env.WA_OWNER_PHONE,
+    botDigits
+  ].filter(Boolean);
+
+  const modDone = (action, extra = {}) => ({ handled: true, remoteJid, isGroup: true, action, ...extra });
+
+  // 0a. Auto-Delete pesan link grup/channel WhatsApp (hapus untuk semua orang)
+  if (containsWhatsappGroupInviteLink(urlCheckText)) {
+    if (msgId) rememberBoundedId(processedIncomingMsgIds, msgId);
+    const isFromConnectedAccount = Boolean(msg?.key?.fromMe);
+    const offenderMentionJid = participantRaw || resolvedPhoneJid || '';
+    const offenderUser = offenderMentionJid.split(':')[0].split('@')[0];
+    const offendDeleteKey = {
+      remoteJid,
+      fromMe: isFromConnectedAccount,
+      id: msgId || msg?.key?.id,
+      ...(!isFromConnectedAccount && (participantRaw || resolvedPhoneJid)
+        ? { participant: participantRaw || resolvedPhoneJid }
+        : {})
+    };
+
+    const perms = await inspectGroupModerationPermissions({
+      sock,
+      groupJid: remoteJid,
+      senderCandidates,
+      fromMe: isFromConnectedAccount,
+      botCandidates,
+      ownerCandidates
+    });
+
+    if (!isFromConnectedAccount && perms.botFoundInGroup && !perms.isBotGroupAdmin) {
+      await sendModerationGroupReply(sock, remoteJid, {
+        text: offenderUser
+          ? `⚠️ @${offenderUser} Link grup WhatsApp dilarang, tetapi Bot belum dijadikan Admin Grup untuk menghapus pesan ini.`
+          : '⚠️ Link grup WhatsApp dilarang, tetapi Bot belum dijadikan Admin Grup untuk menghapus pesan ini.',
+        ...(offenderMentionJid ? { mentions: [offenderMentionJid] } : {})
+      });
+      logBotRuntime('WARN', `🚫 [WA MOD ANTILINK]: Bot bukan admin di ${remoteJid.slice(0, 20)}, gagal hapus link`);
+      return modDone('group_antilink_no_admin');
+    }
+
+    try {
+      await sock.sendMessage(remoteJid, { delete: offendDeleteKey });
+      await sendModerationGroupReply(sock, remoteJid, {
+        text: offenderUser
+          ? `🚫 @${offenderUser} Link grup WhatsApp tidak diizinkan. Pesan telah dihapus otomatis untuk semua orang.`
+          : '🚫 Link grup WhatsApp tidak diizinkan. Pesan telah dihapus otomatis untuk semua orang.',
+        ...(offenderMentionJid ? { mentions: [offenderMentionJid] } : {})
+      });
+      const logId = recordGroupModerationOutbox({
+        triggerSource: 'group_antilink',
+        remoteJid,
+        senderName: msg?.pushName || offenderUser || 'Member Grup',
+        summary: `Auto-Hapus Link Grup WA oleh @${offenderUser || 'member'}`
+      });
+      logBotRuntime('INFO', `🛡️ [WA MOD ANTILINK]: Dihapus link WA dari @${offenderUser || '?'} di ${remoteJid.slice(0, 20)}`);
+      return modDone('group_antilink', { logId });
+    } catch (err) {
+      logBotRuntime('WARN', `🚫 [WA MOD ANTILINK ERROR]: ${err?.message || err}`);
+      await sendModerationGroupReply(sock, remoteJid, {
+        text: '⚠️ Gagal menghapus pesan link grup WhatsApp. Pastikan Bot sudah menjadi Admin Grup.'
+      }).catch(() => {});
+      return modDone('group_antilink_error');
+    }
+  }
+
+  // 0b. Perintah Admin: "hapus" (reply pesan) atau "kick" (tag @member / reply pesan)
+  const modCmd = parseGroupModerationCommand(incomingText, ctxInfo);
+  if (!modCmd) return null;
+
+  if (msgId) rememberBoundedId(processedIncomingMsgIds, msgId);
+  const perms = await inspectGroupModerationPermissions({
+    sock,
+    groupJid: remoteJid,
+    senderCandidates,
+    fromMe: Boolean(msg?.key?.fromMe),
+    botCandidates,
+    ownerCandidates
+  });
+
+  if (!perms.authorized) {
+    await sendModerationGroupReply(
+      sock,
+      remoteJid,
+      { text: '❌ Perintah moderasi grup hanya bisa digunakan oleh Admin.' },
+      { quoted: msg }
+    );
+    logBotRuntime('INFO', `🔒 [WA MOD DENIED]: ${modCmd.type} ditolak (bukan admin) di ${remoteJid.slice(0, 20)}`);
+    return modDone('group_mod_denied');
+  }
+
+  if (modCmd.type === 'delete') {
+    const quotedDeleteKey = buildQuotedDeleteKey({
+      groupJid: remoteJid,
+      ctxInfo,
+      botCandidates,
+      botSentMessageIds
+    });
+    if (!quotedDeleteKey) return null;
+
+    if (!quotedDeleteKey.fromMe && perms.botFoundInGroup && !perms.isBotGroupAdmin) {
+      await sendModerationGroupReply(
+        sock,
+        remoteJid,
+        { text: '⚠️ Gagal menghapus pesan member: Bot belum dijadikan Admin Grup.' },
+        { quoted: msg }
+      );
+      return modDone('group_delete_no_admin');
+    }
+
+    try {
+      await sock.sendMessage(remoteJid, { delete: quotedDeleteKey });
+      await sendModerationGroupReply(sock, remoteJid, {
+        text: '🗑️ Pesan telah dihapus oleh Admin.'
+      });
+      const logId = recordGroupModerationOutbox({
+        triggerSource: 'group_mod_delete',
+        remoteJid,
+        senderName: msg?.pushName || 'Admin Grup',
+        summary: `Pesan dihapus oleh Admin (${quotedDeleteKey.id})`
+      });
+      logBotRuntime('INFO', `🗑️ [WA MOD DELETE]: Pesan ${quotedDeleteKey.id} dihapus oleh Admin di ${remoteJid.slice(0, 20)}`);
+      return modDone('group_mod_delete', { deletedMessageId: quotedDeleteKey.id, logId });
+    } catch (err) {
+      logBotRuntime('WARN', `🗑️ [WA MOD DELETE ERROR]: ${err?.message || err}`);
+      await sendModerationGroupReply(
+        sock,
+        remoteJid,
+        { text: '⚠️ Gagal menghapus pesan. Pastikan Bot adalah Admin Grup.' },
+        { quoted: msg }
+      ).catch(() => {});
+      return modDone('group_delete_error');
+    }
+  }
+
+  if (modCmd.type === 'kick') {
+    const { targets, skippedProtected } = resolveKickTargets({
+      ctxInfo,
+      participants: perms.participants,
+      botCandidates,
+      senderCandidates
+    });
+
+    if (targets.length === 0) {
+      const replyMsg = skippedProtected.some((s) => s.reason === 'superadmin')
+        ? '⚠️ Pembuat (Superadmin) grup tidak dapat di-kick.'
+        : skippedProtected.some((s) => s.reason === 'bot_self')
+        ? '⚠️ Bot tidak bisa meng-kick dirinya sendiri.'
+        : skippedProtected.some((s) => s.reason === 'sender_self')
+        ? '⚠️ Anda tidak bisa meng-kick diri sendiri.'
+        : '⚠️ Tag @member atau reply pesan member yang ingin di-kick.';
+      await sendModerationGroupReply(sock, remoteJid, { text: replyMsg }, { quoted: msg });
+      return modDone('group_kick_no_target');
+    }
+
+    if (perms.botFoundInGroup && !perms.isBotGroupAdmin) {
+      await sendModerationGroupReply(
+        sock,
+        remoteJid,
+        { text: '⚠️ Gagal kick member: Bot belum dijadikan Admin Grup.' },
+        { quoted: msg }
+      );
+      return modDone('group_kick_no_admin');
+    }
+
+    try {
+      const kickRes = await sock.groupParticipantsUpdate(remoteJid, targets, 'remove');
+      const resultList = Array.isArray(kickRes) ? kickRes : [];
+      const failedItems = resultList.filter((item) => item?.status && String(item.status) !== '200');
+      const succeededItems = resultList.filter((item) => !item?.status || String(item.status) === '200');
+
+      if (resultList.length > 0 && succeededItems.length === 0) {
+        const isPermErr = failedItems.some((item) => {
+          const code = String(item?.status || '');
+          return code === '401' || code === '403';
+        });
+        await sendModerationGroupReply(
+          sock,
+          remoteJid,
+          {
+            text: isPermErr
+              ? '⚠️ Gagal kick member: Bot harus menjadi Admin Grup.'
+              : `⚠️ Gagal kick member (${failedItems.map((i) => i.status).join(', ')}).`
+          },
+          { quoted: msg }
+        );
+        return modDone('group_kick_failed');
+      }
+
+      const kickedJids = (
+        succeededItems.length > 0
+          ? succeededItems.map((item) => String(item?.jid || '').trim()).filter(Boolean)
+          : targets
+      );
+      const effectiveKicked = kickedJids.length > 0 ? kickedJids : targets;
+      const mentionTags = effectiveKicked
+        .map((j) => `@${String(j).split(':')[0].split('@')[0]}`)
+        .join(', ');
+
+      await sendModerationGroupReply(sock, remoteJid, {
+        text: `👢 Member ${mentionTags} telah dikeluarkan (kick) dari grup oleh Admin.`,
+        mentions: effectiveKicked
+      });
+      const logId = recordGroupModerationOutbox({
+        triggerSource: 'group_mod_kick',
+        remoteJid,
+        senderName: msg?.pushName || 'Admin Grup',
+        summary: `Kick ${mentionTags} oleh Admin`
+      });
+      logBotRuntime('INFO', `👢 [WA MOD KICK]: ${mentionTags} dikeluarkan oleh Admin di ${remoteJid.slice(0, 20)}`);
+      return modDone('group_mod_kick', { kickedJids: effectiveKicked, logId });
+    } catch (err) {
+      logBotRuntime('WARN', `👢 [WA MOD KICK ERROR]: ${err?.message || err}`);
+      await sendModerationGroupReply(
+        sock,
+        remoteJid,
+        { text: '⚠️ Gagal meng-kick member. Pastikan Bot adalah Admin Grup & target masih berada di grup.' },
+        { quoted: msg }
+      ).catch(() => {});
+      return modDone('group_kick_error');
+    }
+  }
+
+  return null;
 }
 
 /**
