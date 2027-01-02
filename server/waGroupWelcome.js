@@ -106,8 +106,8 @@ function formatReadableWaPhone(rawDigits = '') {
 /**
  * Bangun markup SVG banner penyambutan member grup:
  * - Paling atas: Foto Profil + Nama Grup
- * - Tengah: Lingkaran bulat khusus Foto Profil member baru
- * - Bawah foto: Nama Profil WA -> Nomor Telepon -> ID WhatsApp
+ * - Kiri: Lingkaran bulat khusus Foto Profil member baru
+ * - Kanan: Nama Profil WA -> Nomor Telepon (tanpa label teks) -> ID WhatsApp
  */
 export function buildGroupWelcomeBannerSvg({
   groupName = 'Grup ChaizStore',
@@ -118,8 +118,8 @@ export function buildGroupWelcomeBannerSvg({
   memberAvatarDataUrl = ''
 } = {}) {
   const safeGroupName = clipText(groupName || 'Grup WhatsApp', 34);
-  const safeMemberName = clipText(memberName || 'Member Baru', 28);
-  const safePhone = clipText(memberPhone || 'Privasi Tersembunyi', 28);
+  const safeMemberName = clipText(memberName || 'Member Baru', 26);
+  const safePhone = clipText(memberPhone || '-', 28);
   const safeId = clipText(memberId || '-', 42);
 
   const finalGroupImg =
@@ -130,18 +130,18 @@ export function buildGroupWelcomeBannerSvg({
     memberAvatarDataUrl ||
     buildFallbackAvatarDataUrl(safeMemberName, '#06b6d4', '#10b981');
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="780" viewBox="0 0 1200 780">
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620">
   <defs>
     <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#050914"/>
       <stop offset="55%" stop-color="#0b1326"/>
       <stop offset="100%" stop-color="#091a24"/>
     </linearGradient>
-    <radialGradient id="glowLeft" cx="15%" cy="18%" r="55%">
+    <radialGradient id="glowLeft" cx="18%" cy="48%" r="52%">
       <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.22"/>
       <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="glowRight" cx="86%" cy="84%" r="55%">
+    <radialGradient id="glowRight" cx="86%" cy="82%" r="52%">
       <stop offset="0%" stop-color="#10b981" stop-opacity="0.22"/>
       <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
     </radialGradient>
@@ -151,55 +151,53 @@ export function buildGroupWelcomeBannerSvg({
       <stop offset="100%" stop-color="#a855f7"/>
     </linearGradient>
     <clipPath id="groupAvatarClip">
-      <circle cx="144" cy="116" r="34"/>
+      <circle cx="138" cy="109" r="34"/>
     </clipPath>
     <clipPath id="memberAvatarClip">
-      <circle cx="600" cy="296" r="98"/>
+      <circle cx="238" cy="342" r="110"/>
     </clipPath>
   </defs>
 
-  <rect width="1200" height="780" fill="url(#bgGrad)"/>
-  <rect width="1200" height="780" fill="url(#glowLeft)"/>
-  <rect width="1200" height="780" fill="url(#glowRight)"/>
+  <rect width="1200" height="620" fill="url(#bgGrad)"/>
+  <rect width="1200" height="620" fill="url(#glowLeft)"/>
+  <rect width="1200" height="620" fill="url(#glowRight)"/>
 
   <!-- Main Card -->
-  <rect x="44" y="38" width="1112" height="704" rx="30" fill="#0b1222" fill-opacity="0.92" stroke="#334155" stroke-width="2"/>
+  <rect x="44" y="34" width="1112" height="552" rx="30" fill="#0b1222" fill-opacity="0.92" stroke="#334155" stroke-width="2"/>
 
   <!-- Top Header: Group Avatar + Group Name -->
-  <rect x="82" y="64" width="1036" height="104" rx="24" fill="#111c33" stroke="#1e3a5f" stroke-width="2"/>
-  <circle cx="144" cy="116" r="38" fill="#0f172a" stroke="#38bdf8" stroke-width="2.5"/>
-  <image href="${escapeXml(finalGroupImg)}" x="110" y="82" width="68" height="68" preserveAspectRatio="xMidYMid slice" clip-path="url(#groupAvatarClip)"/>
+  <rect x="82" y="58" width="1036" height="102" rx="24" fill="#111c33" stroke="#1e3a5f" stroke-width="2"/>
+  <circle cx="138" cy="109" r="38" fill="#0f172a" stroke="#38bdf8" stroke-width="2.5"/>
+  <image href="${escapeXml(finalGroupImg)}" x="104" y="75" width="68" height="68" preserveAspectRatio="xMidYMid slice" clip-path="url(#groupAvatarClip)"/>
 
-  <text x="200" y="99" font-family="'Segoe UI', Arial, sans-serif" font-size="13" font-weight="800" letter-spacing="1.6" fill="#38bdf8">PROFIL &amp; NAMA GRUP WHATSAPP</text>
-  <text x="200" y="136" font-family="'Segoe UI', Arial, sans-serif" font-size="27" font-weight="800" fill="#ffffff">${escapeXml(safeGroupName)}</text>
+  <text x="194" y="92" font-family="'Segoe UI', Arial, sans-serif" font-size="13" font-weight="800" letter-spacing="1.6" fill="#38bdf8">PROFIL &amp; NAMA GRUP WHATSAPP</text>
+  <text x="194" y="129" font-family="'Segoe UI', Arial, sans-serif" font-size="27" font-weight="800" fill="#ffffff">${escapeXml(safeGroupName)}</text>
 
-  <rect x="838" y="92" width="252" height="46" rx="23" fill="#064e3b" stroke="#10b981" stroke-width="1.8"/>
-  <text x="964" y="121" text-anchor="middle" font-family="'Segoe UI', Arial, sans-serif" font-size="14" font-weight="800" letter-spacing="0.8" fill="#a7f3d0">SELAMAT DATANG MEMBER</text>
+  <rect x="840" y="86" width="252" height="46" rx="23" fill="#064e3b" stroke="#10b981" stroke-width="1.8"/>
+  <text x="966" y="115" text-anchor="middle" font-family="'Segoe UI', Arial, sans-serif" font-size="14" font-weight="800" letter-spacing="0.8" fill="#a7f3d0">SELAMAT DATANG MEMBER</text>
 
-  <!-- Center Circular Member Photo Ring -->
-  <circle cx="600" cy="296" r="118" fill="#38bdf8" fill-opacity="0.08"/>
-  <circle cx="600" cy="296" r="108" fill="#070d1b" stroke="url(#ringGrad)" stroke-width="7"/>
-  <image href="${escapeXml(finalMemberImg)}" x="502" y="198" width="196" height="196" preserveAspectRatio="xMidYMid slice" clip-path="url(#memberAvatarClip)"/>
+  <!-- Left: Circular Member Photo Ring -->
+  <circle cx="238" cy="342" r="132" fill="#38bdf8" fill-opacity="0.08"/>
+  <circle cx="238" cy="342" r="120" fill="#070d1b" stroke="url(#ringGrad)" stroke-width="7"/>
+  <image href="${escapeXml(finalMemberImg)}" x="128" y="232" width="220" height="220" preserveAspectRatio="xMidYMid slice" clip-path="url(#memberAvatarClip)"/>
 
-  <!-- 1. Member WhatsApp Profile Name -->
-  <text x="600" y="440" text-anchor="middle" font-family="'Segoe UI', Arial, sans-serif" font-size="13" font-weight="800" letter-spacing="1.8" fill="#94a3b8">NAMA PROFIL WHATSAPP</text>
-  <text x="600" y="486" text-anchor="middle" font-family="'Segoe UI', Arial, sans-serif" font-size="38" font-weight="800" fill="#ffffff">${escapeXml(safeMemberName)}</text>
+  <!-- Right Column: Name -> Phone Number Only -> ID -->
+  <text x="414" y="236" font-family="'Segoe UI', Arial, sans-serif" font-size="13" font-weight="800" letter-spacing="1.8" fill="#94a3b8">NAMA PROFIL WHATSAPP</text>
+  <text x="414" y="290" font-family="'Segoe UI', Arial, sans-serif" font-size="42" font-weight="800" fill="#ffffff">${escapeXml(safeMemberName)}</text>
 
-  <!-- 2. Member Phone Number -->
-  <rect x="230" y="514" width="740" height="58" rx="16" fill="#0f1d35" stroke="#1e40af" stroke-width="1.6"/>
-  <text x="600" y="551" text-anchor="middle" font-family="'Segoe UI', Arial, sans-serif" font-size="22" font-weight="700" fill="#ffffff">
-    <tspan fill="#38bdf8">No. Telepon: </tspan>${escapeXml(safePhone)}
-  </text>
+  <!-- Phone Number Only (no label text) -->
+  <rect x="410" y="322" width="684" height="62" rx="16" fill="#0f1d35" stroke="#1e40af" stroke-width="1.6"/>
+  <text x="440" y="362" font-family="'Segoe UI', Arial, sans-serif" font-size="25" font-weight="800" fill="#7dd3fc">${escapeXml(safePhone)}</text>
 
-  <!-- 3. Member WhatsApp ID -->
-  <rect x="230" y="586" width="740" height="56" rx="16" fill="#131b2e" stroke="#4c1d95" stroke-width="1.6"/>
-  <text x="600" y="621" text-anchor="middle" font-family="'Segoe UI', Arial, sans-serif" font-size="20" font-weight="700" fill="#e2e8f0">
-    <tspan fill="#c4b5fd">ID Member: </tspan>${escapeXml(safeId)}
+  <!-- Member WhatsApp ID -->
+  <rect x="410" y="400" width="684" height="58" rx="16" fill="#131b2e" stroke="#4c1d95" stroke-width="1.6"/>
+  <text x="440" y="437" font-family="'Segoe UI', Arial, sans-serif" font-size="20" font-weight="700" fill="#e2e8f0">
+    <tspan fill="#c4b5fd">ID: </tspan>${escapeXml(safeId)}
   </text>
 
   <!-- Footer -->
-  <rect x="210" y="670" width="780" height="44" rx="22" fill="#0f172a" stroke="#1e293b" stroke-width="1.4"/>
-  <text x="600" y="697" text-anchor="middle" font-family="'Segoe UI', Arial, sans-serif" font-size="14" font-weight="700" fill="#94a3b8">Bot + AI ChaizStore 24 Jam  •  Semoga betah &amp; silakan perkenalkan diri ya Kak ✨</text>
+  <rect x="82" y="514" width="1036" height="44" rx="22" fill="#0f172a" stroke="#1e293b" stroke-width="1.4"/>
+  <text x="600" y="541" text-anchor="middle" font-family="'Segoe UI', Arial, sans-serif" font-size="14" font-weight="700" fill="#94a3b8">Bot + AI ChaizStore 24 Jam  •  Semoga betah &amp; silakan perkenalkan diri ya Kak ✨</text>
 </svg>`;
 }
 
