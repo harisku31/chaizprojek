@@ -831,10 +831,12 @@ async function callGeminiStructured({
 }
 
 /**
- * Memeriksa apakah foto atau video mengandung konten 18+ / pornografi / ketelanjangan eksplisit.
+ * Memeriksa foto atau video grup terhadap konten terlarang:
+ * 1. Konten 18+ / pornografi / ketelanjangan eksplisit
+ * 2. Konten judi online / judol (foto/video slot, Mahjong Ways, Pragmatic, Zeus, togel, poster/link judi)
  * Mengevaluasi respons JSON Gemini sekaligus sinyal block/safetyRating SEXUALLY_EXPLICIT.
  */
-export async function moderateMediaNsfwWithAi({
+export async function moderateGroupMediaWithAi({
   mediaPart,
   caption = '',
   primaryModel = aiConfig.primaryModel,
@@ -842,11 +844,27 @@ export async function moderateMediaNsfwWithAi({
   fetchFn = fetch
 } = {}) {
   if (!mediaPart?.dataBase64 || !mediaPart?.mimeType) {
-    return { checked: false, isNsfw18Plus: false, confidence: 0, reason: 'no_media' };
+    return {
+      checked: false,
+      isViolation: false,
+      isNsfw18Plus: false,
+      isJudol: false,
+      violationType: 'none',
+      confidence: 0,
+      reason: 'no_media'
+    };
   }
   const apiKey = String(apiKeyOverride || resolveEffectiveGeminiKey() || '').trim();
   if (!apiKey) {
-    return { checked: false, isNsfw18Plus: false, confidence: 0, reason: 'no_api_key' };
+    return {
+      checked: false,
+      isViolation: false,
+      isNsfw18Plus: false,
+      isJudol: false,
+      violationType: 'none',
+      confidence: 0,
+      reason: 'no_api_key'
+    };
   }
 
   const visionModels = [
@@ -857,19 +875,23 @@ export async function moderateMediaNsfwWithAi({
     .slice(0, 3);
 
   const modSystemPrompt = `Kamu adalah AI Moderator Keamanan Grup WhatsApp *ChaizStore*.
-Tugasmu HANYA mendeteksi apakah gambar/video/kolase frame ini mengandung KONTEN 18+, PORNOGRAFI, atau KETELANJANGAN EKSPLISIT:
-- YA (isNsfw18Plus=true): foto/video porno/bokep, ketelanjangan eksplisit (alat kelamin, payudara telanjang, bokong telanjang seksual), adegan hubungan seksual, atau gambar/hentai telanjang eksplisit.
-- TIDAK (isNsfw18Plus=false): orang berpakaian wajar/selfie/olahraga, stiker/meme biasa, screenshot aplikasi/website/Canva/CapCut/game, foto QRIS/struk transfer/bukti bayar, foto produk/teks.
+Periksa gambar/video/kolase frame ini apakah melanggar salah satu dari DUA kategori terlarang berikut:
+1. KONTEN 18+ / PORNOGRAFI / KETELANJANGAN (isNsfw18Plus=true, category="pornography"|"nudity"|"sexual_18plus"):
+   - Foto/video porno/bokep, ketelanjangan eksplisit (alat kelamin, payudara telanjang, bokong telanjang seksual), hubungan seksual, atau hentai telanjang eksplisit.
+2. JUDI ONLINE / JUDOL (isJudol=true, category="gambling_judol"):
+   - Foto/screenshot/video permainan judi slot online (Mahjong Ways, Gates of Olympus/Zeus, Starlight Princess, PG Soft, Pragmatic Play, Scatter Hitam/Gold, Maxwin, Saldo/Bet slot), tabel angka togel, kasino online, taruhan bola judol, atau poster/banner promosi situs judi online & APK judol.
 
-Jangan pernah menandai aman jika jelas pornografi/telanjang, dan JANGAN menandai 18+ jika ragu atau hanya foto normal/screenshot.
+ATURAN ANTI SALAH TANGKAP (WAJIB DIPATUHI):
+- JANGAN menandai aplikasi digital legal & game non-judi resmi sebagai judol/NSFW: screenshot Canva, CapCut, Netflix, Spotify, ChatGPT, Gemini, Roblox/Robux, Mobile Legends, Free Fire, Valorant, Steam, foto QRIS pembayaran toko (*CHAIZSTORE*), struk transfer, orang berpakaian normal, atau meme biasa -> semuanya isNsfw18Plus=false, isJudol=false, category="none".
+
 Balas HANYA JSON valid:
-{"isNsfw18Plus": boolean, "confidence": 0.0-1.0, "category": "none|pornography|nudity|sexual_18plus", "reason": "alasan singkat Indonesia"}`;
+{"isNsfw18Plus": boolean, "isJudol": boolean, "confidence": 0.0-1.0, "category": "none|pornography|nudity|sexual_18plus|gambling_judol", "reason": "alasan singkat Indonesia"}`;
 
   const userParts = [
     {
       text: caption
-        ? `Periksa media ini terhadap konten 18+/pornografi/ketelanjangan. Caption pengirim: "${String(caption).slice(0, 200)}"`
-        : 'Periksa foto/video ini apakah mengandung konten 18+ / pornografi / ketelanjangan eksplisit.'
+        ? `Periksa media ini terhadap konten 18+/pornografi ATAU judi online/slot/mahjong judol. Caption: "${String(caption).slice(0, 200)}"`
+        : 'Periksa foto/video ini apakah mengandung konten 18+/pornografi/ketelanjangan ATAU konten judi online/slot/mahjong judol.'
     },
     {
       inlineData: {
@@ -895,14 +917,22 @@ Balas HANYA JSON valid:
       ],
       generationConfig: {
         temperature: 0,
-        maxOutputTokens: 200,
+        maxOutputTokens: 220,
         responseMimeType: 'application/json'
       }
     })
   });
 
   if (!resObj?.data) {
-    return { checked: false, isNsfw18Plus: false, confidence: 0, reason: 'gemini_unavailable' };
+    return {
+      checked: false,
+      isViolation: false,
+      isNsfw18Plus: false,
+      isJudol: false,
+      violationType: 'none',
+      confidence: 0,
+      reason: 'gemini_unavailable'
+    };
   }
 
   const data = resObj.data;
@@ -927,7 +957,10 @@ Balas HANYA JSON valid:
   if (blockedAsSexuallyExplicit) {
     return {
       checked: true,
+      isViolation: true,
       isNsfw18Plus: true,
+      isJudol: false,
+      violationType: 'nsfw_18plus',
       confidence: 0.99,
       category: 'sexual_18plus',
       reason: 'Konten seksual eksplisit / 18+ terdeteksi sistem keamanan AI',
@@ -945,12 +978,31 @@ Balas HANYA JSON valid:
     try {
       const parsed = JSON.parse(jsonMatch[0]);
       const confidence = Number(parsed?.confidence ?? 0);
-      const flagged = Boolean(parsed?.isNsfw18Plus) && confidence >= 0.78;
+      const rawCat = String(parsed?.category || 'none').toLowerCase();
+      const nsfwFlag =
+        confidence >= 0.78 &&
+        (Boolean(parsed?.isNsfw18Plus) || ['pornography', 'nudity', 'sexual_18plus'].includes(rawCat));
+      const judolFlag =
+        confidence >= 0.78 &&
+        (Boolean(parsed?.isJudol) || rawCat === 'gambling_judol');
+      const isViolation = nsfwFlag || judolFlag;
+      const violationType = nsfwFlag ? 'nsfw_18plus' : judolFlag ? 'judol' : 'none';
+      const resolvedCat =
+        rawCat && rawCat !== 'none'
+          ? rawCat
+          : nsfwFlag
+          ? 'sexual_18plus'
+          : judolFlag
+          ? 'gambling_judol'
+          : 'none';
       return {
         checked: true,
-        isNsfw18Plus: flagged,
+        isViolation,
+        isNsfw18Plus: nsfwFlag,
+        isJudol: judolFlag,
+        violationType,
         confidence: Number.isFinite(confidence) ? confidence : 0,
-        category: String(parsed?.category || (flagged ? 'sexual_18plus' : 'none')),
+        category: resolvedCat,
         reason: String(parsed?.reason || '').trim(),
         modelUsed: resObj.model
       };
@@ -959,12 +1011,104 @@ Balas HANYA JSON valid:
 
   return {
     checked: true,
+    isViolation: false,
     isNsfw18Plus: false,
+    isJudol: false,
+    violationType: 'none',
     confidence: 0,
     category: 'none',
     reason: 'safe_or_unparsed',
     modelUsed: resObj.model
   };
+}
+
+export const moderateMediaNsfwWithAi = moderateGroupMediaWithAi;
+
+/**
+ * Memeriksa teks / tautan (URL) di grup menggunakan AI Gemini untuk mendeteksi promosi atau link situs judi online (judol).
+ */
+export async function moderateGroupTextJudolWithAi({
+  text = '',
+  primaryModel = aiConfig.primaryModel,
+  apiKeyOverride = '',
+  fetchFn = fetch
+} = {}) {
+  const cleanText = String(text || '').trim();
+  if (!cleanText) {
+    return { checked: false, isJudol: false, confidence: 0, reason: 'empty_text' };
+  }
+  const apiKey = String(apiKeyOverride || resolveEffectiveGeminiKey() || '').trim();
+  if (!apiKey) {
+    return { checked: false, isJudol: false, confidence: 0, reason: 'no_api_key' };
+  }
+
+  const models = [
+    primaryModel || 'gemini-flash-lite-latest',
+    ...WA_AI_MODEL_CHAIN.filter((m) => m !== primaryModel)
+  ].slice(0, 3);
+
+  const judolSystemPrompt = `Kamu adalah AI Moderator Anti-Judol Grup WhatsApp *ChaizStore*.
+Tugasmu mendeteksi apakah pesan atau tautan/link ini adalah promosi situs JUDI ONLINE / JUDOL (slot gacor, Mahjong Ways, Pragmatic, Zeus, kasino, togel, sabung ayam online, taruhan bola judol, maxwin, link alternatif slot).
+JANGAN menandai:
+- Pertanyaan / pembahasan toko digital ChaizStore (Canva, CapCut, Gemini, ChatGPT, Roblox, Steam, Mobile Legends, topup game legal, deposit saldo toko resmi).
+- Tautan normal yang tidak terkait judi (berita, YouTube, website resmi toko).
+
+Balas HANYA JSON valid:
+{"isJudol": boolean, "confidence": 0.0-1.0, "reason": "alasan singkat Indonesia"}`;
+
+  const resObj = await requestGeminiModels({
+    apiKey,
+    modelChain: models,
+    timeoutMs: 6500,
+    fetchFn,
+    buildPayload: (_model, isGemma) => ({
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: isGemma
+                ? `${judolSystemPrompt}\n\nPesan untuk diperiksa:\n${cleanText.slice(0, 600)}`
+                : `Periksa pesan/tautan grup berikut:\n${cleanText.slice(0, 600)}`
+            }
+          ]
+        }
+      ],
+      ...(isGemma ? {} : { systemInstruction: { parts: [{ text: judolSystemPrompt }] } }),
+      generationConfig: {
+        temperature: 0,
+        maxOutputTokens: 160,
+        ...(!isGemma ? { responseMimeType: 'application/json' } : {})
+      }
+    })
+  });
+
+  if (!resObj?.data) {
+    return { checked: false, isJudol: false, confidence: 0, reason: 'gemini_unavailable' };
+  }
+
+  const parts = resObj.data?.candidates?.[0]?.content?.parts || [];
+  let rawText = '';
+  for (const pt of parts) {
+    if (!pt.thought && pt.text) rawText += (rawText ? '\n' : '') + pt.text;
+  }
+  const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+  if (jsonMatch) {
+    try {
+      const parsed = JSON.parse(jsonMatch[0]);
+      const confidence = Number(parsed?.confidence ?? 0);
+      const isJudol = Boolean(parsed?.isJudol) && confidence >= 0.78;
+      return {
+        checked: true,
+        isJudol,
+        confidence: Number.isFinite(confidence) ? confidence : 0,
+        reason: String(parsed?.reason || '').trim(),
+        modelUsed: resObj.model
+      };
+    } catch (_) {}
+  }
+
+  return { checked: true, isJudol: false, confidence: 0, reason: 'safe_or_unparsed', modelUsed: resObj.model };
 }
 
 function isThankYouOrClosingText(rawText = '', isPostDelivery = false) {

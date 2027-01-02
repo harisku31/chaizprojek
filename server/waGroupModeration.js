@@ -158,6 +158,112 @@ export function containsWhatsappGroupInviteLink(text = '') {
   return patterns.some((re) => re.test(raw));
 }
 
+const SAFE_STORE_AND_COMMON_DOMAINS = [
+  'chaizstore.online',
+  'chaizstore.vercel.app',
+  'wa.me',
+  'whatsapp.com',
+  'youtube.com',
+  'youtu.be',
+  'google.com',
+  'drive.google.com',
+  'docs.google.com',
+  'canva.com',
+  'capcut.com',
+  'tiktok.com',
+  'instagram.com',
+  'facebook.com',
+  'github.com',
+  'roblox.com',
+  'steampowered.com'
+];
+
+/**
+ * Mengekstrak URL atau domain tautan dari pesan teks grup.
+ */
+export function extractCandidateUrls(text = '') {
+  const raw = String(text || '').trim();
+  if (!raw) return [];
+  const matches = raw.match(
+    /(?:https?:\/+[^\s]+|(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|xyz|top|vip|site|online|win|bet|casino|club|icu|fun|live|id|me|co|cc|gg|tv|info|biz|pro|store|shop|app|io|ly)(?:\/[^\s]*)?)/gi
+  );
+  return Array.isArray(matches) ? matches : [];
+}
+
+function isDomainSafeListed(urlStr = '') {
+  const clean = String(urlStr || '').toLowerCase();
+  return SAFE_STORE_AND_COMMON_DOMAINS.some((dom) => {
+    const idx = clean.indexOf(dom);
+    if (idx === -1) return false;
+    const prev = idx === 0 ? '' : clean[idx - 1];
+    return prev === '' || prev === '/' || prev === '.' || prev === ':';
+  });
+}
+
+/**
+ * Deteksi cepat pola link / promosi situs judi online (judol) yang sangat jelas
+ * agar dapat langsung dihapus & pelakunya di-kick tanpa menunggu latensi jaringan.
+ */
+export function containsObviousJudolSpam(text = '') {
+  const raw = String(text || '').trim();
+  if (!raw) return false;
+
+  const urls = extractCandidateUrls(raw);
+  const hasNonSafeUrl = urls.some((u) => !isDomainSafeListed(u));
+
+  const explicitJudolDomainRe =
+    /(?:https?:\/+|www\.|[a-z0-9-]+\.)[^\s]*(?:slot|gacor|judol|judi|togel|toto(?:4d)?|maxwin|casino|bet88|bola88|zeus88|pgsoft|pragmatic|scatter|mahjongways|rungkad|jackpot|sbobet|bandar|depo88|hoki88)[^\s]*/i;
+  if (explicitJudolDomainRe.test(raw)) {
+    return true;
+  }
+
+  const strongJudolPromoPhrases = [
+    /\bslot\s*gacor\b/i,
+    /\bmahjong\s*ways\b/i,
+    /\bgates\s+of\s+olympus\b/i,
+    /\bstarlight\s+princess\b/i,
+    /\bscatter\s*(?:hitam|naga|emas|mahjong)\b/i,
+    /\brtp\s*(?:live\s*)?slot\b/i,
+    /\banti\s*rungkad\b/i,
+    /\b(?:maxwin|jp\s*paus|slot\s*88|bandar\s*togel|casino\s*online)\b/i
+  ];
+  if (strongJudolPromoPhrases.some((re) => re.test(raw))) {
+    return true;
+  }
+
+  if (
+    hasNonSafeUrl &&
+    /\b(?:judol|judi|mahjong|slot|gacor|togel|toto|casino|betting|bet|poker|domino|zeus|olympus|scatter|jackpot|depo|withdraw|wd|bonus\s*new\s*member)\b/i.test(
+      raw
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Menentukan apakah pesan grup mengandung URL/tautan mencurigakan atau kata kunci abu-abu judol
+ * yang perlu diperiksa lebih lanjut oleh AI (menghindari spam panggilan AI pada chat biasa).
+ */
+export function shouldInspectTextForJudolAi(text = '') {
+  const raw = String(text || '').trim();
+  if (!raw) return false;
+  if (containsObviousJudolSpam(raw)) return true;
+
+  const urls = extractCandidateUrls(raw);
+  if (urls.some((u) => !isDomainSafeListed(u))) {
+    return true;
+  }
+
+  if (/\b(?:judol|judi(?:\s*online)?|mahjong|togel|slot|gacor|casino|sbobet|pragmatic|rungkad|jackpot|kakek\s*zeus)\b/i.test(raw)) {
+    return true;
+  }
+
+  return false;
+}
+
 /**
  * Mengenali perintah moderasi grup dari Admin/Owner:
  * - Reply pesan dengan "hapus" / "del" / "delete" -> { type: 'delete' }

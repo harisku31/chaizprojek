@@ -22,7 +22,8 @@ import {
   saveWhatsappAiConfig,
   syncAiConfigFromCloud,
   handleAiIncomingMessage,
-  moderateMediaNsfwWithAi,
+  moderateGroupMediaWithAi,
+  moderateGroupTextJudolWithAi,
   hasActiveAiSession,
   hasActiveAiCheckoutSession,
   runAiPreviewReply,
@@ -38,6 +39,8 @@ import {
   extractIncomingContextInfo,
   extractMessageUrlText,
   containsWhatsappGroupInviteLink,
+  containsObviousJudolSpam,
+  shouldInspectTextForJudolAi,
   parseGroupModerationCommand,
   inspectGroupModerationPermissions,
   buildQuotedDeleteKey,
@@ -439,7 +442,9 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null,
   if (!targetSock) return [];
   const downloadMediaFn = typeof hooks?.downloadMediaFn === 'function' ? hooks.downloadMediaFn : undefined;
   const nsfwModeratorFn =
-    typeof hooks?.nsfwModeratorFn === 'function' ? hooks.nsfwModeratorFn : moderateMediaNsfwWithAi;
+    typeof hooks?.nsfwModeratorFn === 'function' ? hooks.nsfwModeratorFn : moderateGroupMediaWithAi;
+  const textJudolModeratorFn =
+    typeof hooks?.textJudolModeratorFn === 'function' ? hooks.textJudolModeratorFn : moderateGroupTextJudolWithAi;
   const upsertType = String(upsert?.type || 'notify');
   // Izinkan 'notify' (real-time) dan 'append' (pesan terbaru yang tertunda saat reconnect/sleep)
   if (upsertType !== 'notify' && upsertType !== 'append') return [];
@@ -601,7 +606,7 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null,
 
       const senderDmJid = isGroup ? resolvedPhoneJid || participantRaw : resolvedPhoneJid || remoteJid;
 
-      // 0. Moderasi Grup WA (Auto-Delete Link Grup, Kick/Hapus Admin, & Auto-Kick Konten 18+ Foto/Video)
+      // 0. Moderasi Grup WA (Link Grup WA, Auto-Kick Konten 18+ / Judi Online Foto/Video/Link, & Kick/Hapus Admin)
       if (isGroup) {
         const modResult = await handleGroupModerationMessage({
           sock: targetSock,
@@ -612,7 +617,9 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null,
           incomingMediaMeta,
           getPreparedGeminiMedia,
           nsfwModeratorFn,
+          textJudolModeratorFn,
           hasCustomNsfwHook: typeof hooks?.nsfwModeratorFn === 'function',
+          hasCustomTextJudolHook: typeof hooks?.textJudolModeratorFn === 'function',
           primaryAiModel: aiCfg?.primaryModel,
           participantRaw,
           participantAlt,
@@ -795,6 +802,8 @@ function recordGroupModerationOutbox({ triggerSource, remoteJid, senderName = 'A
       ? 'MOD-KICK'
       : triggerSource === 'group_mod_nsfw'
       ? 'MOD-NSFW'
+      : triggerSource === 'group_mod_judol'
+      ? 'MOD-JUDOL'
       : 'MOD-DEL';
   const logEntry = {
     id: `mod_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -847,6 +856,136 @@ async function executeGroupRemoveParticipants({ sock, remoteJid, targets = [] })
   };
 }
 
+async function enforceGroupDeleteAndKick({
+  sock,
+  msg,
+  msgId,
+  remoteJid,
+  senderCandidates,
+  botCandidates,
+  ownerCandidates,
+  participantRaw,
+  resolvedPhoneJid,
+  actionName = 'group_mod_nsfw',
+  triggerSource = 'group_mod_nsfw',
+  category = 'sexual_18plus',
+  violationLabel = 'konten 18+ / pornografi',
+  reasonDetail = ''
+}) {
+  if (msgId) rememberBoundedId(processedIncomingMsgIds, msgId);
+  const isFromConnectedAccount = Boolean(msg?.key?.fromMe);
+  const offenderMentionJid = participantRaw || resolvedPhoneJid || '';
+  const offenderUser = offenderMentionJid.split(':')[0].split('@')[0];
+  const offendDeleteKey = {
+    remoteJid,
+    fromMe: isFromConnectedAccount,
+    id: msgId || msg?.key?.id,
+    ...(!isFromConnectedAccount && (participantRaw || resolvedPhoneJid)
+      ? { participant: participantRaw || resolvedPhoneJid }
+      : {})
+  };
+
+  const perms = await inspectGroupModerationPermissions({
+    sock,
+    groupJid: remoteJid,
+    senderCandidates,
+    fromMe: isFromConnectedAccount,
+    botCandidates,
+    ownerCandidates
+  });
+
+  let mediaDeleted = false;
+  const kickOutcome = { attempted: false, kickedJids: [], protectedReason: '' };
+
+  if (isFromConnectedAccount || !perms.botFoundInGroup || perms.isBotGroupAdmin) {
+    try {
+      await sock.sendMessage(remoteJid, { delete: offendDeleteKey });
+      mediaDeleted = true;
+    } catch (delErr) {
+      logBotRuntime('WARN', `🛡️ [WA MOD DELETE ERR]: ${delErr?.message || delErr}`);
+    }
+  }
+
+  if (!isFromConnectedAccount && senderCandidates.length > 0) {
+    const senderSet = buildIdentitySet(senderCandidates);
+    const botSet = buildIdentitySet(botCandidates);
+    const matchedOffender = perms.participants.find((p) => {
+      const pSet = buildIdentitySet([p?.id, p?.jid, p?.phoneNumber, p?.lid]);
+      for (const val of senderSet) {
+        if (pSet.has(val) && !botSet.has(val)) return true;
+      }
+      return false;
+    });
+
+    const rawKickCandidate = String(matchedOffender?.id || offenderMentionJid || '').trim();
+    const candSet = buildIdentitySet([rawKickCandidate]);
+    let isBotTarget = false;
+    for (const val of candSet) {
+      if (botSet.has(val)) isBotTarget = true;
+    }
+
+    if (matchedOffender?.admin === 'superadmin') {
+      kickOutcome.protectedReason = 'superadmin';
+    } else if (rawKickCandidate && !isBotTarget && (!perms.botFoundInGroup || perms.isBotGroupAdmin)) {
+      kickOutcome.attempted = true;
+      try {
+        const execKick = await executeGroupRemoveParticipants({
+          sock,
+          remoteJid,
+          targets: [rawKickCandidate]
+        });
+        if (execKick.ok) {
+          kickOutcome.kickedJids = execKick.kickedJids;
+        }
+      } catch (kickErr) {
+        logBotRuntime('WARN', `🛡️ [WA MOD AUTO-KICK ERR]: ${kickErr?.message || kickErr}`);
+      }
+    }
+  }
+
+  const mentionTarget = kickOutcome.kickedJids[0] || offenderMentionJid;
+  const mentionTag = mentionTarget ? `@${String(mentionTarget).split(':')[0].split('@')[0]}` : 'Member';
+  const detailSuffix = reasonDetail ? ` (${reasonDetail})` : '';
+  let noticeText = '';
+  if (mediaDeleted && kickOutcome.kickedJids.length > 0) {
+    noticeText = `🚫 ${mentionTag} Terdeteksi mengirim ${violationLabel}${detailSuffix}. Pesan/Media telah dihapus & pengirim langsung di-kick dari grup.`;
+  } else if (mediaDeleted && kickOutcome.protectedReason === 'superadmin') {
+    noticeText = `🚫 ${mentionTag} Terdeteksi ${violationLabel}. Pesan/Media telah dihapus (Pembuat/Superadmin grup tidak dapat di-kick).`;
+  } else if (!perms.isBotGroupAdmin && perms.botFoundInGroup) {
+    noticeText = `⚠️ ${mentionTag} Terdeteksi ${violationLabel}, tetapi Bot belum dijadikan Admin Grup untuk menghapus pesan & meng-kick pengirim.`;
+  } else if (mediaDeleted) {
+    noticeText = `🚫 ${mentionTag} Terdeteksi ${violationLabel} dan pesan/media telah dihapus otomatis.`;
+  } else {
+    noticeText = `🚫 ${mentionTag} Terdeteksi ${violationLabel} (gagal menghapus, pastikan Bot adalah Admin Grup).`;
+  }
+
+  await sendModerationGroupReply(sock, remoteJid, {
+    text: noticeText,
+    ...(mentionTarget ? { mentions: [mentionTarget] } : {})
+  });
+  const logId = recordGroupModerationOutbox({
+    triggerSource,
+    remoteJid,
+    senderName: msg?.pushName || offenderUser || 'Member Grup',
+    summary: `${violationLabel} (${category}) - Hapus: ${mediaDeleted}, Kick: ${kickOutcome.kickedJids.length > 0}`
+  });
+  logBotRuntime(
+    'WARN',
+    `🛡️ [${actionName.toUpperCase()}]: ${mentionTag} | deleted=${mediaDeleted} | kicked=${kickOutcome.kickedJids.join(',') || 'no'} | ${reasonDetail || '-'}`
+  );
+  return {
+    handled: true,
+    remoteJid,
+    isGroup: true,
+    action: actionName,
+    mediaDeleted,
+    kickedJids: kickOutcome.kickedJids,
+    deletedMessageId: offendDeleteKey.id,
+    category,
+    logId
+  };
+}
+
 async function handleGroupModerationMessage({
   sock,
   msg,
@@ -856,7 +995,9 @@ async function handleGroupModerationMessage({
   incomingMediaMeta,
   getPreparedGeminiMedia,
   nsfwModeratorFn,
+  textJudolModeratorFn,
   hasCustomNsfwHook = false,
+  hasCustomTextJudolHook = false,
   primaryAiModel,
   participantRaw,
   participantAlt,
@@ -945,7 +1086,7 @@ async function handleGroupModerationMessage({
     }
   }
 
-  // 0b. Auto-Moderasi AI Vision: Deteksi foto/video 18+ berbau porno/ketelanjangan di grup -> Hapus media + Kick pengirim
+  // 0b. Auto-Moderasi AI Vision: Foto/Video 18+ Pornografi ATAU Foto/Video Judi Online (Mahjong/Slot/Judol) -> Hapus + Kick
   if (
     incomingMediaMeta &&
     typeof getPreparedGeminiMedia === 'function' &&
@@ -954,121 +1095,74 @@ async function handleGroupModerationMessage({
   ) {
     const mediaPart = await getPreparedGeminiMedia();
     if (mediaPart) {
-      const nsfwRes = await nsfwModeratorFn({
+      const modRes = await nsfwModeratorFn({
         mediaPart,
         caption: incomingText,
         primaryModel: primaryAiModel
       }).catch(() => null);
 
-      if (nsfwRes?.isNsfw18Plus) {
-        if (msgId) rememberBoundedId(processedIncomingMsgIds, msgId);
-        const isFromConnectedAccount = Boolean(msg?.key?.fromMe);
-        const offenderMentionJid = participantRaw || resolvedPhoneJid || '';
-        const offenderUser = offenderMentionJid.split(':')[0].split('@')[0];
-        const offendDeleteKey = {
-          remoteJid,
-          fromMe: isFromConnectedAccount,
-          id: msgId || msg?.key?.id,
-          ...(!isFromConnectedAccount && (participantRaw || resolvedPhoneJid)
-            ? { participant: participantRaw || resolvedPhoneJid }
-            : {})
-        };
-
-        const perms = await inspectGroupModerationPermissions({
+      const isJudolViolation = Boolean(modRes?.isJudol || modRes?.category === 'gambling_judol');
+      const isNsfwViolation = Boolean(modRes?.isNsfw18Plus);
+      if (modRes?.isViolation || isJudolViolation || isNsfwViolation) {
+        return enforceGroupDeleteAndKick({
           sock,
-          groupJid: remoteJid,
-          senderCandidates,
-          fromMe: isFromConnectedAccount,
-          botCandidates,
-          ownerCandidates
-        });
-
-        let mediaDeleted = false;
-        let kickOutcome = { attempted: false, kickedJids: [], protectedReason: '' };
-
-        if (isFromConnectedAccount || !perms.botFoundInGroup || perms.isBotGroupAdmin) {
-          try {
-            await sock.sendMessage(remoteJid, { delete: offendDeleteKey });
-            mediaDeleted = true;
-          } catch (delErr) {
-            logBotRuntime('WARN', `🔞 [WA MOD NSFW DELETE ERR]: ${delErr?.message || delErr}`);
-          }
-        }
-
-        if (!isFromConnectedAccount && senderCandidates.length > 0) {
-          const senderSet = buildIdentitySet(senderCandidates);
-          const botSet = buildIdentitySet(botCandidates);
-          const matchedOffender = perms.participants.find((p) => {
-            const pSet = buildIdentitySet([p?.id, p?.jid, p?.phoneNumber, p?.lid]);
-            for (const val of senderSet) {
-              if (pSet.has(val) && !botSet.has(val)) return true;
-            }
-            return false;
-          });
-
-          const rawKickCandidate = String(matchedOffender?.id || offenderMentionJid || '').trim();
-          const candSet = buildIdentitySet([rawKickCandidate]);
-          let isBotTarget = false;
-          for (const val of candSet) {
-            if (botSet.has(val)) isBotTarget = true;
-          }
-
-          if (matchedOffender?.admin === 'superadmin') {
-            kickOutcome.protectedReason = 'superadmin';
-          } else if (rawKickCandidate && !isBotTarget && (!perms.botFoundInGroup || perms.isBotGroupAdmin)) {
-            kickOutcome.attempted = true;
-            try {
-              const execKick = await executeGroupRemoveParticipants({
-                sock,
-                remoteJid,
-                targets: [rawKickCandidate]
-              });
-              if (execKick.ok) {
-                kickOutcome.kickedJids = execKick.kickedJids;
-              }
-            } catch (kickErr) {
-              logBotRuntime('WARN', `🔞 [WA MOD NSFW KICK ERR]: ${kickErr?.message || kickErr}`);
-            }
-          }
-        }
-
-        const mentionTarget = kickOutcome.kickedJids[0] || offenderMentionJid;
-        const mentionTag = mentionTarget ? `@${String(mentionTarget).split(':')[0].split('@')[0]}` : 'Member';
-        let noticeText = '';
-        if (mediaDeleted && kickOutcome.kickedJids.length > 0) {
-          noticeText = `🚫 ${mentionTag} Terdeteksi mengirim media 18+ / pornografi (${nsfwRes.reason || 'NSFW'}). Media telah dihapus & pengirim langsung di-kick dari grup.`;
-        } else if (mediaDeleted && kickOutcome.protectedReason === 'superadmin') {
-          noticeText = `🚫 ${mentionTag} Terdeteksi konten 18+ / pornografi. Media telah dihapus (Pembuat/Superadmin grup tidak dapat di-kick).`;
-        } else if (!perms.isBotGroupAdmin && perms.botFoundInGroup) {
-          noticeText = `⚠️ ${mentionTag} Terdeteksi konten 18+ / pornografi, tetapi Bot belum dijadikan Admin Grup untuk menghapus media & meng-kick pengirim.`;
-        } else if (mediaDeleted) {
-          noticeText = `🚫 ${mentionTag} Terdeteksi konten 18+ / pornografi dan media telah dihapus otomatis.`;
-        } else {
-          noticeText = `🚫 ${mentionTag} Terdeteksi konten 18+ / pornografi (gagal menghapus, pastikan Bot adalah Admin Grup).`;
-        }
-
-        await sendModerationGroupReply(sock, remoteJid, {
-          text: noticeText,
-          ...(mentionTarget ? { mentions: [mentionTarget] } : {})
-        });
-        const logId = recordGroupModerationOutbox({
-          triggerSource: 'group_mod_nsfw',
+          msg,
+          msgId,
           remoteJid,
-          senderName: msg?.pushName || offenderUser || 'Member Grup',
-          summary: `NSFW 18+ (${nsfwRes.category || 'pornografi'}) - Hapus: ${mediaDeleted}, Kick: ${kickOutcome.kickedJids.length > 0}`
-        });
-        logBotRuntime(
-          'WARN',
-          `🔞 [WA MOD NSFW]: ${mentionTag} | deleted=${mediaDeleted} | kicked=${kickOutcome.kickedJids.join(',') || 'no'} | ${nsfwRes.reason || '-'}`
-        );
-        return modDone('group_mod_nsfw', {
-          mediaDeleted,
-          kickedJids: kickOutcome.kickedJids,
-          deletedMessageId: offendDeleteKey.id,
-          category: nsfwRes.category || 'sexual_18plus',
-          logId
+          senderCandidates,
+          botCandidates,
+          ownerCandidates,
+          participantRaw,
+          resolvedPhoneJid,
+          actionName: isJudolViolation ? 'group_mod_judol' : 'group_mod_nsfw',
+          triggerSource: isJudolViolation ? 'group_mod_judol' : 'group_mod_nsfw',
+          category: modRes?.category || (isJudolViolation ? 'gambling_judol' : 'sexual_18plus'),
+          violationLabel: isJudolViolation ? 'media Judi Online / Slot (Judol)' : 'media 18+ / pornografi',
+          reasonDetail: modRes?.reason || ''
         });
       }
+    }
+  }
+
+  // 0c. Auto-Moderasi Situs / Link / Promosi Judi Online (Judol) dalam Teks & URL -> Hapus + Kick
+  if (urlCheckText) {
+    let judolTextFlag = false;
+    let judolTextReason = '';
+    if (containsObviousJudolSpam(urlCheckText)) {
+      judolTextFlag = true;
+      judolTextReason = 'Tautan / promosi situs judi online (Judol)';
+    } else if (
+      shouldInspectTextForJudolAi(urlCheckText) &&
+      typeof textJudolModeratorFn === 'function' &&
+      (hasCustomTextJudolHook || resolveEffectiveGeminiKey())
+    ) {
+      const judolAi = await textJudolModeratorFn({
+        text: urlCheckText,
+        primaryModel: primaryAiModel
+      }).catch(() => null);
+      if (judolAi?.isJudol) {
+        judolTextFlag = true;
+        judolTextReason = judolAi.reason || 'Tautan / promosi situs judi online (AI)';
+      }
+    }
+
+    if (judolTextFlag) {
+      return enforceGroupDeleteAndKick({
+        sock,
+        msg,
+        msgId,
+        remoteJid,
+        senderCandidates,
+        botCandidates,
+        ownerCandidates,
+        participantRaw,
+        resolvedPhoneJid,
+        actionName: 'group_mod_judol',
+        triggerSource: 'group_mod_judol',
+        category: 'gambling_judol',
+        violationLabel: 'link / promosi Judi Online (Judol)',
+        reasonDetail: judolTextReason
+      });
     }
   }
 
