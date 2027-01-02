@@ -225,6 +225,53 @@ const recentMessagesByKey = new Map();
 const contactProfileCache = new Map();
 const recentWelcomedMembers = new Map();
 const groupMetadataCache = new Map();
+const recentSenderDropAlerts = new Map();
+
+async function notifyOwnerIfGroupRestrictedDrop({ sock, remoteJid, stubType, stubParams = [] }) {
+  if (Number(stubType) !== 2) return false;
+  const params = Array.isArray(stubParams) ? stubParams.map((p) => String(p || '')) : [];
+  if (!params.includes('sender_drop')) return false;
+
+  const groupName = String(groupMetadataCache.get(remoteJid)?.subject || remoteJid).trim();
+  const nowMs = Date.now();
+  const lastAlertAt = recentSenderDropAlerts.get(remoteJid) || 0;
+  logBotRuntime(
+    'WARN',
+    `🚨 [WA SENDER_DROP]: Grup "${groupName}" memblokir pengiriman pesan ke Bot/Linked Device (Privasi Chat Lanjutan / ACP aktif di grup).`
+  );
+  if (nowMs - lastAlertAt < 30 * 60 * 1000) return false;
+  recentSenderDropAlerts.set(remoteJid, nowMs);
+
+  const ownerPhoneDigits = String(process.env.WA_OWNER_PHONE || '6281809730331')
+    .replace(/\D/g, '')
+    .replace(/^0/, '62');
+  const ownerJid = ownerPhoneDigits ? `${ownerPhoneDigits}@s.whatsapp.net` : '';
+  if (!ownerJid || typeof sock?.sendMessage !== 'function') return false;
+
+  try {
+    const alertText = [
+      `🚨 *Peringatan Bot ChaizStore*`,
+      ``,
+      `Bot menerima pesan dari grup *${groupName}* (${remoteJid}), tetapi WhatsApp memblokir isi pesannya (*Message absent from node / sender_drop*).`,
+      ``,
+      `📌 *Penyebab:* Fitur *Privasi Chat Lanjutan (Advanced Chat Privacy)* di grup WhatsApp tersebut sedang *AKTIF*, sehingga WhatsApp melarang Linked Device / Bot membaca isi chat maupun perintah (.del / kick / AI).`,
+      ``,
+      `✅ *Cara Mengatasi:*`,
+      `1. Buka Info Grup *${groupName}* di WhatsApp HP Admin.`,
+      `2. Ketuk menu *Privasi chat lanjutan*.`,
+      `3. *Matikan* fitur tersebut.`,
+      `Setelah dimatikan, Bot & AI akan langsung berfungsi normal di grup tersebut.`
+    ].join('\n');
+    const sentRes = await sock.sendMessage(ownerJid, { text: alertText });
+    if (sentRes?.key?.id) {
+      rememberBoundedId(botSentMessageIds, sentRes.key.id);
+      rememberMessageForRetry(sentRes.key, sentRes.message);
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
 
 function rememberGroupMetadata(meta) {
   const jid = String(meta?.id || '').trim();
@@ -555,6 +602,14 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null,
             'INFO',
             `🔒 [WA STUB MSG]: ${remoteJid.slice(0, 26)} stub=${msg.messageStubType} params=${JSON.stringify(msg.messageStubParameters || [])}`
           );
+          if (isGroup) {
+            await notifyOwnerIfGroupRestrictedDrop({
+              sock: targetSock,
+              remoteJid,
+              stubType: msg.messageStubType,
+              stubParams: msg.messageStubParameters
+            });
+          }
         }
         continue;
       }
