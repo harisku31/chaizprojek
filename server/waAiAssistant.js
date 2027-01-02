@@ -85,7 +85,7 @@ function persistLocalAiConfig(cfg) {
 
 let aiConfig = loadLocalAiConfig();
 
-function resolveEffectiveGeminiKey() {
+export function resolveEffectiveGeminiKey() {
   return String(
     process.env.GEMINI_API_KEY ||
       process.env.VITE_GEMINI_API_KEY ||

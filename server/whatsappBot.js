@@ -24,8 +24,15 @@ import {
   handleAiIncomingMessage,
   hasActiveAiSession,
   hasActiveAiCheckoutSession,
-  runAiPreviewReply
+  runAiPreviewReply,
+  resolveEffectiveGeminiKey
 } from './waAiAssistant.js';
+import {
+  resolveGroupMemberWelcomeData,
+  renderGroupWelcomeBannerPngBuffer,
+  generateGroupWelcomeAiMessage,
+  buildGroupWelcomeCaption
+} from './waGroupWelcome.js';
 import { findMatchingProductsInText } from '../src/utils/waAiConfig.js';
 import { getAllProductsFromDb } from './db.js';
 import { mergeProductsWithCatalog } from '../src/utils/productCatalogCore.js';
@@ -191,6 +198,33 @@ function createBoundedRetryCache(limit = 2000) {
 
 const msgRetryCounterCache = createBoundedRetryCache(2000);
 const recentMessagesByKey = new Map();
+const contactProfileCache = new Map();
+const recentWelcomedMembers = new Map();
+
+function rememberContactProfile(contact = {}) {
+  if (!contact || typeof contact !== 'object') return;
+  const keys = [contact.id, contact.lid, contact.phoneNumber]
+    .map((k) => String(k || '').split(':')[0].trim())
+    .filter(Boolean);
+  if (keys.length === 0) return;
+  const cleanName = String(contact.notify || contact.name || contact.verifiedName || '').trim();
+  if (!cleanName) return;
+
+  for (const k of keys) {
+    if (contactProfileCache.size >= 2500 && !contactProfileCache.has(k)) {
+      const firstKey = contactProfileCache.keys().next().value;
+      if (firstKey !== undefined) contactProfileCache.delete(firstKey);
+    }
+    const prev = contactProfileCache.get(k) || {};
+    contactProfileCache.set(k, {
+      ...prev,
+      id: contact.id || prev.id || k,
+      notify: contact.notify || prev.notify || '',
+      name: contact.name || prev.name || '',
+      verifiedName: contact.verifiedName || prev.verifiedName || ''
+    });
+  }
+}
 
 function rememberMessageForRetry(key, messageObj) {
   if (!key?.remoteJid || !key?.id || !messageObj) return;
@@ -501,6 +535,15 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
         `💬 [WA BOT IN]: [${upsertType}] ${isGroup ? 'GRUP' : isSelfChat ? 'SELF' : 'DM'} | fromMe=${Boolean(msg?.key?.fromMe)} | ${remoteJid.slice(0, 26)} | "${incomingText.slice(0, 60)}"`
       );
 
+      if (msg?.pushName) {
+        rememberContactProfile({
+          id: isGroup ? participantRaw : remoteJid,
+          lid: isGroup && participantRaw.endsWith('@lid') ? participantRaw : '',
+          phoneNumber: resolvedPhoneJid,
+          notify: msg.pushName
+        });
+      }
+
       const senderDmJid = isGroup ? resolvedPhoneJid || participantRaw : resolvedPhoneJid || remoteJid;
       const inActiveAiCheckout = hasActiveAiCheckoutSession(
         isGroup ? remoteJid : senderDmJid,
@@ -623,6 +666,153 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null)
     }
   }
   return replies;
+}
+
+/**
+ * Menyambut member baru yang masuk ke grup WhatsApp secara otomatis:
+ * membuat foto banner PNG (Foto & Nama Grup di atas, lingkaran foto member,
+ * Nama WA, Nomor HP, ID Member) + caption "Selamat datang kak @..." + sambutan AI.
+ */
+export async function handleGroupParticipantsUpdate(event = {}, sockOverride = null) {
+  const targetSock = sockOverride || waSock;
+  if (!targetSock) return [];
+  const action = String(event?.action || '').trim().toLowerCase();
+  const groupJid = String(event?.id || '').trim();
+  if (action !== 'add' || !groupJid.endsWith('@g.us')) return [];
+
+  const list = Array.isArray(event?.participants) ? event.participants : [];
+  if (list.length === 0) return [];
+
+  const aiCfg = getWhatsappAiConfig();
+  if (aiCfg && aiCfg.enabled === false) return [];
+
+  const sockDigits = String(
+    targetSock?.user?.id || targetSock?.authState?.creds?.me?.id || botState.connectedNumber || botState.botPhone || ''
+  )
+    .split(':')[0]
+    .split('@')[0]
+    .replace(/\D/g, '')
+    .replace(/^0/, '62');
+  const sockLidUser = String(
+    targetSock?.user?.lid || targetSock?.authState?.creds?.me?.lid || ''
+  )
+    .split(':')[0]
+    .split('@')[0];
+
+  const nowMs = Date.now();
+  for (const [k, ts] of recentWelcomedMembers.entries()) {
+    if (nowMs - ts > 45000) recentWelcomedMembers.delete(k);
+  }
+
+  let cachedGroupMeta = null;
+  if (targetSock?.groupMetadata) {
+    try {
+      cachedGroupMeta = await Promise.race([
+        targetSock.groupMetadata(groupJid),
+        new Promise((resolve) => setTimeout(() => resolve(null), 4000))
+      ]);
+    } catch (_) {}
+  }
+
+  const welcomedResults = [];
+  const apiKey = resolveEffectiveGeminiKey();
+
+  for (const rawParticipant of list) {
+    try {
+      const rawObj =
+        rawParticipant && typeof rawParticipant === 'object'
+          ? rawParticipant
+          : { id: String(rawParticipant || '').trim() };
+      const pid = String(rawObj.id || rawObj.lid || rawObj.phoneNumber || '').split(':')[0].trim();
+      const pnUser = String(rawObj.phoneNumber || '').split(':')[0].split('@')[0].replace(/\D/g, '');
+      const pidUser = pid.split('@')[0];
+      if (!pid) continue;
+
+      const isBotSelf = Boolean(
+        (sockDigits && (pidUser === sockDigits || pnUser === sockDigits)) ||
+          (sockLidUser && pidUser === sockLidUser)
+      );
+      if (isBotSelf) continue;
+
+      const dedupeKey = `${groupJid}:${pid}`;
+      const lastWelcomedAt = recentWelcomedMembers.get(dedupeKey) || 0;
+      if (nowMs - lastWelcomedAt < 45000) continue;
+      recentWelcomedMembers.set(dedupeKey, nowMs);
+
+      const profileData = await resolveGroupMemberWelcomeData({
+        sock: targetSock,
+        groupJid,
+        participant: rawParticipant,
+        contactCache: contactProfileCache,
+        groupMetadataCache: cachedGroupMeta
+      });
+
+      const [bannerBuffer, aiGreeting] = await Promise.all([
+        Promise.resolve(renderGroupWelcomeBannerPngBuffer(profileData)),
+        generateGroupWelcomeAiMessage({
+          apiKey,
+          groupName: profileData.groupName,
+          memberName: profileData.memberName
+        })
+      ]);
+
+      const caption = buildGroupWelcomeCaption({
+        mentionHandle: profileData.mentionHandle,
+        aiGreeting
+      });
+
+      const payload = {
+        image: bannerBuffer,
+        mimetype: 'image/png',
+        fileName: `Welcome_${String(profileData.memberName || 'Member').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 28)}.png`,
+        caption,
+        ...(profileData.mentionJid ? { mentions: [profileData.mentionJid] } : {})
+      };
+
+      const sentRes = await targetSock.sendMessage(groupJid, payload);
+      if (sentRes?.key?.id) {
+        rememberBoundedId(botSentMessageIds, sentRes.key.id);
+        rememberMessageForRetry(sentRes.key, sentRes.message);
+      }
+
+      const logEntry = {
+        id: `wlc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        orderId: 'WELCOME-GRUP',
+        customerName: profileData.memberName,
+        phone: `${profileData.groupName} (${profileData.memberPhone})`,
+        cleanPhone: profileData.memberId,
+        message: `Banner Sambutan Member Baru: ${profileData.memberName}`,
+        triggerSource: 'group_welcome',
+        hasReceiptImage: true,
+        status: 'sent',
+        createdAt: new Date().toISOString(),
+        sentAt: new Date().toISOString(),
+        error: ''
+      };
+
+      botState.sentCount = (Number(botState.sentCount) || 0) + 1;
+      recentOutboxLogs = sanitizeOutboxForState([logEntry, ...recentOutboxLogs]);
+      fbRequest(`${WA_OUTBOX_PATH}/${logEntry.id}`, 'PUT', logEntry).catch(() => {});
+      syncStateToCloudAndSocket().catch(() => {});
+
+      logBotRuntime(
+        'INFO',
+        `🎉 [WA WELCOME]: "${profileData.memberName}" (${profileData.memberPhone} | ${profileData.memberId}) disambut di "${profileData.groupName}"`
+      );
+      welcomedResults.push({
+        groupJid,
+        memberName: profileData.memberName,
+        memberPhone: profileData.memberPhone,
+        memberId: profileData.memberId,
+        mentionJid: profileData.mentionJid,
+        logId: logEntry.id
+      });
+    } catch (wErr) {
+      logBotRuntime('ERR', `❌ [WA WELCOME ITEM ERR]: ${wErr?.message || wErr}`);
+    }
+  }
+
+  return welcomedResults;
 }
 
 let botState = {
@@ -800,6 +990,27 @@ async function startBaileysConnection({ resetAuth = false } = {}) {
       try {
         await saveCreds();
       } catch (_) {}
+    });
+
+    sock.ev.on('contacts.upsert', (contacts = []) => {
+      if (sock !== waSock) return;
+      for (const c of contacts) rememberContactProfile(c);
+    });
+
+    sock.ev.on('contacts.update', (updates = []) => {
+      if (sock !== waSock) return;
+      for (const c of updates) rememberContactProfile(c);
+    });
+
+    sock.ev.on('group-participants.update', (event) => {
+      if (sock !== waSock) return;
+      logBotRuntime(
+        'INFO',
+        `👥 [WA GROUP UPDATE]: action=${event?.action || '-'} group=${String(event?.id || '-').slice(0, 28)} count=${Array.isArray(event?.participants) ? event.participants.length : 0}`
+      );
+      handleGroupParticipantsUpdate(event, sock).catch((err) => {
+        logBotRuntime('ERR', `❌ [WA WELCOME ERR]: ${err?.message || err}`);
+      });
     });
 
     sock.ev.on('messages.upsert', (upsert) => {
