@@ -38,6 +38,7 @@ import {
 import {
   unwrapBaileysMessageContent,
   isGroupStatusPostMessage,
+  isAllowedBotGroup,
   extractIncomingContextInfo,
   extractMessageUrlText,
   containsWhatsappGroupInviteLink,
@@ -223,6 +224,52 @@ const msgRetryCounterCache = createBoundedRetryCache(2000);
 const recentMessagesByKey = new Map();
 const contactProfileCache = new Map();
 const recentWelcomedMembers = new Map();
+const groupMetadataCache = new Map();
+
+function rememberGroupMetadata(meta) {
+  const jid = String(meta?.id || '').trim();
+  if (!jid.endsWith('@g.us')) return null;
+  const prev = groupMetadataCache.get(jid) || {};
+  const merged = { ...prev, ...meta, id: jid };
+  groupMetadataCache.set(jid, merged);
+  return merged;
+}
+
+async function refreshParticipatingGroups(targetSock = waSock) {
+  if (!targetSock || typeof targetSock.groupFetchAllParticipating !== 'function') return [];
+  try {
+    const groupsObj = await Promise.race([
+      targetSock.groupFetchAllParticipating(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 6000))
+    ]);
+    const list = Object.values(groupsObj || {});
+    for (const meta of list) {
+      rememberGroupMetadata(meta);
+    }
+    const botLidUser = String(targetSock?.user?.lid || targetSock?.authState?.creds?.me?.lid || '')
+      .split(':')[0]
+      .split('@')[0];
+    const botDigits = String(targetSock?.user?.id || targetSock?.authState?.creds?.me?.id || '')
+      .split(':')[0]
+      .split('@')[0]
+      .replace(/\D/g, '');
+    const botSet = buildIdentitySet([botDigits, botLidUser]);
+    const summary = list.map((g) => {
+      const parts = Array.isArray(g.participants) ? g.participants : [];
+      const me = parts.find((p) => {
+        const pSet = buildIdentitySet([p?.id, p?.phoneNumber, p?.lid]);
+        for (const v of botSet) if (pSet.has(v)) return true;
+        return false;
+      });
+      return `${g.id} => "${g.subject || '-'}" (members=${parts.length}, botAdmin=${me?.admin || 'no'}, announce=${Boolean(g.announce)}, restrict=${Boolean(g.restrict)}, isComm=${Boolean(g.isCommunity)}, isCommAnn=${Boolean(g.isCommunityAnnounce)})`;
+    });
+    logBotRuntime('INFO', `📋 [WA GROUPS (${list.length})]:\n  - ${summary.join('\n  - ')}`);
+    return list;
+  } catch (err) {
+    logBotRuntime('WARN', `⚠️ [WA GROUPS FETCH ERR]: ${err?.message || err}`);
+    return [];
+  }
+}
 
 function rememberContactProfile(contact = {}) {
   if (!contact || typeof contact !== 'object') return;
@@ -455,6 +502,17 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null,
       if (!isGroup && !isPrivate) {
         console.log(`⏭️ [WA SKIP JID]: ${remoteJid}`);
         continue;
+      }
+
+      if (isGroup && hooks?.skipGroupAllowlist !== true) {
+        const groupAllowed = await isAllowedBotGroup({
+          sock: targetSock,
+          groupJid: remoteJid,
+          metadataCache: groupMetadataCache
+        });
+        if (!groupAllowed) {
+          continue;
+        }
       }
 
       const msgId = String(msg?.key?.id || '').trim();
@@ -1405,6 +1463,15 @@ export async function handleGroupParticipantsUpdate(event = {}, sockOverride = n
   const groupJid = String(event?.id || '').trim();
   if (action !== 'add' || !groupJid.endsWith('@g.us')) return [];
 
+  const groupAllowed = await isAllowedBotGroup({
+    sock: targetSock,
+    groupJid,
+    metadataCache: groupMetadataCache
+  });
+  if (!groupAllowed) {
+    return [];
+  }
+
   const list = Array.isArray(event?.participants) ? event.participants : [];
   if (list.length === 0) return [];
 
@@ -1702,6 +1769,7 @@ async function startBaileysConnection({ resetAuth = false } = {}) {
       syncFullHistory: false,
       markOnlineOnConnect: true,
       msgRetryCounterCache,
+      cachedGroupMetadata: async (jid) => groupMetadataCache.get(jid),
       getMessage: async (key) => {
         if (!key?.remoteJid || !key?.id) return undefined;
         return recentMessagesByKey.get(`${key.remoteJid}:${key.id}`);
@@ -1727,8 +1795,22 @@ async function startBaileysConnection({ resetAuth = false } = {}) {
       for (const c of updates) rememberContactProfile(c);
     });
 
+    sock.ev.on('groups.upsert', (groups = []) => {
+      if (sock !== waSock) return;
+      for (const g of groups) rememberGroupMetadata(g);
+    });
+
+    sock.ev.on('groups.update', (updates = []) => {
+      if (sock !== waSock) return;
+      for (const g of updates) rememberGroupMetadata(g);
+    });
+
     sock.ev.on('group-participants.update', (event) => {
       if (sock !== waSock) return;
+      const evJid = String(event?.id || '').trim();
+      if (evJid.endsWith('@g.us') && typeof sock?.groupMetadata === 'function') {
+        sock.groupMetadata(evJid).then((m) => rememberGroupMetadata(m)).catch(() => {});
+      }
       logBotRuntime(
         'INFO',
         `👥 [WA GROUP UPDATE]: action=${event?.action || '-'} group=${String(event?.id || '-').slice(0, 28)} count=${Array.isArray(event?.participants) ? event.participants.length : 0}`
@@ -1802,6 +1884,7 @@ async function startBaileysConnection({ resetAuth = false } = {}) {
         };
         logBotRuntime('INFO', `✅ [WA Bot 24 Jam]: Terhubung sebagai ${botState.connectedNumber || rawJid}`);
         await syncStateToCloudAndSocket();
+        refreshParticipatingGroups(sock).catch(() => {});
         flushPendingOutboxJobs().catch(() => {});
       }
 

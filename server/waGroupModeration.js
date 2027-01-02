@@ -7,6 +7,48 @@
 
 const DEFAULT_OWNER_IDS = ['6281809730331', '081809730331', '176317249105980'];
 
+export const ALLOWED_BOT_GROUP_JIDS = new Set([
+  '120363427892346963@g.us', // JB UMKM PROMOSI ChaizStore
+  '120363425744429680@g.us', // ChaizStore Akun premium JB UMKM & Sponsored Bisnis
+  '120363426452933539@g.us' // Grup Create Bot
+]);
+
+const ALLOWED_GROUP_SUBJECT_PATTERN = /\b(?:umkm|chaizstore|create)\b/i;
+
+/**
+ * Mengizinkan bot aktif HANYA di grup UMKM / ChaizStore / Create saja
+ * (mengabaikan grup lain seperti sekolah/PPLG/pesanan secara total).
+ */
+export async function isAllowedBotGroup({ sock, groupJid, metadataCache = null } = {}) {
+  const jid = String(groupJid || '').trim();
+  if (!jid.endsWith('@g.us')) return false;
+  if (ALLOWED_BOT_GROUP_JIDS.has(jid)) return true;
+
+  let meta = metadataCache && typeof metadataCache.get === 'function' ? metadataCache.get(jid) : null;
+  if (!meta && typeof sock?.groupMetadata === 'function') {
+    try {
+      meta = await Promise.race([
+        sock.groupMetadata(jid),
+        new Promise((resolve) => setTimeout(() => resolve(null), 3500))
+      ]);
+      if (meta && metadataCache && typeof metadataCache.set === 'function') {
+        metadataCache.set(jid, meta);
+      }
+    } catch (_) {}
+  }
+
+  const subject = String(meta?.subject || '').trim();
+  if (subject) {
+    return ALLOWED_GROUP_SUBJECT_PATTERN.test(subject);
+  }
+
+  if (metadataCache && typeof metadataCache.size === 'number' && metadataCache.size > 0) {
+    return false;
+  }
+
+  return typeof sock?.groupMetadata !== 'function';
+}
+
 function extractJidUser(jid) {
   return String(jid || '')
     .trim()
