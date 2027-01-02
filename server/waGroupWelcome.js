@@ -130,7 +130,7 @@ export function buildGroupWelcomeBannerSvg({
     memberAvatarDataUrl ||
     buildFallbackAvatarDataUrl(safeMemberName, '#06b6d4', '#10b981');
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620">
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="554" viewBox="0 0 1200 554">
   <defs>
     <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#050914"/>
@@ -158,12 +158,12 @@ export function buildGroupWelcomeBannerSvg({
     </clipPath>
   </defs>
 
-  <rect width="1200" height="620" fill="url(#bgGrad)"/>
-  <rect width="1200" height="620" fill="url(#glowLeft)"/>
-  <rect width="1200" height="620" fill="url(#glowRight)"/>
+  <rect width="1200" height="554" fill="url(#bgGrad)"/>
+  <rect width="1200" height="554" fill="url(#glowLeft)"/>
+  <rect width="1200" height="554" fill="url(#glowRight)"/>
 
   <!-- Main Card -->
-  <rect x="44" y="34" width="1112" height="552" rx="30" fill="#0b1222" fill-opacity="0.92" stroke="#334155" stroke-width="2"/>
+  <rect x="44" y="34" width="1112" height="486" rx="30" fill="#0b1222" fill-opacity="0.92" stroke="#334155" stroke-width="2"/>
 
   <!-- Top Header: Group Avatar + Group Name -->
   <rect x="82" y="58" width="1036" height="102" rx="24" fill="#111c33" stroke="#1e3a5f" stroke-width="2"/>
@@ -194,10 +194,6 @@ export function buildGroupWelcomeBannerSvg({
   <text x="440" y="437" font-family="'Segoe UI', Arial, sans-serif" font-size="20" font-weight="700" fill="#e2e8f0">
     <tspan fill="#c4b5fd">ID: </tspan>${escapeXml(safeId)}
   </text>
-
-  <!-- Footer -->
-  <rect x="82" y="514" width="1036" height="44" rx="22" fill="#0f172a" stroke="#1e293b" stroke-width="1.4"/>
-  <text x="600" y="541" text-anchor="middle" font-family="'Segoe UI', Arial, sans-serif" font-size="14" font-weight="700" fill="#94a3b8">Bot + AI ChaizStore 24 Jam  •  Semoga betah &amp; silakan perkenalkan diri ya Kak ✨</text>
 </svg>`;
 }
 
