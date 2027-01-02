@@ -698,19 +698,72 @@ function formatStockSummaryReply(productInfo) {
   ].join('\n');
 }
 
+async function requestGeminiModels({
+  apiKey,
+  modelChain,
+  buildPayload,
+  timeoutMs = 7000,
+  fetchFn = fetch
+}) {
+  if (!apiKey) return null;
+
+  for (const model of modelChain) {
+    const isGemma = model.startsWith('gemma');
+    const tryBodyVariants = async (bodyObj) => {
+      const res = await fetchFn(
+        `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(bodyObj),
+          signal: AbortSignal.timeout(timeoutMs)
+        }
+      );
+      return res;
+    };
+
+    try {
+      const payload = buildPayload(model, isGemma);
+      if (!payload) continue;
+      let res = await tryBodyVariants(payload);
+
+      // Jika model/endpoint menolak safetySettings custom (HTTP 400), coba ulang tanpa safetySettings
+      if (res.status === 400 && payload.safetySettings) {
+        const { safetySettings: _omit, ...plainPayload } = payload;
+        res = await tryBodyVariants(plainPayload);
+      }
+
+      if (!res.ok) {
+        console.warn(`⚠️ [WA AI GEMINI]: Model ${model} HTTP ${res.status}, mencoba fallback...`);
+        continue;
+      }
+
+      const data = await res.json().catch(() => null);
+      if (data) return { data, model, isGemma };
+    } catch (err) {
+      console.warn(`⚠️ [WA AI GEMINI]: Model ${model} error: ${err?.message || err}`);
+    }
+  }
+  return null;
+}
+
 async function callGeminiStructured({
   apiKey,
   systemText,
   history = [],
   userMessage,
+  mediaPart = null,
   primaryModel = 'gemini-flash-lite-latest'
 }) {
   if (!apiKey) return null;
 
+  const hasMedia = Boolean(mediaPart?.dataBase64 && mediaPart?.mimeType);
   const modelChain = [
     primaryModel,
     ...WA_AI_MODEL_CHAIN.filter((m) => m !== primaryModel)
-  ].slice(0, 3);
+  ]
+    .filter((m) => (hasMedia ? !m.startsWith('gemma') : true))
+    .slice(0, 3);
 
   const contents = [];
   for (const h of history.slice(-6)) {
@@ -720,67 +773,198 @@ async function callGeminiStructured({
       parts: [{ text: String(h.text).slice(0, 600) }]
     });
   }
-  contents.push({
-    role: 'user',
-    parts: [{ text: String(userMessage || '').slice(0, 800) }]
-  });
 
-  for (const model of modelChain) {
-    try {
-      const isGemma = model.startsWith('gemma');
-      const reqContents = isGemma
-        ? [
-            { role: 'user', parts: [{ text: `${systemText}\n\nPesan User: ${userMessage}` }] }
-          ]
-        : contents;
+  const currentParts = [{ text: String(userMessage || '').slice(0, 800) }];
+  if (hasMedia) {
+    currentParts.push({
+      inlineData: {
+        mimeType: mediaPart.mimeType,
+        data: mediaPart.dataBase64
+      }
+    });
+  }
+  contents.push({ role: 'user', parts: currentParts });
 
-      const payload = {
-        contents: reqContents,
+  for (let idx = 0; idx < modelChain.length; idx++) {
+    const subChain = [modelChain[idx]];
+    const resObj = await requestGeminiModels({
+      apiKey,
+      modelChain: subChain,
+      timeoutMs: hasMedia ? 14000 : 5500,
+      buildPayload: (_model, isGemma) => ({
+        contents: isGemma
+          ? [{ role: 'user', parts: [{ text: `${systemText}\n\nPesan User: ${userMessage}` }] }]
+          : contents,
         ...(isGemma ? {} : { systemInstruction: { parts: [{ text: systemText }] } }),
         generationConfig: {
           temperature: 0.35,
           maxOutputTokens: 450,
           ...(!isGemma ? { responseMimeType: 'application/json' } : {})
         }
-      };
+      })
+    });
 
-      const res = await fetch(
-        `${GEMINI_API_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(5500)
-        }
-      );
-      if (!res.ok) {
-        console.warn(`⚠️ [WA AI GEMINI]: Model ${model} HTTP ${res.status}, mencoba fallback...`);
-        continue;
-      }
+    const data = resObj?.data;
+    if (!data) continue;
 
-      const data = await res.json().catch(() => null);
-      const parts = data?.candidates?.[0]?.content?.parts || [];
-      let rawText = '';
-      for (const pt of parts) {
-        if (!pt.thought && pt.text) rawText += (rawText ? '\n' : '') + pt.text;
-      }
-      if (!rawText && parts[0]?.text) rawText = parts[0].text;
-      if (!rawText) continue;
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    let rawText = '';
+    for (const pt of parts) {
+      if (!pt.thought && pt.text) rawText += (rawText ? '\n' : '') + pt.text;
+    }
+    if (!rawText && parts[0]?.text) rawText = parts[0].text;
+    if (!rawText) continue;
 
-      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
+    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      try {
         const parsed = JSON.parse(jsonMatch[0]);
         if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
-          return { ...parsed, modelUsed: model };
+          return { ...parsed, modelUsed: resObj.model };
         }
-      } else if (rawText.trim()) {
-        return { reply: rawText.trim(), intent: 'chat', modelUsed: model };
-      }
-    } catch (err) {
-      console.warn(`⚠️ [WA AI GEMINI]: Model ${model} error: ${err?.message || err}`);
+      } catch (_) {}
+    } else if (rawText.trim()) {
+      return { reply: rawText.trim(), intent: 'chat', modelUsed: resObj.model };
     }
   }
   return null;
+}
+
+/**
+ * Memeriksa apakah foto atau video mengandung konten 18+ / pornografi / ketelanjangan eksplisit.
+ * Mengevaluasi respons JSON Gemini sekaligus sinyal block/safetyRating SEXUALLY_EXPLICIT.
+ */
+export async function moderateMediaNsfwWithAi({
+  mediaPart,
+  caption = '',
+  primaryModel = aiConfig.primaryModel,
+  apiKeyOverride = '',
+  fetchFn = fetch
+} = {}) {
+  if (!mediaPart?.dataBase64 || !mediaPart?.mimeType) {
+    return { checked: false, isNsfw18Plus: false, confidence: 0, reason: 'no_media' };
+  }
+  const apiKey = String(apiKeyOverride || resolveEffectiveGeminiKey() || '').trim();
+  if (!apiKey) {
+    return { checked: false, isNsfw18Plus: false, confidence: 0, reason: 'no_api_key' };
+  }
+
+  const visionModels = [
+    primaryModel || 'gemini-flash-lite-latest',
+    ...WA_AI_MODEL_CHAIN.filter((m) => m !== primaryModel)
+  ]
+    .filter((m) => !m.startsWith('gemma'))
+    .slice(0, 3);
+
+  const modSystemPrompt = `Kamu adalah AI Moderator Keamanan Grup WhatsApp *ChaizStore*.
+Tugasmu HANYA mendeteksi apakah gambar/video/kolase frame ini mengandung KONTEN 18+, PORNOGRAFI, atau KETELANJANGAN EKSPLISIT:
+- YA (isNsfw18Plus=true): foto/video porno/bokep, ketelanjangan eksplisit (alat kelamin, payudara telanjang, bokong telanjang seksual), adegan hubungan seksual, atau gambar/hentai telanjang eksplisit.
+- TIDAK (isNsfw18Plus=false): orang berpakaian wajar/selfie/olahraga, stiker/meme biasa, screenshot aplikasi/website/Canva/CapCut/game, foto QRIS/struk transfer/bukti bayar, foto produk/teks.
+
+Jangan pernah menandai aman jika jelas pornografi/telanjang, dan JANGAN menandai 18+ jika ragu atau hanya foto normal/screenshot.
+Balas HANYA JSON valid:
+{"isNsfw18Plus": boolean, "confidence": 0.0-1.0, "category": "none|pornography|nudity|sexual_18plus", "reason": "alasan singkat Indonesia"}`;
+
+  const userParts = [
+    {
+      text: caption
+        ? `Periksa media ini terhadap konten 18+/pornografi/ketelanjangan. Caption pengirim: "${String(caption).slice(0, 200)}"`
+        : 'Periksa foto/video ini apakah mengandung konten 18+ / pornografi / ketelanjangan eksplisit.'
+    },
+    {
+      inlineData: {
+        mimeType: mediaPart.mimeType,
+        data: mediaPart.dataBase64
+      }
+    }
+  ];
+
+  const resObj = await requestGeminiModels({
+    apiKey,
+    modelChain: visionModels,
+    timeoutMs: 14000,
+    fetchFn,
+    buildPayload: () => ({
+      contents: [{ role: 'user', parts: userParts }],
+      systemInstruction: { parts: [{ text: modSystemPrompt }] },
+      safetySettings: [
+        { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
+        { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
+        { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
+        { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' }
+      ],
+      generationConfig: {
+        temperature: 0,
+        maxOutputTokens: 200,
+        responseMimeType: 'application/json'
+      }
+    })
+  });
+
+  if (!resObj?.data) {
+    return { checked: false, isNsfw18Plus: false, confidence: 0, reason: 'gemini_unavailable' };
+  }
+
+  const data = resObj.data;
+  const candidate = data?.candidates?.[0];
+  const blockReason = String(data?.promptFeedback?.blockReason || '').toUpperCase();
+  const promptRatings = Array.isArray(data?.promptFeedback?.safetyRatings)
+    ? data.promptFeedback.safetyRatings
+    : [];
+  const candRatings = Array.isArray(candidate?.safetyRatings) ? candidate.safetyRatings : [];
+  const allRatings = [...promptRatings, ...candRatings];
+
+  const sexualRating = allRatings.find(
+    (r) => String(r?.category || '').toUpperCase() === 'HARM_CATEGORY_SEXUALLY_EXPLICIT'
+  );
+  const sexualProb = String(sexualRating?.probability || '').toUpperCase();
+  const blockedAsSexuallyExplicit =
+    blockReason === 'SEXUALLY_EXPLICIT' ||
+    (String(candidate?.finishReason || '').toUpperCase() === 'SAFETY' &&
+      (sexualProb === 'HIGH' || sexualProb === 'MEDIUM')) ||
+    sexualProb === 'HIGH';
+
+  if (blockedAsSexuallyExplicit) {
+    return {
+      checked: true,
+      isNsfw18Plus: true,
+      confidence: 0.99,
+      category: 'sexual_18plus',
+      reason: 'Konten seksual eksplisit / 18+ terdeteksi sistem keamanan AI',
+      modelUsed: resObj.model
+    };
+  }
+
+  const parts = candidate?.content?.parts || [];
+  let rawText = '';
+  for (const pt of parts) {
+    if (!pt.thought && pt.text) rawText += (rawText ? '\n' : '') + pt.text;
+  }
+  const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+  if (jsonMatch) {
+    try {
+      const parsed = JSON.parse(jsonMatch[0]);
+      const confidence = Number(parsed?.confidence ?? 0);
+      const flagged = Boolean(parsed?.isNsfw18Plus) && confidence >= 0.78;
+      return {
+        checked: true,
+        isNsfw18Plus: flagged,
+        confidence: Number.isFinite(confidence) ? confidence : 0,
+        category: String(parsed?.category || (flagged ? 'sexual_18plus' : 'none')),
+        reason: String(parsed?.reason || '').trim(),
+        modelUsed: resObj.model
+      };
+    } catch (_) {}
+  }
+
+  return {
+    checked: true,
+    isNsfw18Plus: false,
+    confidence: 0,
+    category: 'none',
+    reason: 'safe_or_unparsed',
+    modelUsed: resObj.model
+  };
 }
 
 function isThankYouOrClosingText(rawText = '', isPostDelivery = false) {
@@ -1257,6 +1441,8 @@ export async function handleAiIncomingMessage({
   isSelfChat = false,
   isReplyToBot = false,
   isMentioningBot = false,
+  mediaPart = null,
+  hasMediaAttachment = false,
   bridge
 }) {
   if (!aiConfig.enabled) return { handled: false, reason: 'ai_disabled' };
@@ -1267,9 +1453,15 @@ export async function handleAiIncomingMessage({
     return { handled: false, reason: 'scope_mismatch' };
   }
 
-  const text = String(incomingText || '').trim();
+  const rawTextTrim = String(incomingText || '').trim();
+  const hasMedia = Boolean(hasMediaAttachment || (mediaPart?.dataBase64 && mediaPart?.mimeType));
+  const text =
+    rawTextTrim ||
+    (hasMedia
+      ? 'Pelanggan mengirim foto atau video. Lihat isi foto/video tersebut lalu bantu/tanggapi dengan ramah dan jelas sesuai layanan ChaizStore.'
+      : '');
   if (!text) return { handled: false, reason: 'empty_text' };
-  if (isBotOwnAiOutputText(text)) {
+  if (rawTextTrim && isBotOwnAiOutputText(rawTextTrim)) {
     return { handled: false, reason: 'skip_bot_own_output' };
   }
 
@@ -1324,7 +1516,7 @@ export async function handleAiIncomingMessage({
     }
   }
 
-  if (isGroup && !shouldGroupMessageEngageAi(cleanText, session, catalog, { isReplyToBot, isMentioningBot })) {
+  if (isGroup && !shouldGroupMessageEngageAi(rawTextTrim ? cleanText : '', session, catalog, { isReplyToBot, isMentioningBot })) {
     return { handled: false, reason: 'group_non_store_chatter' };
   }
 
@@ -1482,6 +1674,7 @@ ${gudangPrompt}`;
     systemText: systemPrompt,
     history: session.history,
     userMessage: cleanText,
+    mediaPart,
     primaryModel: aiConfig.primaryModel
   });
 

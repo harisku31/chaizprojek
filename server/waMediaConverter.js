@@ -21,6 +21,7 @@ import {
 const execFileAsync = promisify(execFile);
 
 const MAX_VIDEO_BYTES = 64 * 1024 * 1024; // 64 MB batas aman RAM & CPU
+const MAX_INLINE_GEMINI_MEDIA_BYTES = 4 * 1024 * 1024; // >4MB diringkas otomatis via ffmpeg agar cepat & muat Gemini inlineData
 const RECENT_VIDEO_TTL_MS = 5 * 60 * 1000;
 const RECENT_VIDEO_MAX_ITEMS = 40;
 const recentVideoByKey = new Map();
@@ -43,15 +44,26 @@ function toNumberLength(val) {
 }
 
 /**
- * Mengekstrak metadata video jika pesan berisi videoMessage, ptvMessage, atau dokumen video/*.
+ * Mengekstrak metadata media foto/video dari pesan Baileys (termasuk ephemeral, viewOnce, dokumen).
  */
-export function extractVideoMediaMeta(rawMessage) {
+export function extractIncomingMediaMeta(rawMessage) {
   const inner = unwrapBaileysMessageContent(rawMessage);
   if (!inner || typeof inner !== 'object') return null;
 
+  if (inner.imageMessage && typeof inner.imageMessage === 'object') {
+    return {
+      kind: 'image',
+      mediaCategory: 'image',
+      media: inner.imageMessage,
+      mimetype: String(inner.imageMessage.mimetype || 'image/jpeg'),
+      seconds: 0,
+      fileLength: toNumberLength(inner.imageMessage.fileLength)
+    };
+  }
   if (inner.videoMessage && typeof inner.videoMessage === 'object') {
     return {
       kind: 'video',
+      mediaCategory: 'video',
       media: inner.videoMessage,
       mimetype: String(inner.videoMessage.mimetype || 'video/mp4'),
       seconds: toNumberLength(inner.videoMessage.seconds),
@@ -61,6 +73,7 @@ export function extractVideoMediaMeta(rawMessage) {
   if (inner.ptvMessage && typeof inner.ptvMessage === 'object') {
     return {
       kind: 'ptv',
+      mediaCategory: 'video',
       media: inner.ptvMessage,
       mimetype: String(inner.ptvMessage.mimetype || 'video/mp4'),
       seconds: toNumberLength(inner.ptvMessage.seconds),
@@ -68,16 +81,36 @@ export function extractVideoMediaMeta(rawMessage) {
     };
   }
   const doc = inner.documentMessage;
-  if (doc && String(doc.mimetype || '').toLowerCase().startsWith('video/')) {
+  const docMime = String(doc?.mimetype || '').toLowerCase();
+  if (doc && docMime.startsWith('video/')) {
     return {
-      kind: 'document',
+      kind: 'document_video',
+      mediaCategory: 'video',
       media: doc,
-      mimetype: String(doc.mimetype || 'video/mp4'),
+      mimetype: docMime || 'video/mp4',
       seconds: toNumberLength(doc.seconds),
       fileLength: toNumberLength(doc.fileLength)
     };
   }
+  if (doc && docMime.startsWith('image/')) {
+    return {
+      kind: 'document_image',
+      mediaCategory: 'image',
+      media: doc,
+      mimetype: docMime || 'image/jpeg',
+      seconds: 0,
+      fileLength: toNumberLength(doc.fileLength)
+    };
+  }
   return null;
+}
+
+/**
+ * Mengekstrak metadata video jika pesan berisi videoMessage, ptvMessage, atau dokumen video/*.
+ */
+export function extractVideoMediaMeta(rawMessage) {
+  const meta = extractIncomingMediaMeta(rawMessage);
+  return meta?.mediaCategory === 'video' ? meta : null;
 }
 
 /**
@@ -368,4 +401,154 @@ export async function downloadAndConvertWaVideoToMp3({
     inputBytes: Buffer.isBuffer(videoBuffer) ? videoBuffer.length : 0,
     outputBytes: converted.mp3Buffer.length
   };
+}
+
+function guessImageExtFromMime(mimetype = '') {
+  const m = String(mimetype || '').toLowerCase();
+  if (m.includes('png')) return '.png';
+  if (m.includes('webp')) return '.webp';
+  return '.jpg';
+}
+
+function isGeminiSupportedDirectImageMime(mimetype = '') {
+  const m = String(mimetype || '').toLowerCase().split(';')[0].trim();
+  return ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/heic', 'image/heif'].includes(m);
+}
+
+/**
+ * Menyiapkan buffer gambar/video untuk Gemini inlineData:
+ * - Gambar/video <= 4MB dengan format didukung dikirim langsung agar sangat cepat.
+ * - Gambar besar/tak standar dikompresi ke JPEG ringan via ffmpeg-static.
+ * - Video besar (>4MB) diambil 6 keyframe menjadi kolase JPEG 3x2 agar tetap terinspeksi penuh tanpa timeout.
+ */
+export async function normalizeMediaBufferForGemini(
+  mediaBuffer,
+  { mediaCategory = 'image', mimetype = 'image/jpeg', durationSeconds = 0, ffmpegPath = resolveFfmpegPath() } = {}
+) {
+  if (!Buffer.isBuffer(mediaBuffer) || mediaBuffer.length === 0) {
+    return null;
+  }
+
+  const cleanMime = String(mimetype || '').toLowerCase().split(';')[0].trim();
+
+  if (mediaCategory === 'image') {
+    if (mediaBuffer.length <= MAX_INLINE_GEMINI_MEDIA_BYTES && isGeminiSupportedDirectImageMime(cleanMime)) {
+      return {
+        mimeType: cleanMime === 'image/jpg' ? 'image/jpeg' : cleanMime,
+        dataBase64: mediaBuffer.toString('base64'),
+        mediaCategory: 'image',
+        transformed: false
+      };
+    }
+
+    const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const inPath = path.join(os.tmpdir(), `chaiz_img_in_${stamp}${guessImageExtFromMime(cleanMime)}`);
+    const outPath = path.join(os.tmpdir(), `chaiz_img_out_${stamp}.jpg`);
+    try {
+      await fs.promises.writeFile(inPath, mediaBuffer);
+      await execFileAsync(
+        ffmpegPath,
+        ['-y', '-i', inPath, '-vf', "scale='min(1280,iw)':-2", '-q:v', '4', outPath],
+        { timeout: 30_000, maxBuffer: 4 * 1024 * 1024 }
+      );
+      const outBuf = await fs.promises.readFile(outPath);
+      return {
+        mimeType: 'image/jpeg',
+        dataBase64: outBuf.toString('base64'),
+        mediaCategory: 'image',
+        transformed: true
+      };
+    } finally {
+      await fs.promises.unlink(inPath).catch(() => {});
+      await fs.promises.unlink(outPath).catch(() => {});
+    }
+  }
+
+  // Video <= 4MB MP4/WEBM dikirim langsung sebagai video penuh ke Gemini
+  if (
+    mediaBuffer.length <= MAX_INLINE_GEMINI_MEDIA_BYTES &&
+    ['video/mp4', 'video/webm', 'video/quicktime', 'video/3gpp'].includes(cleanMime)
+  ) {
+    return {
+      mimeType: cleanMime,
+      dataBase64: mediaBuffer.toString('base64'),
+      mediaCategory: 'video',
+      transformed: false
+    };
+  }
+
+  // Video besar (>4MB) -> ekstrak storyboard 6 frame merata sebagai JPEG ringkas
+  const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const inPath = path.join(os.tmpdir(), `chaiz_vid_in_${stamp}${guessExtFromMimetype(cleanMime)}`);
+  const outPath = path.join(os.tmpdir(), `chaiz_vid_grid_${stamp}.jpg`);
+  const secs = Math.max(1, Number(durationSeconds || 0));
+  const sampleFps = secs >= 6 ? `6/${secs}` : '2';
+
+  try {
+    await fs.promises.writeFile(inPath, mediaBuffer);
+    await execFileAsync(
+      ffmpegPath,
+      [
+        '-y',
+        '-i',
+        inPath,
+        '-vf',
+        `fps=${sampleFps},scale='min(480,iw)':-2,tile=3x2:padding=4:color=black`,
+        '-frames:v',
+        '1',
+        '-q:v',
+        '5',
+        outPath
+      ],
+      { timeout: 45_000, maxBuffer: 4 * 1024 * 1024 }
+    );
+    if (!fs.existsSync(outPath)) return null;
+    const outBuf = await fs.promises.readFile(outPath);
+    return {
+      mimeType: 'image/jpeg',
+      dataBase64: outBuf.toString('base64'),
+      mediaCategory: 'video_storyboard',
+      transformed: true
+    };
+  } finally {
+    await fs.promises.unlink(inPath).catch(() => {});
+    await fs.promises.unlink(outPath).catch(() => {});
+  }
+}
+
+/**
+ * Mengunduh foto/video Baileys secara aman untuk pemeriksaan & analisis AI Gemini.
+ */
+export async function prepareWaMediaForGemini({
+  sock,
+  targetMsg,
+  meta,
+  logger,
+  downloadMediaFn = downloadMediaMessage
+}) {
+  if (!meta || !targetMsg) return null;
+  if (meta.fileLength && meta.fileLength > MAX_VIDEO_BYTES) {
+    return null;
+  }
+
+  const rawBuf = await downloadMediaFn(
+    targetMsg,
+    'buffer',
+    {},
+    {
+      logger,
+      ...(typeof sock?.updateMediaMessage === 'function'
+        ? { reuploadRequest: sock.updateMediaMessage }
+        : {})
+    }
+  );
+  if (!Buffer.isBuffer(rawBuf) || rawBuf.length === 0 || rawBuf.length > MAX_VIDEO_BYTES) {
+    return null;
+  }
+
+  return normalizeMediaBufferForGemini(rawBuf, {
+    mediaCategory: meta.mediaCategory || 'image',
+    mimetype: meta.mimetype,
+    durationSeconds: meta.seconds || 0
+  });
 }

@@ -22,6 +22,7 @@ import {
   saveWhatsappAiConfig,
   syncAiConfigFromCloud,
   handleAiIncomingMessage,
+  moderateMediaNsfwWithAi,
   hasActiveAiSession,
   hasActiveAiCheckoutSession,
   runAiPreviewReply,
@@ -40,12 +41,15 @@ import {
   parseGroupModerationCommand,
   inspectGroupModerationPermissions,
   buildQuotedDeleteKey,
-  resolveKickTargets
+  resolveKickTargets,
+  buildIdentitySet
 } from './waGroupModeration.js';
 import {
+  extractIncomingMediaMeta,
   rememberRecentVideoMessage,
   resolveVideoAudioTarget,
-  downloadAndConvertWaVideoToMp3
+  downloadAndConvertWaVideoToMp3,
+  prepareWaMediaForGemini
 } from './waMediaConverter.js';
 import { findMatchingProductsInText } from '../src/utils/waAiConfig.js';
 import { getAllProductsFromDb } from './db.js';
@@ -434,6 +438,8 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null,
   const targetSock = sockOverride || waSock;
   if (!targetSock) return [];
   const downloadMediaFn = typeof hooks?.downloadMediaFn === 'function' ? hooks.downloadMediaFn : undefined;
+  const nsfwModeratorFn =
+    typeof hooks?.nsfwModeratorFn === 'function' ? hooks.nsfwModeratorFn : moderateMediaNsfwWithAi;
   const upsertType = String(upsert?.type || 'notify');
   // Izinkan 'notify' (real-time) dan 'append' (pesan terbaru yang tertunda saat reconnect/sleep)
   if (upsertType !== 'notify' && upsertType !== 'append') return [];
@@ -498,8 +504,10 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null,
         });
       }
 
+      const incomingMediaMeta =
+        msg?.message && !msg?.messageStubType ? extractIncomingMediaMeta(msg.message) : null;
       const incomingText = extractIncomingMessageText(msg);
-      if (!incomingText) {
+      if (!incomingText && !incomingMediaMeta) {
         if (msg?.messageStubType) {
           logBotRuntime(
             'INFO',
@@ -508,6 +516,24 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null,
         }
         continue;
       }
+
+      let cachedGeminiMediaPromise = null;
+      const getPreparedGeminiMedia = () => {
+        if (!incomingMediaMeta) return Promise.resolve(null);
+        if (!cachedGeminiMediaPromise) {
+          cachedGeminiMediaPromise = prepareWaMediaForGemini({
+            sock: targetSock,
+            targetMsg: msg,
+            meta: incomingMediaMeta,
+            logger: WA_LOGGER,
+            ...(downloadMediaFn ? { downloadMediaFn } : {})
+          }).catch((err) => {
+            console.warn('⚠️ [WA MEDIA PREPARE]:', err?.message || err);
+            return null;
+          });
+        }
+        return cachedGeminiMediaPromise;
+      };
 
       const sockPhoneDigits = String(
         targetSock?.user?.id || targetSock?.authState?.creds?.me?.id || ''
@@ -561,7 +587,7 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null,
 
       logBotRuntime(
         'INFO',
-        `💬 [WA BOT IN]: [${upsertType}] ${isGroup ? 'GRUP' : isSelfChat ? 'SELF' : 'DM'} | fromMe=${Boolean(msg?.key?.fromMe)} | ${remoteJid.slice(0, 26)} | "${incomingText.slice(0, 60)}"`
+        `💬 [WA BOT IN]: [${upsertType}] ${isGroup ? 'GRUP' : isSelfChat ? 'SELF' : 'DM'} | fromMe=${Boolean(msg?.key?.fromMe)} | ${remoteJid.slice(0, 26)} | "${(incomingText || (incomingMediaMeta ? `[${incomingMediaMeta.kind}]` : '')).slice(0, 60)}"`
       );
 
       if (msg?.pushName) {
@@ -575,7 +601,7 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null,
 
       const senderDmJid = isGroup ? resolvedPhoneJid || participantRaw : resolvedPhoneJid || remoteJid;
 
-      // 0. Moderasi Grup WA (Auto-Delete Link Grup WA, perintah Admin "kick" via tag/reply, "hapus" via reply)
+      // 0. Moderasi Grup WA (Auto-Delete Link Grup, Kick/Hapus Admin, & Auto-Kick Konten 18+ Foto/Video)
       if (isGroup) {
         const modResult = await handleGroupModerationMessage({
           sock: targetSock,
@@ -583,6 +609,11 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null,
           msgId,
           remoteJid,
           incomingText,
+          incomingMediaMeta,
+          getPreparedGeminiMedia,
+          nsfwModeratorFn,
+          hasCustomNsfwHook: typeof hooks?.nsfwModeratorFn === 'function',
+          primaryAiModel: aiCfg?.primaryModel,
           participantRaw,
           participantAlt,
           resolvedPhoneJid,
@@ -700,7 +731,7 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null,
         continue;
       }
 
-      // 2. Gemini AI Service Bot (Selalu Aktif Model Lite + Token Konfigurasi)
+      // 2. Gemini AI Service Bot (Selalu Aktif Model Lite + Token Konfigurasi + Multimodal Vision)
       if (aiCfg.enabled) {
         if (msgId) rememberBoundedId(processedIncomingMsgIds, msgId);
         const ctxInfo = extractIncomingContextInfo(msg);
@@ -710,6 +741,11 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null,
             Array.isArray(ctxInfo?.mentionedJid) &&
             ctxInfo.mentionedJid.some((j) => String(j || '').includes(botDigits))
         );
+
+        let aiMediaPart = null;
+        if (incomingMediaMeta && (!isGroup || incomingText || isReplyToBot || isMentioningBot)) {
+          aiMediaPart = await getPreparedGeminiMedia();
+        }
 
         const aiResult = await handleAiIncomingMessage({
           msg,
@@ -721,6 +757,8 @@ export async function handleIncomingWaMessages(upsert = {}, sockOverride = null,
           isSelfChat,
           isReplyToBot,
           isMentioningBot,
+          mediaPart: aiMediaPart,
+          hasMediaAttachment: Boolean(incomingMediaMeta),
           bridge: buildAiRuntimeBridge(targetSock)
         });
         logBotRuntime(
@@ -750,9 +788,17 @@ async function sendModerationGroupReply(targetSock, remoteJid, payload, options 
 function recordGroupModerationOutbox({ triggerSource, remoteJid, senderName = 'Admin Grup', summary = '' }) {
   const nowIso = new Date().toISOString();
   const groupShort = String(remoteJid || '').split('@')[0].slice(-6);
+  const orderCode =
+    triggerSource === 'group_antilink'
+      ? 'MOD-LINK'
+      : triggerSource === 'group_mod_kick'
+      ? 'MOD-KICK'
+      : triggerSource === 'group_mod_nsfw'
+      ? 'MOD-NSFW'
+      : 'MOD-DEL';
   const logEntry = {
     id: `mod_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    orderId: triggerSource === 'group_antilink' ? 'MOD-LINK' : triggerSource === 'group_mod_kick' ? 'MOD-KICK' : 'MOD-DEL',
+    orderId: orderCode,
     customerName: String(senderName || 'Grup WhatsApp').trim(),
     phone: `Grup (${groupShort})`,
     cleanPhone: '',
@@ -771,12 +817,47 @@ function recordGroupModerationOutbox({ triggerSource, remoteJid, senderName = 'A
   return logEntry.id;
 }
 
+async function executeGroupRemoveParticipants({ sock, remoteJid, targets = [] }) {
+  if (!targets.length || typeof sock?.groupParticipantsUpdate !== 'function') {
+    return { ok: false, kickedJids: [], failedItems: [], isPermErr: false };
+  }
+  const kickRes = await sock.groupParticipantsUpdate(remoteJid, targets, 'remove');
+  const resultList = Array.isArray(kickRes) ? kickRes : [];
+  const failedItems = resultList.filter((item) => item?.status && String(item.status) !== '200');
+  const succeededItems = resultList.filter((item) => !item?.status || String(item.status) === '200');
+
+  if (resultList.length > 0 && succeededItems.length === 0) {
+    const isPermErr = failedItems.some((item) => {
+      const code = String(item?.status || '');
+      return code === '401' || code === '403';
+    });
+    return { ok: false, kickedJids: [], failedItems, isPermErr };
+  }
+
+  const kickedJids = (
+    succeededItems.length > 0
+      ? succeededItems.map((item) => String(item?.jid || '').trim()).filter(Boolean)
+      : targets
+  );
+  return {
+    ok: true,
+    kickedJids: kickedJids.length > 0 ? kickedJids : targets,
+    failedItems,
+    isPermErr: false
+  };
+}
+
 async function handleGroupModerationMessage({
   sock,
   msg,
   msgId,
   remoteJid,
   incomingText,
+  incomingMediaMeta,
+  getPreparedGeminiMedia,
+  nsfwModeratorFn,
+  hasCustomNsfwHook = false,
+  primaryAiModel,
   participantRaw,
   participantAlt,
   resolvedPhoneJid,
@@ -864,7 +945,134 @@ async function handleGroupModerationMessage({
     }
   }
 
-  // 0b. Perintah Admin: "hapus" (reply pesan) atau "kick" (tag @member / reply pesan)
+  // 0b. Auto-Moderasi AI Vision: Deteksi foto/video 18+ berbau porno/ketelanjangan di grup -> Hapus media + Kick pengirim
+  if (
+    incomingMediaMeta &&
+    typeof getPreparedGeminiMedia === 'function' &&
+    typeof nsfwModeratorFn === 'function' &&
+    (hasCustomNsfwHook || resolveEffectiveGeminiKey())
+  ) {
+    const mediaPart = await getPreparedGeminiMedia();
+    if (mediaPart) {
+      const nsfwRes = await nsfwModeratorFn({
+        mediaPart,
+        caption: incomingText,
+        primaryModel: primaryAiModel
+      }).catch(() => null);
+
+      if (nsfwRes?.isNsfw18Plus) {
+        if (msgId) rememberBoundedId(processedIncomingMsgIds, msgId);
+        const isFromConnectedAccount = Boolean(msg?.key?.fromMe);
+        const offenderMentionJid = participantRaw || resolvedPhoneJid || '';
+        const offenderUser = offenderMentionJid.split(':')[0].split('@')[0];
+        const offendDeleteKey = {
+          remoteJid,
+          fromMe: isFromConnectedAccount,
+          id: msgId || msg?.key?.id,
+          ...(!isFromConnectedAccount && (participantRaw || resolvedPhoneJid)
+            ? { participant: participantRaw || resolvedPhoneJid }
+            : {})
+        };
+
+        const perms = await inspectGroupModerationPermissions({
+          sock,
+          groupJid: remoteJid,
+          senderCandidates,
+          fromMe: isFromConnectedAccount,
+          botCandidates,
+          ownerCandidates
+        });
+
+        let mediaDeleted = false;
+        let kickOutcome = { attempted: false, kickedJids: [], protectedReason: '' };
+
+        if (isFromConnectedAccount || !perms.botFoundInGroup || perms.isBotGroupAdmin) {
+          try {
+            await sock.sendMessage(remoteJid, { delete: offendDeleteKey });
+            mediaDeleted = true;
+          } catch (delErr) {
+            logBotRuntime('WARN', `🔞 [WA MOD NSFW DELETE ERR]: ${delErr?.message || delErr}`);
+          }
+        }
+
+        if (!isFromConnectedAccount && senderCandidates.length > 0) {
+          const senderSet = buildIdentitySet(senderCandidates);
+          const botSet = buildIdentitySet(botCandidates);
+          const matchedOffender = perms.participants.find((p) => {
+            const pSet = buildIdentitySet([p?.id, p?.jid, p?.phoneNumber, p?.lid]);
+            for (const val of senderSet) {
+              if (pSet.has(val) && !botSet.has(val)) return true;
+            }
+            return false;
+          });
+
+          const rawKickCandidate = String(matchedOffender?.id || offenderMentionJid || '').trim();
+          const candSet = buildIdentitySet([rawKickCandidate]);
+          let isBotTarget = false;
+          for (const val of candSet) {
+            if (botSet.has(val)) isBotTarget = true;
+          }
+
+          if (matchedOffender?.admin === 'superadmin') {
+            kickOutcome.protectedReason = 'superadmin';
+          } else if (rawKickCandidate && !isBotTarget && (!perms.botFoundInGroup || perms.isBotGroupAdmin)) {
+            kickOutcome.attempted = true;
+            try {
+              const execKick = await executeGroupRemoveParticipants({
+                sock,
+                remoteJid,
+                targets: [rawKickCandidate]
+              });
+              if (execKick.ok) {
+                kickOutcome.kickedJids = execKick.kickedJids;
+              }
+            } catch (kickErr) {
+              logBotRuntime('WARN', `🔞 [WA MOD NSFW KICK ERR]: ${kickErr?.message || kickErr}`);
+            }
+          }
+        }
+
+        const mentionTarget = kickOutcome.kickedJids[0] || offenderMentionJid;
+        const mentionTag = mentionTarget ? `@${String(mentionTarget).split(':')[0].split('@')[0]}` : 'Member';
+        let noticeText = '';
+        if (mediaDeleted && kickOutcome.kickedJids.length > 0) {
+          noticeText = `🚫 ${mentionTag} Terdeteksi mengirim media 18+ / pornografi (${nsfwRes.reason || 'NSFW'}). Media telah dihapus & pengirim langsung di-kick dari grup.`;
+        } else if (mediaDeleted && kickOutcome.protectedReason === 'superadmin') {
+          noticeText = `🚫 ${mentionTag} Terdeteksi konten 18+ / pornografi. Media telah dihapus (Pembuat/Superadmin grup tidak dapat di-kick).`;
+        } else if (!perms.isBotGroupAdmin && perms.botFoundInGroup) {
+          noticeText = `⚠️ ${mentionTag} Terdeteksi konten 18+ / pornografi, tetapi Bot belum dijadikan Admin Grup untuk menghapus media & meng-kick pengirim.`;
+        } else if (mediaDeleted) {
+          noticeText = `🚫 ${mentionTag} Terdeteksi konten 18+ / pornografi dan media telah dihapus otomatis.`;
+        } else {
+          noticeText = `🚫 ${mentionTag} Terdeteksi konten 18+ / pornografi (gagal menghapus, pastikan Bot adalah Admin Grup).`;
+        }
+
+        await sendModerationGroupReply(sock, remoteJid, {
+          text: noticeText,
+          ...(mentionTarget ? { mentions: [mentionTarget] } : {})
+        });
+        const logId = recordGroupModerationOutbox({
+          triggerSource: 'group_mod_nsfw',
+          remoteJid,
+          senderName: msg?.pushName || offenderUser || 'Member Grup',
+          summary: `NSFW 18+ (${nsfwRes.category || 'pornografi'}) - Hapus: ${mediaDeleted}, Kick: ${kickOutcome.kickedJids.length > 0}`
+        });
+        logBotRuntime(
+          'WARN',
+          `🔞 [WA MOD NSFW]: ${mentionTag} | deleted=${mediaDeleted} | kicked=${kickOutcome.kickedJids.join(',') || 'no'} | ${nsfwRes.reason || '-'}`
+        );
+        return modDone('group_mod_nsfw', {
+          mediaDeleted,
+          kickedJids: kickOutcome.kickedJids,
+          deletedMessageId: offendDeleteKey.id,
+          category: nsfwRes.category || 'sexual_18plus',
+          logId
+        });
+      }
+    }
+  }
+
+  // 0c. Perintah Admin: "hapus"/".del" (reply pesan) atau "kick" (tag @member / reply pesan)
   const modCmd = parseGroupModerationCommand(incomingText, ctxInfo);
   if (!modCmd) return null;
 
@@ -961,35 +1169,22 @@ async function handleGroupModerationMessage({
     }
 
     try {
-      const kickRes = await sock.groupParticipantsUpdate(remoteJid, targets, 'remove');
-      const resultList = Array.isArray(kickRes) ? kickRes : [];
-      const failedItems = resultList.filter((item) => item?.status && String(item.status) !== '200');
-      const succeededItems = resultList.filter((item) => !item?.status || String(item.status) === '200');
-
-      if (resultList.length > 0 && succeededItems.length === 0) {
-        const isPermErr = failedItems.some((item) => {
-          const code = String(item?.status || '');
-          return code === '401' || code === '403';
-        });
+      const execKick = await executeGroupRemoveParticipants({ sock, remoteJid, targets });
+      if (!execKick.ok) {
         await sendModerationGroupReply(
           sock,
           remoteJid,
           {
-            text: isPermErr
+            text: execKick.isPermErr
               ? '⚠️ Gagal kick member: Bot harus menjadi Admin Grup.'
-              : `⚠️ Gagal kick member (${failedItems.map((i) => i.status).join(', ')}).`
+              : `⚠️ Gagal kick member (${execKick.failedItems.map((i) => i.status).join(', ')}).`
           },
           { quoted: msg }
         );
         return modDone('group_kick_failed');
       }
 
-      const kickedJids = (
-        succeededItems.length > 0
-          ? succeededItems.map((item) => String(item?.jid || '').trim()).filter(Boolean)
-          : targets
-      );
-      const effectiveKicked = kickedJids.length > 0 ? kickedJids : targets;
+      const effectiveKicked = execKick.kickedJids;
       const mentionTags = effectiveKicked
         .map((j) => `@${String(j).split(':')[0].split('@')[0]}`)
         .join(', ');
